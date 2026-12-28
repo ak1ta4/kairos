@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -437,22 +440,28 @@ export function RemindersScreen({
   };
 
   return (
-    <ScrollView
-      contentContainerStyle={[
-        styles.scrollContent,
-        { paddingTop: topInset, paddingBottom: bottomInset + 24 },
-      ]}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => loadData(true)}
-          tintColor={theme.accent}
-          progressViewOffset={topInset}
-        />
-      }
+    <KeyboardAvoidingView
+      style={{ flex: 1 }}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingTop: topInset, paddingBottom: bottomInset + 24 },
+        ]}
+        keyboardDismissMode="interactive"
+        keyboardShouldPersistTaps="handled"
+        onScrollBeginDrag={() => Keyboard.dismiss()}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => loadData(true)}
+            tintColor={theme.accent}
+            progressViewOffset={topInset}
+          />
+        }
+      >
       {/* Header */}
       <View style={styles.titleRow}>
         <Text style={[styles.largeTitle, { color: theme.text }]}>Avisos</Text>
@@ -517,10 +526,13 @@ export function RemindersScreen({
         style={styles.sectionBlock}
       >
         <View style={styles.sectionHeaderRow}>
-          <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
-            NOTA FIJADA · MADO & ARCH
+          <Text
+            style={[styles.groupTitle, { color: theme.textTertiary, flex: 1, flexShrink: 1, marginRight: 8 }]}
+            numberOfLines={1}
+          >
+            NOTA · MADO & ARCH
           </Text>
-          <View style={styles.sectionActions}>
+          <View style={[styles.sectionActions, { flexShrink: 0 }]}>
             <Pressable
               onPress={handleCopyFeedUrl}
               hitSlop={6}
@@ -546,7 +558,7 @@ export function RemindersScreen({
                   },
                 ]}
               >
-                {copiedFeed ? 'Copiado' : 'URL feed'}
+                {copiedFeed ? 'Copiado' : 'URL'}
               </Text>
             </Pressable>
             <Pressable
@@ -581,7 +593,7 @@ export function RemindersScreen({
                   { color: editingNote ? theme.accentText : theme.accent },
                 ]}
               >
-                {editingNote ? 'Cerrar' : 'Editar nota'}
+                {editingNote ? 'Cerrar' : 'Editar'}
               </Text>
             </Pressable>
           </View>
@@ -683,7 +695,8 @@ export function RemindersScreen({
         </GlassCard>
       </Animated.View>
 
-      {/* ==================== SECTION 2: PRÓXIMOS COBROS (7 DÍAS) ==================== */}
+      {/* ==================== SECTION 2: PRÓXIMOS COBROS (7 DÍAS — only if present) ==================== */}
+      {upcomingSubs.length > 0 && (
       <Animated.View
         entering={FadeInDown.delay(45).springify().damping(18).stiffness(160)}
         style={styles.sectionBlock}
@@ -692,30 +705,14 @@ export function RemindersScreen({
           <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
             PRÓXIMOS COBROS (7 DÍAS)
           </Text>
-          {upcomingSubs.length > 0 && (
-            <Text style={[styles.sectionCountMeta, { color: theme.textSecondary }]}>
-              {upcomingSubs.length}{' '}
-              {upcomingSubs.length === 1 ? 'cobro' : 'cobros'}
-            </Text>
-          )}
+          <Text style={[styles.sectionCountMeta, { color: theme.textSecondary }]}>
+            {upcomingSubs.length}{' '}
+            {upcomingSubs.length === 1 ? 'cobro' : 'cobros'}
+          </Text>
         </View>
 
         <GlassCard radius={20} contentStyle={styles.groupedCard}>
-          {upcomingSubs.length === 0 ? (
-            <View style={styles.compactEmptyRow}>
-              <Ionicons
-                name="checkmark-circle-outline"
-                size={18}
-                color={theme.gruvGreen}
-              />
-              <Text
-                style={[styles.compactEmptyText, { color: theme.textSecondary }]}
-              >
-                Sin renovaciones automáticas en los próximos 7 días.
-              </Text>
-            </View>
-          ) : (
-            upcomingSubs.map((sub, idx) => {
+          {upcomingSubs.map((sub, idx) => {
               const days = daysUntil(sub.next_charge_date);
               const urgent = days <= 2;
               return (
@@ -781,10 +778,10 @@ export function RemindersScreen({
                   </Text>
                 </View>
               );
-            })
-          )}
+          })}
         </GlassCard>
       </Animated.View>
+      )}
 
       {/* ==================== SECTION 3: RECORDATORIOS ==================== */}
       <Animated.View
@@ -800,7 +797,7 @@ export function RemindersScreen({
           value={filter}
           onChange={setFilter}
           options={[
-            { key: 'pending', label: `Pendientes (${pendingCount})` },
+            { key: 'pending', label: `Activos (${pendingCount})` },
             { key: 'all', label: `Todos (${reminders.length})` },
             { key: 'done', label: `Hechos (${doneCount})` },
           ]}
@@ -1054,7 +1051,8 @@ export function RemindersScreen({
           disabled={syncingNotifs}
         />
       </Animated.View>
-    </ScrollView>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
