@@ -1,283 +1,370 @@
 import { useMemo } from 'react';
-import { Edit3, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Edit3, Plus } from 'lucide-react';
 import type { CalendarDayBucket, SubscriptionCalendarResponse } from '@kairos/shared';
 import {
   cycleLabel,
   formatCurrency,
+  formatDayMonthShort,
   formatEur,
+  formatMonthNameLower,
+  formatMonthYearLower,
+  getCurrentMonthYm,
   getTodayYmd,
-  pickSubColor,
   statusLabel,
 } from '../lib/format';
 import { useTheme } from '../lib/theme';
+import { BrandIcon } from './BrandIcon';
 
 interface SpiralCalendarProps {
   calendar: SubscriptionCalendarResponse;
   selectedDay: number;
   onSelectDay: (day: number) => void;
+  onChangeMonth: (delta: number) => void;
   onEditSubscription: (subId: number) => void;
   onAddForDate: (dateYmd: string) => void;
 }
 
-interface SpiralPoint {
-  day: number;
-  x: number;
-  y: number;
-  bucket: CalendarDayBucket;
-}
+const WEEKDAYS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+const RING_COUNT = 10;
 
-const CENTER = 300;
-const MIN_RADIUS = 72;
-const MAX_RADIUS = 252;
-const TURNS = 2.25;
+function SpiralRings({ isDark }: { isDark: boolean }) {
+  return (
+    <div
+      className="pointer-events-none relative z-20 -mb-5 flex items-end justify-between px-6 sm:px-9"
+      aria-hidden="true"
+    >
+      {Array.from({ length: RING_COUNT }).map((_, i) => (
+        <svg
+          key={i}
+          width="22"
+          height="38"
+          viewBox="0 0 22 38"
+          className="h-[34px] w-[20px] shrink-0 overflow-visible sm:h-[38px] sm:w-[22px]"
+        >
+          <defs>
+            <linearGradient id={`ringMetal-${i}`} x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor={isDark ? '#64748b' : '#94a3b8'} />
+              <stop offset="32%" stopColor={isDark ? '#f1f5f9' : '#ffffff'} />
+              <stop offset="60%" stopColor={isDark ? '#94a3b8' : '#cbd5e1'} />
+              <stop offset="100%" stopColor={isDark ? '#475569' : '#64748b'} />
+            </linearGradient>
+            <filter id={`ringShadow-${i}`} x="-40%" y="-20%" width="180%" height="160%">
+              <feDropShadow dx="0" dy="2" stdDeviation="1.5" floodColor="#000000" floodOpacity={isDark ? '0.55' : '0.22'} />
+            </filter>
+          </defs>
+          {/* Circular punch hole on the calendar page */}
+          <circle
+            cx="11"
+            cy="28"
+            r="5.2"
+            fill={isDark ? '#060c1a' : '#cbd5e1'}
+            stroke={isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.16)'}
+            strokeWidth="1"
+          />
+          <circle cx="11" cy="28" r="3.8" fill={isDark ? '#020612' : '#94a3b8'} opacity="0.65" />
+          {/* Metallic silver binding ring */}
+          <rect
+            x="7.2"
+            y="2"
+            width="7.6"
+            height="27"
+            rx="3.8"
+            fill={`url(#ringMetal-${i})`}
+            stroke={isDark ? 'rgba(255,255,255,0.28)' : 'rgba(15,23,42,0.18)'}
+            strokeWidth="0.7"
+            filter={`url(#ringShadow-${i})`}
+          />
+          {/* Specular highlight */}
+          <rect
+            x="9.1"
+            y="4.5"
+            width="1.8"
+            height="21"
+            rx="0.9"
+            fill="#ffffff"
+            opacity={isDark ? '0.65' : '0.85'}
+          />
+        </svg>
+      ))}
+    </div>
+  );
+}
 
 export function SpiralCalendar({
   calendar,
   selectedDay,
   onSelectDay,
+  onChangeMonth,
   onEditSubscription,
   onAddForDate,
 }: SpiralCalendarProps) {
   const { theme } = useTheme();
   const isDark = theme === 'dark';
   const todayYmd = getTodayYmd();
+  const currentMonthYm = getCurrentMonthYm();
 
-  const { points, pathD } = useMemo(() => {
-    const total = Math.max(1, calendar.days_in_month);
+  const { leadingBlanks, dayBuckets, upcomingItems } = useMemo(() => {
+    const [year, monthNum] = calendar.month.split('-').map(Number);
+    const firstDow = new Date(year, monthNum - 1, 1).getDay(); // 0=Sun..6=Sat
+    const blanks = (firstDow + 6) % 7; // Monday-first offset
+
     const byDay = new Map<number, CalendarDayBucket>();
     for (const b of calendar.days) {
       byDay.set(b.day, b);
     }
 
-    const pts: SpiralPoint[] = [];
-    for (let day = 1; day <= total; day++) {
-      const t = total === 1 ? 0 : (day - 1) / (total - 1);
-      const angle = -Math.PI / 2 + t * TURNS * Math.PI * 2;
-      const radius = MIN_RADIUS + t * (MAX_RADIUS - MIN_RADIUS);
-      const x = CENTER + Math.cos(angle) * radius;
-      const y = CENTER + Math.sin(angle) * radius;
-
-      const fallbackDate = `${calendar.month}-${String(day).padStart(2, '0')}`;
-      const bucket: CalendarDayBucket = byDay.get(day) ?? {
-        day,
-        date: fallbackDate,
-        total_eur: 0,
-        items: [],
-      };
-      pts.push({ day, x, y, bucket });
+    const buckets: CalendarDayBucket[] = [];
+    for (let d = 1; d <= calendar.days_in_month; d++) {
+      const dateStr = `${calendar.month}-${String(d).padStart(2, '0')}`;
+      buckets.push(
+        byDay.get(d) ?? {
+          day: d,
+          date: dateStr,
+          total_eur: 0,
+          items: [],
+        },
+      );
     }
 
-    const samples = 180;
-    const cmds: string[] = [];
-    for (let i = 0; i <= samples; i++) {
-      const t = i / samples;
-      const angle = -Math.PI / 2 + t * TURNS * Math.PI * 2;
-      const radius = MIN_RADIUS + t * (MAX_RADIUS - MIN_RADIUS);
-      const x = CENTER + Math.cos(angle) * radius;
-      const y = CENTER + Math.sin(angle) * radius;
-      cmds.push(`${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`);
+    const upcoming: Array<{
+      id: number;
+      name: string;
+      date: string;
+      amount_eur: number;
+      color: string | null;
+      status: CalendarDayBucket['items'][number]['status'];
+    }> = [];
+
+    for (const b of buckets) {
+      const include =
+        calendar.month === currentMonthYm
+          ? b.date >= todayYmd
+          : calendar.month > currentMonthYm;
+      if (!include) continue;
+      for (const item of b.items) {
+        upcoming.push({
+          id: item.id,
+          name: item.name,
+          date: b.date,
+          amount_eur: item.amount_eur,
+          color: item.color,
+          status: item.status,
+        });
+      }
     }
 
-    return { points: pts, pathD: cmds.join(' ') };
-  }, [calendar]);
+    return {
+      leadingBlanks: blanks,
+      dayBuckets: buckets,
+      upcomingItems: upcoming,
+    };
+  }, [calendar, currentMonthYm, todayYmd]);
 
-  const selectedPoint = points.find((p) => p.day === selectedDay) ?? points[0];
-  const selectedBucket = selectedPoint?.bucket;
-
-  const ringStroke = isDark ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.1)';
-  const nodeFillEmpty = isDark ? 'rgba(12, 21, 42, 0.85)' : 'rgba(255, 255, 255, 0.82)';
-  const nodeFillActive = isDark ? 'rgba(18, 32, 62, 0.96)' : 'rgba(255, 255, 255, 0.96)';
-  const nodeStrokeEmpty = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.14)';
+  const selectedBucket = dayBuckets.find((b) => b.day === selectedDay) ?? dayBuckets[0];
+  const monthLower = formatMonthNameLower(calendar.month);
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-      {/* SVG Archimedean Spiral */}
-      <div className="glass-card relative flex flex-col items-center justify-center p-4 sm:p-6 lg:col-span-7">
-        <div className="w-full max-w-[540px]">
-          <svg
-            viewBox="0 0 600 600"
-            className="h-auto w-full select-none overflow-visible"
-            role="img"
-            aria-label={`Calendario en espiral de ${calendar.month}`}
-          >
-            <defs>
-              <linearGradient id="spiralTrack" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#007AFF" stopOpacity="0.65" />
-                <stop offset="50%" stopColor="#38bdf8" stopOpacity="0.5" />
-                <stop offset="100%" stopColor="#10b981" stopOpacity="0.6" />
-              </linearGradient>
-              <radialGradient id="centerGlow" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor="#007AFF" stopOpacity={isDark ? 0.22 : 0.14} />
-                <stop offset="100%" stopColor="#007AFF" stopOpacity="0" />
-              </radialGradient>
-            </defs>
+    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+      {/* Left Column: Spiral-Bound Desk Calendar Card + Próximos */}
+      <div className="space-y-6 lg:col-span-7">
+        {/* Spiral-Bound Desk Calendar */}
+        <div className="relative pt-2">
+          <SpiralRings isDark={isDark} />
 
-            {/* Subtle concentric rings */}
-            <circle cx={CENTER} cy={CENTER} r={260} fill="none" stroke={ringStroke} strokeWidth="1" strokeDasharray="3 6" />
-            <circle cx={CENTER} cy={CENTER} r={170} fill="none" stroke={ringStroke} strokeWidth="1" strokeDasharray="3 6" />
-            <circle cx={CENTER} cy={CENTER} r={96} fill="url(#centerGlow)" />
-
-            {/* Spiral track */}
-            <path d={pathD} fill="none" stroke="url(#spiralTrack)" strokeWidth="2.5" strokeLinecap="round" />
-
-            {/* Center summary */}
-            <g textAnchor="middle">
-              <text
-                x={CENTER}
-                y={CENTER - 8}
-                fill={isDark ? '#a2b4d0' : '#425470'}
-                className="text-[11px] font-medium"
-              >
-                Cashflow
-              </text>
-              <text
-                x={CENTER}
-                y={CENTER + 16}
-                fill={isDark ? '#f5f8ff' : '#0b1426'}
-                className="text-[19px] font-semibold tabular-nums"
-              >
-                {formatEur(calendar.cashflow_eur)}
-              </text>
-            </g>
-
-            {/* Day nodes */}
-            {points.map(({ day, x, y, bucket }) => {
-              const isToday = bucket.date === todayYmd;
-              const isSelected = day === selectedDay;
-              const count = bucket.items.length;
-              const hasSubs = count > 0;
-              const primaryColor = hasSubs ? pickSubColor(bucket.items[0].color, bucket.items[0].id) : nodeStrokeEmpty;
-
-              const dayTextColor = isSelected
-                ? '#007AFF'
-                : isToday
-                  ? '#10b981'
-                  : hasSubs
-                    ? isDark
-                      ? '#f5f8ff'
-                      : '#0b1426'
-                    : isDark
-                      ? '#8ba1c4'
-                      : '#5b6f8e';
-
-              return (
-                <g
-                  key={day}
-                  transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}
-                  onClick={() => onSelectDay(day)}
-                  className="cursor-pointer"
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectDay(day);
-                    }
-                  }}
+          {/* Main Calendar Page */}
+          <div className="glass-panel relative z-10 overflow-hidden px-4 pb-5 pt-8 sm:px-6 sm:pb-6 sm:pt-9">
+            {/* Month Header inside card */}
+            <div className="mb-5 flex items-center justify-between gap-3">
+              <h2 className="text-xl font-bold tracking-[-0.02em] text-[var(--text-primary)] sm:text-2xl">
+                {formatMonthYearLower(calendar.month)}
+              </h2>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onChangeMonth(-1)}
+                  className="pressable flex h-8 w-8 items-center justify-center rounded-full border border-[var(--glass-border-subtle)] bg-[var(--glass-bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
+                  aria-label="Mes anterior"
                 >
-                  {/* Selection halo */}
-                  {isSelected && (
-                    <circle r={23} fill="none" stroke="#007AFF" strokeWidth="2.2" strokeOpacity="0.85" />
-                  )}
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeMonth(1)}
+                  className="pressable flex h-8 w-8 items-center justify-center rounded-full border border-[var(--glass-border-subtle)] bg-[var(--glass-bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
+                  aria-label="Mes siguiente"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
 
-                  {/* Today ring */}
-                  {isToday && (
-                    <circle r={20} fill="none" stroke="#10b981" strokeWidth="2" strokeDasharray="4 2" />
-                  )}
+            {/* Weekday Header (Monday-first) */}
+            <div className="mb-2 grid grid-cols-7 gap-1 text-center">
+              {WEEKDAYS.map((wd) => (
+                <div
+                  key={wd}
+                  className="py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]"
+                >
+                  {wd}
+                </div>
+              ))}
+            </div>
 
-                  {/* Node circle */}
-                  <circle
-                    r={16}
-                    fill={isSelected || hasSubs ? nodeFillActive : nodeFillEmpty}
-                    stroke={isSelected ? '#007AFF' : primaryColor}
-                    strokeWidth={hasSubs || isSelected ? 2 : 1.25}
-                  />
+            {/* Calendar Grid with smooth page transition */}
+            <div key={calendar.month} className="calendar-page-enter grid grid-cols-7 gap-1 sm:gap-1.5">
+              {Array.from({ length: leadingBlanks }).map((_, idx) => (
+                <div key={`blank-${idx}`} className="h-12 sm:h-14" aria-hidden="true" />
+              ))}
 
-                  {/* Day number */}
-                  <text
-                    y={hasSubs ? 1 : 4}
-                    textAnchor="middle"
-                    fill={dayTextColor}
-                    className="text-[11px] font-semibold tabular-nums"
+              {dayBuckets.map((bucket) => {
+                const isToday = bucket.date === todayYmd;
+                const isSelected = bucket.day === selectedDay;
+                const count = bucket.items.length;
+                const hasSubs = count > 0;
+
+                return (
+                  <button
+                    key={bucket.day}
+                    type="button"
+                    onClick={() => onSelectDay(bucket.day)}
+                    aria-label={`Día ${bucket.day}${hasSubs ? `, ${count} suscripciones` : ''}`}
+                    aria-pressed={isSelected}
+                    className={`pressable relative flex h-12 flex-col items-center justify-center rounded-2xl transition-colors sm:h-14 ${
+                      isSelected
+                        ? 'bg-[#007AFF]/12 ring-2 ring-[#007AFF] dark:bg-[#0A84FF]/18'
+                        : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                    }`}
                   >
-                    {day}
-                  </text>
-
-                  {/* Colored subscription dots inside bottom of node */}
-                  {hasSubs && (
-                    <g transform="translate(0, 9)">
-                      {bucket.items.slice(0, 3).map((item, idx) => {
-                        const shown = Math.min(bucket.items.length, 3);
-                        const offset = (idx - (shown - 1) / 2) * 6;
-                        return (
-                          <circle
-                            key={item.id}
-                            cx={offset}
-                            cy={0}
-                            r={2.3}
-                            fill={pickSubColor(item.color, item.id)}
+                    {hasSubs ? (
+                      <div className="relative flex items-center justify-center">
+                        {count === 1 ? (
+                          <BrandIcon
+                            name={bucket.items[0].name}
+                            id={bucket.items[0].id}
+                            color={bucket.items[0].color}
+                            size="md"
                           />
-                        );
-                      })}
-                    </g>
-                  )}
+                        ) : (
+                          <div className="flex items-center justify-center">
+                            {bucket.items.slice(0, 3).map((item, idx) => (
+                              <BrandIcon
+                                key={item.id}
+                                name={item.name}
+                                id={item.id}
+                                color={item.color}
+                                size="sm"
+                                className={
+                                  idx > 0
+                                    ? '-ml-2.5 ring-2 ring-white dark:ring-[#121e38]'
+                                    : 'ring-2 ring-white dark:ring-[#121e38]'
+                                }
+                              />
+                            ))}
+                          </div>
+                        )}
+                        {/* Tiny day number badge at bottom-right */}
+                        <span
+                          className={`absolute -bottom-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none tabular-nums shadow-sm ${
+                            isToday
+                              ? 'bg-[#111827] text-white dark:bg-white dark:text-[#0b1426]'
+                              : 'bg-white text-[#0b1426] ring-1 ring-black/10 dark:bg-[#1e2d4a] dark:text-[#f5f8ff] dark:ring-white/15'
+                          }`}
+                        >
+                          {bucket.day}
+                        </span>
+                      </div>
+                    ) : (
+                      <span
+                        className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold tabular-nums transition-colors ${
+                          isToday
+                            ? 'bg-[#111827] text-white shadow-sm dark:bg-white dark:text-[#0b1426]'
+                            : isSelected
+                              ? 'text-[#007AFF] dark:text-[#38bdf8]'
+                              : 'text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {bucket.day}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-                  {/* Count pill when multiple subscriptions fall on the same day */}
-                  {count > 1 && (
-                    <g transform="translate(13, -13)">
-                      <rect
-                        x={-9}
-                        y={-7}
-                        width={18}
-                        height={14}
-                        rx={7}
-                        fill="#007AFF"
-                        stroke={isDark ? '#060c1a' : '#ffffff'}
-                        strokeWidth="1.5"
-                      />
-                      <text y={3} textAnchor="middle" fill="#ffffff" className="text-[9px] font-bold tabular-nums">
-                        {count}
-                      </text>
-                    </g>
-                  )}
-                </g>
-              );
-            })}
-          </svg>
+          {/* Stacked Page Depth at Bottom Edge (2 offset layers) */}
+          <div
+            aria-hidden="true"
+            className="relative z-[5] mx-3.5 -mt-1.5 h-3 rounded-b-[18px] border border-t-0 border-[var(--glass-border)] bg-[var(--glass-bg)] shadow-sm"
+          />
+          <div
+            aria-hidden="true"
+            className="relative z-0 mx-7 -mt-1.5 h-2.5 rounded-b-[14px] border border-t-0 border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] opacity-85"
+          />
         </div>
 
-        {/* Legend */}
-        <div className="mt-2 flex flex-wrap items-center justify-center gap-4 text-xs text-[var(--text-secondary)]">
-          <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full border border-emerald-500 bg-emerald-500/20" />
-            Hoy
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#007AFF]" />
-            Seleccionado
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="rounded-full bg-[#007AFF] px-1.5 text-[10px] font-bold text-white">2</span>
-            Varios cobros
-          </span>
-        </div>
+        {/* Próximos Section */}
+        <section className="glass-card p-5 sm:p-6">
+          <div className="mb-3.5 flex items-center justify-between">
+            <h3 className="text-base font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+              Próximos
+            </h3>
+            {upcomingItems.length > 0 && (
+              <span className="text-xs font-medium text-[var(--text-tertiary)] tabular-nums">
+                {upcomingItems.length} {upcomingItems.length === 1 ? 'cargo' : 'cargos'}
+              </span>
+            )}
+          </div>
+
+          {upcomingItems.length === 0 ? (
+            <div className="glass-inset py-7 text-center text-sm text-[var(--text-secondary)]">
+              Sin más cargos en {monthLower}
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--divider)]">
+              {upcomingItems.map((item) => (
+                <button
+                  key={`${item.id}-${item.date}`}
+                  type="button"
+                  onClick={() => onEditSubscription(item.id)}
+                  className="flex w-full items-center justify-between gap-3 py-3 text-left transition-colors first:pt-1 last:pb-1 hover:opacity-85"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <BrandIcon name={item.name} id={item.id} color={item.color} size="md" />
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                        {item.name}
+                      </div>
+                      <div className="text-xs text-[var(--text-secondary)] tabular-nums">
+                        {formatDayMonthShort(item.date)}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="shrink-0 text-sm font-bold text-[var(--text-primary)] tabular-nums">
+                    {formatEur(item.amount_eur)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
 
-      {/* Selected Day Detail Drawer / Panel */}
-      <div className="glass-card flex flex-col justify-between p-5 sm:p-6 lg:col-span-5">
+      {/* Right Column: Selected Day Detail Panel */}
+      <div className="glass-card flex flex-col justify-between p-5 sm:p-6 lg:sticky lg:top-6 lg:col-span-5">
         <div>
           <div className="flex items-start justify-between gap-3 border-b border-[var(--divider)] pb-4">
             <div>
               <h3 className="text-xl font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
                 Día {selectedBucket?.day ?? selectedDay}
                 {selectedBucket?.date === todayYmd && (
-                  <span className="ml-2 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  <span className="ml-2 rounded-full bg-[#111827] px-2.5 py-0.5 text-xs font-semibold text-white dark:bg-white dark:text-[#0b1426]">
                     Hoy
                   </span>
                 )}
               </h3>
               <p className="mt-0.5 text-xs text-[var(--text-secondary)] tabular-nums">
-                {selectedBucket?.date}
+                {formatDayMonthShort(selectedBucket?.date)} · {selectedBucket?.date}
               </p>
             </div>
             <div className="text-right">
@@ -290,60 +377,53 @@ export function SpiralCalendar({
 
           <div className="mt-4 space-y-2.5">
             {selectedBucket && selectedBucket.items.length > 0 ? (
-              selectedBucket.items.map((item) => {
-                const color = pickSubColor(item.color, item.id);
-                return (
-                  <div
-                    key={item.id}
-                    className="glass-inset flex items-center justify-between gap-3 p-3.5"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold text-white shadow-sm"
-                        style={{ backgroundColor: color }}
-                      >
-                        {item.name.slice(0, 2).toUpperCase()}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate font-semibold text-[var(--text-primary)]">
-                            {item.name}
+              selectedBucket.items.map((item) => (
+                <div
+                  key={item.id}
+                  className="glass-inset flex items-center justify-between gap-3 p-3.5"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <BrandIcon name={item.name} id={item.id} color={item.color} size="md" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate font-semibold text-[var(--text-primary)]">
+                          {item.name}
+                        </span>
+                        {item.status === 'trial' && (
+                          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                            {statusLabel(item.status)}
                           </span>
-                          {item.status === 'trial' && (
-                            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-                              {statusLabel(item.status)}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs text-[var(--text-secondary)]">
-                          {cycleLabel(item.billing_cycle)}
-                          {item.currency !== 'EUR' && ` · ${formatCurrency(item.amount_original, item.currency)}`}
-                        </div>
+                        )}
                       </div>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className="font-semibold text-[var(--text-primary)] tabular-nums">
-                        {formatEur(item.amount_eur)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onEditSubscription(item.id)}
-                        className="pressable rounded-full p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
-                        title="Editar suscripción"
-                        aria-label={`Editar ${item.name}`}
-                      >
-                        <Edit3 className="h-4 w-4" />
-                      </button>
+                      <div className="text-xs text-[var(--text-secondary)]">
+                        {cycleLabel(item.billing_cycle)}
+                        {item.currency !== 'EUR' &&
+                          ` · ${formatCurrency(item.amount_original, item.currency)}`}
+                      </div>
                     </div>
                   </div>
-                );
-              })
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="font-semibold text-[var(--text-primary)] tabular-nums">
+                      {formatEur(item.amount_eur)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onEditSubscription(item.id)}
+                      className="pressable rounded-full p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
+                      title="Editar suscripción"
+                      aria-label={`Editar ${item.name}`}
+                    >
+                      <Edit3 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              ))
             ) : (
               <div className="glass-inset flex flex-col items-center justify-center py-10 text-center">
                 <p className="text-sm font-medium text-[var(--text-primary)]">Sin cobros este día</p>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Toca otro día en la espiral o añade una suscripción.
+                  Selecciona otro día en el calendario o añade una suscripción.
                 </p>
               </div>
             )}

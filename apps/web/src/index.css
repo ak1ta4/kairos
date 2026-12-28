@@ -220,6 +220,21 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  .calendar-page-enter {
+    animation: calendarPageFade 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes calendarPageFade {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

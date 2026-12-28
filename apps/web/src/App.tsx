@@ -2,9 +2,9 @@ import { useEffect, useState, type ComponentType } from 'react';
 import {
   Bell,
   Bot,
+  CalendarDays,
   LogOut,
   Moon,
-  Orbit,
   Plus,
   Power,
   RefreshCw,
@@ -33,7 +33,7 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: 'Suscripciones', shortLabel: 'Espiral', title: 'Suscripciones', icon: Orbit },
+  { id: 'dashboard', label: 'Suscripciones', shortLabel: 'Calendario', title: 'Suscripciones', icon: CalendarDays },
   { id: 'reminders', label: 'Recordatorios', shortLabel: 'Avisos', title: 'Recordatorios', icon: Bell },
   { id: 'ai', label: 'Asistente IA', shortLabel: 'IA', title: 'Asistente IA', icon: Bot },
   { id: 'control', label: 'Control PC', shortLabel: 'Control', title: 'Control Homelab', icon: Power, adminOnly: true },

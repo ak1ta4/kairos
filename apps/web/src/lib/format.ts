@@ -39,10 +39,47 @@ const MONTH_NAMES = [
   'Diciembre',
 ];
 
+const MONTH_NAMES_SHORT = [
+  'ene',
+  'feb',
+  'mar',
+  'abr',
+  'may',
+  'jun',
+  'jul',
+  'ago',
+  'sep',
+  'oct',
+  'nov',
+  'dic',
+];
+
 export function formatMonthLabel(ym: string): string {
   const [y, m] = ym.split('-').map(Number);
   if (!y || !m || m < 1 || m > 12) return ym;
   return `${MONTH_NAMES[m - 1]} ${y}`;
+}
+
+export function formatMonthNameLower(ym: string): string {
+  const [, m] = ym.split('-').map(Number);
+  if (!m || m < 1 || m > 12) return ym;
+  return MONTH_NAMES[m - 1].toLowerCase();
+}
+
+export function formatMonthYearLower(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m || m < 1 || m > 12) return ym;
+  return `${MONTH_NAMES[m - 1].toLowerCase()} ${y}`;
+}
+
+export function formatDayMonthShort(isoOrYmd: string | null | undefined): string {
+  if (!isoOrYmd) return 'Sin fecha';
+  const clean = isoOrYmd.slice(0, 10);
+  const parts = clean.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoOrYmd;
+  const [, m, d] = parts;
+  if (m < 1 || m > 12) return isoOrYmd;
+  return `${d} ${MONTH_NAMES_SHORT[m - 1]}`;
 }
 
 export function getCurrentMonthYm(date = new Date()): string {

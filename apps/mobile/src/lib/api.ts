@@ -205,6 +205,24 @@ export const api = {
     return data.subscription ?? (data as Subscription);
   },
 
+  async updateSubscription(
+    id: number,
+    patch: Partial<CreateSubscriptionInput> & { status?: Subscription['status'] }
+  ): Promise<Subscription> {
+    const data = await request<{ subscription?: Subscription } & Partial<Subscription>>(
+      `/api/subscriptions/${id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    );
+    return data.subscription ?? (data as Subscription);
+  },
+
+  async deleteSubscription(id: number): Promise<void> {
+    await request<void>(`/api/subscriptions/${id}`, { method: 'DELETE' });
+  },
+
   async getReminders(): Promise<Reminder[]> {
     const data = await request<
       { reminders?: Reminder[]; items?: Reminder[] } | Reminder[]

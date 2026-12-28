@@ -94,9 +94,9 @@ function KairosShell() {
   const dockTabs: DockTab[] = [
     {
       key: 'subscriptions',
-      label: 'Espiral',
-      icon: 'disc-outline',
-      activeIcon: 'disc',
+      label: 'Suscripciones',
+      icon: 'calendar-outline',
+      activeIcon: 'calendar',
     },
     {
       key: 'reminders',
