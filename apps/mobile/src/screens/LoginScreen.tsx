@@ -3,16 +3,19 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { api, getStoredServerUrl } from '../lib/api';
-import { colors } from '../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { api, ApiError, getStoredServerUrl } from '../lib/api';
+import { useTheme } from '../theme';
+import { GlassButton, GlassCard } from '../components/Glass';
 import type { UserPublic } from '../types';
 
 interface LoginScreenProps {
@@ -20,9 +23,13 @@ interface LoginScreenProps {
 }
 
 export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
-  const [serverUrl, setServerUrl] = useState('');
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+
+  const [serverUrl, setServerUrl] = useState('http://100.64.0.1:3080');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showTotp, setShowTotp] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,15 +41,30 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
   async function handleSubmit() {
     if (!serverUrl.trim() || !username.trim() || !password) {
       setError('Completa servidor, usuario y contraseña.');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
       return;
     }
-    setLoading(true);
     setError(null);
+    setLoading(true);
     try {
-      const res = await api.login(serverUrl, username.trim(), password, totpCode);
+      const res = await api.login(
+        serverUrl.trim(),
+        username.trim(),
+        password,
+        showTotp ? totpCode.trim() : undefined
+      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       onLoggedIn(res.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error de autenticación');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : 'No se pudo conectar con el servidor.';
+      setError(msg);
+      if (msg.toLowerCase().includes('totp') || msg.toLowerCase().includes('2fa')) {
+        setShowTotp(true);
+      }
     } finally {
       setLoading(false);
     }
@@ -50,183 +72,283 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
 
   return (
     <KeyboardAvoidingView
-      style={styles.root}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={styles.flex}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <ScrollView
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingTop: Math.max(insets.top, 20) + 16,
+            paddingBottom: Math.max(insets.bottom, 20) + 24,
+          },
+        ]}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
-        <View style={styles.brand}>
-          <View style={styles.logoBadge}>
-            <Ionicons name="planet-outline" size={32} color={colors.accent} />
+        <View style={styles.brandBlock}>
+          <View
+            style={[
+              styles.brandBadge,
+              {
+                backgroundColor: theme.glassFillStrong,
+                borderColor: theme.glassBorder,
+              },
+            ]}
+          >
+            <Ionicons name="disc" size={28} color={theme.accent} />
           </View>
-          <Text style={styles.title}>Kairos</Text>
-          <Text style={styles.subtitle}>
-            Suscripciones, recordatorios y control personal
+          <Text style={[styles.wordmark, { color: theme.text }]}>Kairos</Text>
+          <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
+            Suscripciones, avisos y control del homelab
           </Text>
         </View>
 
-        <View style={styles.card}>
-          <Text style={styles.label}>Servidor Kairos (URL)</Text>
-          <TextInput
-            style={styles.input}
-            value={serverUrl}
-            onChangeText={setServerUrl}
-            placeholder="https://kairos.tudominio.com"
-            placeholderTextColor={colors.textDim}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-          />
+        <GlassCard radius={28} contentStyle={styles.cardBody}>
+          <View style={styles.field}>
+            <Text style={[styles.label, { color: theme.textSecondary }]}>
+              Servidor
+            </Text>
+            <TextInput
+              value={serverUrl}
+              onChangeText={setServerUrl}
+              placeholder="http://100.64.0.1:3080"
+              placeholderTextColor={theme.textTertiary}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              style={[
+                styles.input,
+                {
+                  color: theme.text,
+                  backgroundColor: theme.inputFill,
+                  borderColor: theme.glassBorderSubtle,
+                },
+              ]}
+            />
+          </View>
 
-          <Text style={styles.label}>Usuario</Text>
-          <TextInput
-            style={styles.input}
-            value={username}
-            onChangeText={setUsername}
-            placeholder="admin"
-            placeholderTextColor={colors.textDim}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
+          <View style={styles.field}>
+            <Text style={[styles.label, { color: theme.textSecondary }]}>
+              Usuario
+            </Text>
+            <TextInput
+              value={username}
+              onChangeText={setUsername}
+              placeholder="tu usuario"
+              placeholderTextColor={theme.textTertiary}
+              autoCapitalize="none"
+              autoCorrect={false}
+              textContentType="username"
+              style={[
+                styles.input,
+                {
+                  color: theme.text,
+                  backgroundColor: theme.inputFill,
+                  borderColor: theme.glassBorderSubtle,
+                },
+              ]}
+            />
+          </View>
 
-          <Text style={styles.label}>Contraseña</Text>
-          <TextInput
-            style={styles.input}
-            value={password}
-            onChangeText={setPassword}
-            placeholder="••••••••"
-            placeholderTextColor={colors.textDim}
-            secureTextEntry
-          />
+          <View style={styles.field}>
+            <Text style={[styles.label, { color: theme.textSecondary }]}>
+              Contraseña
+            </Text>
+            <TextInput
+              value={password}
+              onChangeText={setPassword}
+              placeholder="••••••••"
+              placeholderTextColor={theme.textTertiary}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              textContentType="password"
+              onSubmitEditing={handleSubmit}
+              style={[
+                styles.input,
+                {
+                  color: theme.text,
+                  backgroundColor: theme.inputFill,
+                  borderColor: theme.glassBorderSubtle,
+                },
+              ]}
+            />
+          </View>
 
-          <Text style={styles.label}>Código 2FA / TOTP (opcional)</Text>
-          <TextInput
-            style={styles.input}
-            value={totpCode}
-            onChangeText={setTotpCode}
-            placeholder="123456"
-            placeholderTextColor={colors.textDim}
-            keyboardType="number-pad"
-            maxLength={6}
-          />
+          <Pressable
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              setShowTotp((v) => !v);
+            }}
+            style={styles.totpToggle}
+          >
+            <Ionicons
+              name={showTotp ? 'shield-checkmark' : 'shield-outline'}
+              size={16}
+              color={theme.accent}
+            />
+            <Text style={[styles.totpToggleText, { color: theme.accent }]}>
+              {showTotp ? 'Ocultar código 2FA (TOTP)' : 'Tengo código 2FA (TOTP)'}
+            </Text>
+          </Pressable>
+
+          {showTotp && (
+            <View style={styles.field}>
+              <Text style={[styles.label, { color: theme.textSecondary }]}>
+                Código TOTP
+              </Text>
+              <TextInput
+                value={totpCode}
+                onChangeText={setTotpCode}
+                placeholder="123456"
+                placeholderTextColor={theme.textTertiary}
+                keyboardType="number-pad"
+                autoCapitalize="none"
+                maxLength={6}
+                style={[
+                  styles.input,
+                  styles.tabular,
+                  {
+                    color: theme.text,
+                    backgroundColor: theme.inputFill,
+                    borderColor: theme.glassBorderSubtle,
+                  },
+                ]}
+              />
+            </View>
+          )}
 
           {error ? (
-            <View style={styles.errorBox}>
-              <Ionicons name="alert-circle-outline" size={16} color={colors.danger} />
-              <Text style={styles.errorText}>{error}</Text>
+            <View
+              style={[
+                styles.errorBox,
+                { backgroundColor: theme.dangerSoft, borderColor: theme.danger },
+              ]}
+            >
+              <Ionicons name="alert-circle" size={16} color={theme.danger} />
+              <Text style={[styles.errorText, { color: theme.danger }]}>
+                {error}
+              </Text>
             </View>
           ) : null}
 
-          <TouchableOpacity
-            style={[styles.button, loading && styles.buttonDisabled]}
-            onPress={handleSubmit}
-            disabled={loading}
-            activeOpacity={0.85}
-          >
+          <View style={styles.ctaWrap}>
             {loading ? (
-              <ActivityIndicator color={colors.text} />
+              <View
+                style={[
+                  styles.loadingBtn,
+                  { backgroundColor: theme.accent },
+                ]}
+              >
+                <ActivityIndicator color="#FFFFFF" />
+              </View>
             ) : (
-              <Text style={styles.buttonText}>Iniciar sesión</Text>
+              <GlassButton
+                label="Entrar"
+                variant="primary"
+                onPress={handleSubmit}
+                style={styles.fullBtn}
+              />
             )}
-          </TouchableOpacity>
-        </View>
+          </View>
+        </GlassCard>
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
+  flex: {
     flex: 1,
-    backgroundColor: colors.bg,
   },
-  scroll: {
+  scrollContent: {
     flexGrow: 1,
     justifyContent: 'center',
-    padding: 24,
+    paddingHorizontal: 20,
+    gap: 24,
   },
-  brand: {
+  brandBlock: {
     alignItems: 'center',
-    marginBottom: 28,
+    gap: 8,
   },
-  logoBadge: {
-    width: 64,
-    height: 64,
+  brandBadge: {
+    width: 60,
+    height: 60,
     borderRadius: 20,
-    backgroundColor: colors.accentSoft,
     borderWidth: 1,
-    borderColor: colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 14,
+    marginBottom: 4,
   },
-  title: {
-    fontSize: 30,
+  wordmark: {
+    fontSize: 34,
     fontWeight: '700',
-    color: colors.text,
-    letterSpacing: -0.5,
+    letterSpacing: -0.8,
   },
   subtitle: {
-    fontSize: 14,
-    color: colors.textMuted,
-    marginTop: 6,
+    fontSize: 15,
     textAlign: 'center',
   },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: 20,
+  cardBody: {
     padding: 20,
-    borderWidth: 1,
-    borderColor: colors.border,
+    gap: 14,
+  },
+  field: {
+    gap: 6,
   },
   label: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
-    color: colors.textMuted,
-    marginBottom: 6,
-    marginTop: 12,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    marginLeft: 4,
   },
   input: {
-    backgroundColor: colors.surfaceAlt,
+    minHeight: 48,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
     paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: colors.text,
-    fontSize: 15,
+    fontSize: 16,
+  },
+  tabular: {
+    fontVariant: ['tabular-nums'],
+    letterSpacing: 3,
+  },
+  totpToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    paddingVertical: 4,
+  },
+  totpToggleText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: colors.dangerSoft,
-    borderRadius: 10,
-    padding: 10,
-    marginTop: 14,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
   },
   errorText: {
-    color: colors.danger,
-    fontSize: 13,
     flex: 1,
+    fontSize: 13,
+    fontWeight: '500',
   },
-  button: {
-    backgroundColor: colors.accent,
-    borderRadius: 12,
-    paddingVertical: 14,
+  ctaWrap: {
+    marginTop: 6,
+  },
+  fullBtn: {
+    width: '100%',
+    minHeight: 50,
+  },
+  loadingBtn: {
+    width: '100%',
+    minHeight: 50,
+    borderRadius: 999,
     alignItems: 'center',
-    marginTop: 20,
-  },
-  buttonDisabled: {
-    opacity: 0.65,
-  },
-  buttonText: {
-    color: colors.text,
-    fontSize: 16,
-    fontWeight: '600',
+    justifyContent: 'center',
   },
 });

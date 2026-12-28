@@ -1,198 +1,232 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import { api, getStoredServerUrl } from '../lib/api';
 import { scheduleLocalNotifications } from '../lib/notifications';
-import { colors } from '../theme';
+import { useTheme, type ThemePreference } from '../theme';
+import {
+  GlassButton,
+  GlassCard,
+  GlassSegmentedControl,
+} from '../components/Glass';
 import type { UserPublic } from '../types';
 
 interface SettingsScreenProps {
   user: UserPublic;
+  bottomInset?: number;
   onLoggedOut: () => void;
 }
 
-export function SettingsScreen({ user, onLoggedOut }: SettingsScreenProps) {
-  const [serverUrl, setServerUrl] = useState('');
-  const [syncing, setSyncing] = useState(false);
+export function SettingsScreen({
+  user,
+  bottomInset = 96,
+  onLoggedOut,
+}: SettingsScreenProps) {
+  const { theme, preference, setPreference } = useTheme();
+  const [serverUrl, setServerUrl] = useState('—');
+  const [notifStatus, setNotifStatus] = useState<string | null>(null);
 
   useEffect(() => {
     getStoredServerUrl().then(setServerUrl).catch(() => {});
   }, []);
 
-  async function handleSyncNotifications() {
-    setSyncing(true);
+  async function handleSyncNotifs() {
+    setNotifStatus(null);
     try {
       const [subs, rems] = await Promise.all([
         api.getSubscriptions(),
         api.getReminders(),
       ]);
-      const result = await scheduleLocalNotifications(subs, rems);
-      if (!result.permissionGranted) {
-        Alert.alert(
-          'Permisos denegados',
-          'Activa las notificaciones para Kairos en Ajustes de iOS.'
-        );
+      const res = await scheduleLocalNotifications(subs, rems);
+      if (!res.permissionGranted) {
+        setNotifStatus('Permiso de notificaciones denegado.');
       } else {
-        Alert.alert(
-          'Notificaciones sincronizadas',
-          `${result.scheduledCount} avisos locales programados en el dispositivo.`
-        );
+        setNotifStatus(`${res.scheduledCount} notificaciones locales programadas.`);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
-    } catch (err) {
-      Alert.alert(
-        'Error',
-        err instanceof Error ? err.message : 'No se pudieron sincronizar los avisos.'
-      );
-    } finally {
-      setSyncing(false);
+    } catch {
+      setNotifStatus('Error al sincronizar notificaciones.');
     }
   }
 
-  async function handleLogout() {
-    await api.logout();
-    onLoggedOut();
+  function handleLogout() {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    Alert.alert('Cerrar sesión', '¿Quieres salir de tu cuenta en este dispositivo?', [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Cerrar sesión',
+        style: 'destructive',
+        onPress: async () => {
+          await api.logout();
+          onLoggedOut();
+        },
+      },
+    ]);
   }
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={styles.content}>
-      <Text style={styles.screenTitle}>Ajustes</Text>
+    <ScrollView
+      contentContainerStyle={[
+        styles.scrollContent,
+        { paddingBottom: bottomInset + 20 },
+      ]}
+      showsVerticalScrollIndicator={false}
+    >
+      <Text style={[styles.largeTitle, { color: theme.text }]}>Ajustes</Text>
 
-      <View style={styles.card}>
-        <Text style={styles.sectionLabel}>Cuenta</Text>
-        <View style={styles.infoRow}>
-          <Text style={styles.infoKey}>Usuario</Text>
-          <Text style={styles.infoVal}>{user.username}</Text>
-        </View>
-        <View style={styles.infoRow}>
-          <Text style={styles.infoKey}>Rol</Text>
-          <Text style={styles.infoVal}>{user.role}</Text>
-        </View>
-        <View style={styles.infoRow}>
-          <Text style={styles.infoKey}>Límite IA diario</Text>
-          <Text style={styles.infoVal}>{user.ai_daily_limit}</Text>
-        </View>
-        <View style={styles.infoRow}>
-          <Text style={styles.infoKey}>2FA (TOTP)</Text>
-          <Text style={styles.infoVal}>
-            {user.totp_enabled ? 'Activado' : 'Desactivado'}
+      {/* Apariencia */}
+      <GlassCard radius={24} contentStyle={styles.sectionCard}>
+        <Text style={[styles.sectionTitle, { color: theme.text }]}>
+          Apariencia
+        </Text>
+        <GlassSegmentedControl<ThemePreference>
+          value={preference}
+          onChange={setPreference}
+          options={[
+            { key: 'system', label: 'Sistema' },
+            { key: 'dark', label: 'Oscuro' },
+            { key: 'light', label: 'Claro' },
+          ]}
+        />
+      </GlassCard>
+
+      {/* Cuenta y servidor */}
+      <GlassCard radius={24} contentStyle={styles.sectionCard}>
+        <Text style={[styles.sectionTitle, { color: theme.text }]}>
+          Cuenta y servidor
+        </Text>
+        <View
+          style={[
+            styles.infoRow,
+            { borderBottomColor: theme.separator },
+          ]}
+        >
+          <Text style={[styles.infoKey, { color: theme.textSecondary }]}>
+            Usuario
+          </Text>
+          <Text style={[styles.infoVal, { color: theme.text }]}>
+            {user.username}
           </Text>
         </View>
-      </View>
+        <View
+          style={[
+            styles.infoRow,
+            { borderBottomColor: theme.separator },
+          ]}
+        >
+          <Text style={[styles.infoKey, { color: theme.textSecondary }]}>
+            Rol
+          </Text>
+          <Text style={[styles.infoVal, { color: theme.text }]}>
+            {user.role}
+          </Text>
+        </View>
+        <View
+          style={[
+            styles.infoRow,
+            { borderBottomColor: theme.separator },
+          ]}
+        >
+          <Text style={[styles.infoKey, { color: theme.textSecondary }]}>
+            2FA (TOTP)
+          </Text>
+          <Text style={[styles.infoVal, { color: theme.text }]}>
+            {user.totp_enabled ? 'Activo' : 'Desactivado'}
+          </Text>
+        </View>
+        <View style={styles.infoRowLast}>
+          <Text style={[styles.infoKey, { color: theme.textSecondary }]}>
+            Servidor
+          </Text>
+          <Text
+            style={[styles.infoVal, { color: theme.text }]}
+            numberOfLines={1}
+          >
+            {serverUrl}
+          </Text>
+        </View>
+      </GlassCard>
 
-      <View style={styles.card}>
-        <Text style={styles.sectionLabel}>Servidor</Text>
-        <Text style={styles.serverUrl}>{serverUrl || '—'}</Text>
-      </View>
+      {/* Notificaciones locales */}
+      <GlassCard radius={24} contentStyle={styles.sectionCard}>
+        <Text style={[styles.sectionTitle, { color: theme.text }]}>
+          Notificaciones locales
+        </Text>
+        <GlassButton
+          label="Sincronizar ahora"
+          icon="notifications-outline"
+          onPress={handleSyncNotifs}
+        />
+        {notifStatus ? (
+          <Text style={[styles.statusText, { color: theme.textSecondary }]}>
+            {notifStatus}
+          </Text>
+        ) : null}
+      </GlassCard>
 
-      <TouchableOpacity
-        style={styles.actionBtn}
-        onPress={handleSyncNotifications}
-        disabled={syncing}
-      >
-        {syncing ? (
-          <ActivityIndicator color={colors.text} size="small" />
-        ) : (
-          <Ionicons name="notifications-outline" size={18} color={colors.text} />
-        )}
-        <Text style={styles.actionBtnText}>Sincronizar avisos locales (iOS)</Text>
-      </TouchableOpacity>
-
-      <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
-        <Ionicons name="log-out-outline" size={18} color={colors.danger} />
-        <Text style={styles.logoutBtnText}>Cerrar sesión</Text>
-      </TouchableOpacity>
+      {/* Cerrar sesión */}
+      <GlassButton
+        label="Cerrar sesión"
+        icon="log-out-outline"
+        variant="danger"
+        onPress={handleLogout}
+      />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: colors.bg,
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    gap: 14,
   },
-  content: {
-    padding: 16,
-    paddingBottom: 32,
-  },
-  screenTitle: {
-    fontSize: 24,
+  largeTitle: {
+    fontSize: 34,
     fontWeight: '700',
-    color: colors.text,
-    marginBottom: 16,
+    letterSpacing: -0.7,
+    marginBottom: 2,
   },
-  card: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 16,
+  sectionCard: {
     padding: 16,
-    marginBottom: 14,
+    gap: 12,
   },
-  sectionLabel: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 10,
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: -0.2,
   },
   infoRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingVertical: 7,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 12,
+  },
+  infoRowLast: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 8,
+    gap: 12,
   },
   infoKey: {
-    color: colors.textMuted,
     fontSize: 14,
   },
   infoVal: {
-    color: colors.text,
     fontSize: 14,
     fontWeight: '600',
+    flexShrink: 1,
+    textAlign: 'right',
   },
-  serverUrl: {
-    color: colors.text,
-    fontSize: 14,
-  },
-  actionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: colors.accent,
-    borderRadius: 12,
-    paddingVertical: 14,
-    marginBottom: 12,
-  },
-  actionBtnText: {
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  logoutBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: colors.dangerSoft,
-    borderWidth: 1,
-    borderColor: colors.danger,
-    borderRadius: 12,
-    paddingVertical: 14,
-  },
-  logoutBtnText: {
-    color: colors.danger,
-    fontSize: 15,
-    fontWeight: '600',
+  statusText: {
+    fontSize: 13,
   },
 });

@@ -8,14 +8,17 @@ import {
   Eye,
   EyeOff,
   Plus,
-  Radio,
   Trash2,
 } from 'lucide-react';
 import type { FeedResponse, Reminder } from '@kairos/shared';
 import { api, ApiError } from '../lib/api';
 import { formatShortDate } from '../lib/format';
 
-export function RemindersView() {
+interface RemindersViewProps {
+  refreshTick?: number;
+}
+
+export function RemindersView({ refreshTick = 0 }: RemindersViewProps) {
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [feed, setFeed] = useState<FeedResponse | null>(null);
   const [filter, setFilter] = useState<'pending' | 'done' | 'all'>('pending');
@@ -49,7 +52,7 @@ export function RemindersView() {
 
   useEffect(() => {
     void loadAll();
-  }, [loadAll]);
+  }, [loadAll, refreshTick]);
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
@@ -119,83 +122,67 @@ export function RemindersView() {
   });
 
   function priorityStyle(p: number): string {
-    if (p >= 5) return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
-    if (p === 4) return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
-    if (p === 3) return 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30';
-    return 'bg-slate-800 text-slate-400 border-slate-700';
+    if (p >= 5) return 'bg-rose-500/15 text-rose-700 dark:text-rose-300';
+    if (p === 4) return 'bg-amber-500/15 text-amber-700 dark:text-amber-300';
+    if (p === 3) return 'bg-[#007AFF]/15 text-[#007AFF] dark:text-sky-300';
+    return 'bg-slate-500/15 text-[var(--text-secondary)]';
   }
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-white">Recordatorios & Texto Único</h1>
-        <p className="mt-0.5 text-sm text-slate-400">
-          Notas rápidas sincronizadas con el notch de Mado, Arch bar y Wallpaper Engine.
-        </p>
-      </div>
-
-      {/* Live Mado Notch Preview Pill */}
-      <div className="glass-card p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
-            <Radio className="h-4 w-4 animate-pulse" />
-            Vista previa Mado Notch (Texto Único)
-          </div>
+      {/* Translucent Mado Notch Live Feed Pill */}
+      <div className="flex flex-col items-center gap-2.5">
+        <div className="glass-pill flex max-w-full items-center gap-3 px-4 py-2.5 sm:px-5">
+          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.75)]" />
+          <span className="truncate font-mono text-xs text-[var(--text-primary)] sm:text-sm">
+            {feed?.text ?? 'Cargando feed Mado Notch…'}
+          </span>
           <button
             type="button"
-            onClick={copyFeedUrl}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:text-white"
+            onClick={() => void copyFeedUrl()}
+            className="pressable ml-1 inline-flex shrink-0 items-center gap-1 rounded-full bg-black/5 px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-black/10 hover:text-[var(--text-primary)] dark:bg-white/10 dark:hover:bg-white/15"
+            title="Copiar URL del feed"
           >
-            {copiedUrl ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-            {copiedUrl ? 'URL copiada' : 'Copiar URL del feed'}
+            {copiedUrl ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+            <span className="hidden sm:inline">{copiedUrl ? 'Copiado' : 'Feed URL'}</span>
           </button>
         </div>
-
-        <div className="mt-4 flex justify-center">
-          <div className="inline-flex max-w-full items-center gap-2.5 rounded-full border border-slate-700/90 bg-black px-5 py-2.5 shadow-lg shadow-emerald-500/5">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
-            <span className="truncate font-mono text-xs text-slate-100 sm:text-sm">
-              {feed?.text ?? 'Cargando feed...'}
-            </span>
-          </div>
-        </div>
-        <p className="mt-3 text-center font-mono text-[11px] text-slate-500">{feedUrl}</p>
       </div>
 
       {/* Quick Add Form */}
-      <form onSubmit={handleCreate} className="glass-card space-y-3 p-5">
-        <div className="flex flex-col gap-3 sm:flex-row">
+      <form onSubmit={handleCreate} className="glass-card space-y-3 p-4 sm:p-5">
+        <div className="flex flex-col gap-2.5 sm:flex-row">
           <input
             type="text"
             required
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Añadir recordatorio rápido (ej. Cancelar trial antes del viernes)..."
+            placeholder="Añadir recordatorio (ej. Cancelar trial antes del viernes)…"
             className="input-field flex-1"
           />
           <button type="submit" disabled={submitting} className="btn-primary shrink-0">
             <Plus className="h-4 w-4" />
-            {submitting ? 'Añadiendo...' : 'Añadir'}
+            {submitting ? 'Añadiendo…' : 'Añadir'}
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
+        <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--text-secondary)]">
           <label className="flex items-center gap-2">
-            <span>Fecha:</span>
+            <span>Fecha</span>
             <input
               type="date"
               value={dueAt}
               onChange={(e) => setDueAt(e.target.value)}
-              className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 focus:border-emerald-500/60 focus:outline-none"
+              className="input-field w-auto py-1 text-xs"
             />
           </label>
 
           <label className="flex items-center gap-2">
-            <span>Prioridad:</span>
+            <span>Prioridad</span>
             <select
               value={priority}
               onChange={(e) => setPriority(Number(e.target.value))}
-              className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 focus:border-emerald-500/60 focus:outline-none"
+              className="input-field w-auto py-1 text-xs"
             >
               <option value={1}>1 · Baja</option>
               <option value={2}>2 · Normal-</option>
@@ -210,51 +197,62 @@ export function RemindersView() {
               type="checkbox"
               checked={showInFeed}
               onChange={(e) => setShowInFeed(e.target.checked)}
-              className="h-3.5 w-3.5 rounded accent-emerald-500"
+              className="h-4 w-4 rounded accent-[#007AFF]"
             />
-            <span>Mostrar en feed / notch</span>
+            <span>Mostrar en Mado Notch</span>
           </label>
         </div>
       </form>
 
-      {/* Filter Bar */}
-      <div className="flex items-center gap-2">
-        {(['pending', 'done', 'all'] as const).map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            onClick={() => setFilter(tab)}
-            className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
-              filter === tab
-                ? 'bg-emerald-500/20 text-emerald-300'
-                : 'bg-slate-900/70 text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            {tab === 'pending' ? 'Pendientes' : tab === 'done' ? 'Completados' : 'Todos'}
-          </button>
-        ))}
+      {/* Filter Segmented Control */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="glass-pill inline-flex items-center p-1" role="tablist">
+          {(['pending', 'done', 'all'] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              aria-selected={filter === tab}
+              onClick={() => setFilter(tab)}
+              className={`pressable rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                filter === tab
+                  ? 'bg-[#007AFF] text-white shadow-[0_4px_12px_-2px_rgba(0,122,255,0.55)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {tab === 'pending' ? 'Pendientes' : tab === 'done' ? 'Completados' : 'Todos'}
+            </button>
+          ))}
+        </div>
+        <span className="text-xs text-[var(--text-secondary)] tabular-nums">
+          {filtered.length} {filtered.length === 1 ? 'aviso' : 'avisos'}
+        </span>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
+        <div className="rounded-2xl border border-rose-500/35 bg-rose-500/12 px-4 py-3 text-sm text-rose-600 dark:text-rose-300">
           {error}
         </div>
       )}
 
-      {/* List */}
-      <div className="space-y-2.5">
-        {loading && reminders.length === 0 ? (
-          <div className="glass-card p-8 text-center text-sm text-slate-400">Cargando recordatorios...</div>
-        ) : filtered.length === 0 ? (
-          <div className="glass-card flex flex-col items-center justify-center p-10 text-center">
-            <Bell className="h-8 w-8 text-slate-600" />
-            <p className="mt-2 text-sm font-medium text-slate-300">No hay recordatorios en esta vista</p>
-          </div>
-        ) : (
-          filtered.map((r) => (
+      {/* Crisp Grouped Inset Reminder Rows inside Frosted Glass */}
+      {loading && reminders.length === 0 ? (
+        <div className="glass-card p-8 text-center text-sm text-[var(--text-secondary)]">
+          Cargando recordatorios…
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="glass-card flex flex-col items-center justify-center p-10 text-center">
+          <Bell className="h-7 w-7 text-[var(--text-tertiary)]" />
+          <p className="mt-2.5 text-sm font-medium text-[var(--text-primary)]">
+            No hay recordatorios en esta vista
+          </p>
+        </div>
+      ) : (
+        <div className="glass-card divide-y divide-[var(--divider)] overflow-hidden">
+          {filtered.map((r) => (
             <div
               key={r.id}
-              className={`glass-card flex items-center justify-between gap-3 p-4 transition ${
+              className={`flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5 ${
                 r.done ? 'opacity-60' : ''
               }`}
             >
@@ -262,26 +260,30 @@ export function RemindersView() {
                 <button
                   type="button"
                   onClick={() => void toggleDone(r)}
-                  className="mt-0.5 shrink-0 text-slate-400 transition hover:text-emerald-400"
+                  className="pressable mt-0.5 shrink-0 text-[var(--text-secondary)] transition-colors hover:text-[#007AFF]"
                   title={r.done ? 'Marcar como pendiente' : 'Marcar como completado'}
                 >
                   {r.done ? (
-                    <CheckCircle2 className="h-5 w-5 text-emerald-400" />
+                    <CheckCircle2 className="h-5 w-5 text-[#007AFF]" />
                   ) : (
                     <Circle className="h-5 w-5" />
                   )}
                 </button>
 
                 <div className="min-w-0">
-                  <p className={`text-sm font-medium ${r.done ? 'line-through text-slate-500' : 'text-slate-100'}`}>
+                  <p
+                    className={`text-sm font-medium ${
+                      r.done ? 'line-through text-[var(--text-tertiary)]' : 'text-[var(--text-primary)]'
+                    }`}
+                  >
                     {r.text}
                   </p>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
-                    <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${priorityStyle(r.priority)}`}>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${priorityStyle(r.priority)}`}>
                       P{r.priority}
                     </span>
                     {r.due_at && (
-                      <span className="font-mono text-[11px] text-slate-400">
+                      <span className="font-mono text-[11px] text-[var(--text-secondary)] tabular-nums">
                         {formatShortDate(r.due_at)}
                       </span>
                     )}
@@ -289,14 +291,14 @@ export function RemindersView() {
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   onClick={() => void toggleFeed(r)}
-                  className={`rounded-lg p-2 transition ${
+                  className={`pressable rounded-full p-2 transition-colors ${
                     r.show_in_feed
-                      ? 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'
-                      : 'text-slate-500 hover:bg-slate-800 hover:text-slate-300'
+                      ? 'bg-[#007AFF]/15 text-[#007AFF]'
+                      : 'text-[var(--text-tertiary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10'
                   }`}
                   title={r.show_in_feed ? 'Visible en el feed' : 'Oculto en el feed'}
                 >
@@ -305,16 +307,16 @@ export function RemindersView() {
                 <button
                   type="button"
                   onClick={() => void handleDelete(r.id)}
-                  className="rounded-lg p-2 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-400"
+                  className="pressable rounded-full p-2 text-[var(--text-tertiary)] transition-colors hover:bg-rose-500/15 hover:text-rose-500"
                   title="Eliminar"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
             </div>
-          ))
-        )}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import {
   Copy,
   KeyRound,
   Lock,
+  LogOut,
   Plus,
   ShieldCheck,
   Trash2,
@@ -17,9 +18,10 @@ import { formatDateTime } from '../lib/format';
 interface SettingsViewProps {
   user: UserPublic;
   onUserUpdated: (user: UserPublic) => void;
+  onLogout?: () => void;
 }
 
-export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
+export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProps) {
   // Password change
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -205,24 +207,33 @@ export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-white">Ajustes & Seguridad</h1>
-        <p className="mt-0.5 text-sm text-slate-400">
-          Cuenta <span className="font-semibold text-slate-200">{user.username}</span> ({user.role}) ·
-          Límite IA diario: {user.ai_daily_limit}
-        </p>
+      {/* Account Summary Strip */}
+      <div className="glass-card flex flex-wrap items-center justify-between gap-4 p-5">
+        <div>
+          <div className="text-base font-semibold text-[var(--text-primary)]">{user.username}</div>
+          <div className="text-xs text-[var(--text-secondary)]">
+            Rol {user.role} · Límite IA diario: <span className="tabular-nums">{user.ai_daily_limit}</span>
+          </div>
+        </div>
+        {onLogout && (
+          <button type="button" onClick={onLogout} className="btn-danger lg:hidden">
+            <LogOut className="h-4 w-4" />
+            Cerrar sesión
+          </button>
+        )}
       </div>
 
+      {/* iOS-style Grouped Settings Cards */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Password Change */}
-        <form onSubmit={handlePasswordChange} className="glass-card space-y-4 p-6">
-          <div className="flex items-center gap-2 text-sm font-semibold text-white">
-            <Lock className="h-4 w-4 text-emerald-400" />
+        <form onSubmit={handlePasswordChange} className="glass-card space-y-4 p-5 sm:p-6">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+            <Lock className="h-4 w-4 text-[#007AFF]" />
             Cambiar contraseña
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-400">Contraseña actual</label>
+            <label className="mb-1 block text-xs text-[var(--text-secondary)]">Contraseña actual</label>
             <input
               type="password"
               required
@@ -233,7 +244,9 @@ export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-400">Nueva contraseña (mín. 8 caracteres)</label>
+            <label className="mb-1 block text-xs text-[var(--text-secondary)]">
+              Nueva contraseña (mín. 8 caracteres)
+            </label>
             <input
               type="password"
               required
@@ -244,26 +257,26 @@ export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
             />
           </div>
 
-          {pwError && <p className="text-xs text-rose-400">{pwError}</p>}
-          {pwStatus && <p className="text-xs text-emerald-400">{pwStatus}</p>}
+          {pwError && <p className="text-xs text-rose-600 dark:text-rose-400">{pwError}</p>}
+          {pwStatus && <p className="text-xs text-emerald-700 dark:text-emerald-400">{pwStatus}</p>}
 
           <button type="submit" disabled={pwLoading} className="btn-primary">
-            {pwLoading ? 'Guardando...' : 'Actualizar contraseña'}
+            {pwLoading ? 'Guardando…' : 'Actualizar contraseña'}
           </button>
         </form>
 
         {/* TOTP 2FA */}
-        <div className="glass-card space-y-4 p-6">
+        <div className="glass-card space-y-4 p-5 sm:p-6">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-sm font-semibold text-white">
-              <ShieldCheck className="h-4 w-4 text-cyan-400" />
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+              <ShieldCheck className="h-4 w-4 text-[#007AFF]" />
               Autenticación 2FA (TOTP)
             </div>
             <span
               className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                 user.totp_enabled
-                  ? 'bg-emerald-500/15 text-emerald-300'
-                  : 'bg-slate-800 text-slate-400'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-slate-500/15 text-[var(--text-secondary)]'
               }`}
             >
               {user.totp_enabled ? 'Activo' : 'Inactivo'}
@@ -272,10 +285,15 @@ export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
 
           {!user.totp_enabled && !totpSetup && (
             <div className="space-y-3">
-              <p className="text-xs text-slate-400">
-                Protege tu cuenta con un código temporal de 6 dígitos (Google Authenticator, 1Password, Bitwarden).
+              <p className="text-xs text-[var(--text-secondary)]">
+                Protege tu cuenta con un código temporal de 6 dígitos (1Password, Bitwarden, Google Authenticator).
               </p>
-              <button type="button" onClick={() => void handleStartTotp()} disabled={totpLoading} className="btn-secondary">
+              <button
+                type="button"
+                onClick={() => void handleStartTotp()}
+                disabled={totpLoading}
+                className="btn-secondary"
+              >
                 Configurar 2FA
               </button>
             </div>
@@ -283,11 +301,11 @@ export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
 
           {totpSetup && (
             <form onSubmit={handleVerifyTotp} className="space-y-3">
-              <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs">
-                <div className="text-slate-400">Clave secreta (Base32):</div>
-                <div className="mt-1 break-all font-mono text-emerald-300">{totpSetup.secret}</div>
-                <div className="mt-2 text-slate-500">URI otpauth:</div>
-                <div className="mt-0.5 break-all font-mono text-[11px] text-slate-400">
+              <div className="glass-inset p-3 text-xs">
+                <div className="text-[var(--text-secondary)]">Clave secreta (Base32):</div>
+                <div className="mt-1 break-all font-mono font-semibold text-[#007AFF]">{totpSetup.secret}</div>
+                <div className="mt-2 text-[var(--text-tertiary)]">URI otpauth:</div>
+                <div className="mt-0.5 break-all font-mono text-[11px] text-[var(--text-secondary)]">
                   {totpSetup.otpauth_uri}
                 </div>
               </div>
@@ -299,7 +317,7 @@ export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
                 value={totpCode}
                 onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="Introduce el código de 6 dígitos"
-                className="input-field font-mono tracking-[0.2em]"
+                className="input-field font-mono tracking-[0.2em] tabular-nums"
               />
               <button type="submit" disabled={totpLoading} className="btn-primary">
                 Verificar y activar
@@ -309,7 +327,7 @@ export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
 
           {user.totp_enabled && (
             <form onSubmit={handleDisableTotp} className="space-y-3">
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-[var(--text-secondary)]">
                 Para desactivar 2FA, introduce un código TOTP válido actual.
               </p>
               <input
@@ -320,7 +338,7 @@ export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
                 value={totpCode}
                 onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="Código de 6 dígitos"
-                className="input-field font-mono tracking-[0.2em]"
+                className="input-field font-mono tracking-[0.2em] tabular-nums"
               />
               <button type="submit" disabled={totpLoading} className="btn-danger">
                 Desactivar 2FA
@@ -328,19 +346,19 @@ export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
             </form>
           )}
 
-          {totpError && <p className="text-xs text-rose-400">{totpError}</p>}
-          {totpMsg && <p className="text-xs text-emerald-400">{totpMsg}</p>}
+          {totpError && <p className="text-xs text-rose-600 dark:text-rose-400">{totpError}</p>}
+          {totpMsg && <p className="text-xs text-emerald-700 dark:text-emerald-400">{totpMsg}</p>}
         </div>
       </div>
 
       {/* API Tokens */}
-      <div className="glass-card space-y-5 p-6">
-        <div className="flex items-center gap-2 text-sm font-semibold text-white">
-          <KeyRound className="h-4 w-4 text-violet-400" />
+      <div className="glass-card space-y-5 p-5 sm:p-6">
+        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+          <KeyRound className="h-4 w-4 text-[#007AFF]" />
           Tokens de API (Mado, MCP, Atajos iOS)
         </div>
 
-        <form onSubmit={handleCreateToken} className="flex flex-col gap-3 sm:flex-row">
+        <form onSubmit={handleCreateToken} className="flex flex-col gap-2.5 sm:flex-row">
           <input
             type="text"
             required
@@ -361,53 +379,55 @@ export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
           </select>
           <button type="submit" className="btn-primary shrink-0">
             <Plus className="h-4 w-4" />
-            Generar token
+            Generar
           </button>
         </form>
 
         {createdPlainToken && (
-          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4">
+          <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/12 p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-emerald-300">
+              <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                 Copia este token ahora — no volverá a mostrarse:
               </span>
               <button
                 type="button"
                 onClick={() => void copyPlainToken()}
-                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                className="pressable inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-200"
               >
                 {copiedToken ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                 {copiedToken ? 'Copiado' : 'Copiar'}
               </button>
             </div>
-            <div className="mt-2 break-all font-mono text-xs text-white">{createdPlainToken}</div>
+            <div className="mt-2 break-all font-mono text-xs text-[var(--text-primary)]">
+              {createdPlainToken}
+            </div>
           </div>
         )}
 
-        {tokenError && <p className="text-xs text-rose-400">{tokenError}</p>}
+        {tokenError && <p className="text-xs text-rose-600 dark:text-rose-400">{tokenError}</p>}
 
-        <div className="divide-y divide-slate-800/70">
+        <div className="divide-y divide-[var(--divider)]">
           {tokens.length === 0 ? (
-            <p className="py-4 text-center text-xs text-slate-500">No tienes tokens creados.</p>
+            <p className="py-4 text-center text-xs text-[var(--text-secondary)]">No tienes tokens creados.</p>
           ) : (
             tokens.map((t) => (
               <div key={t.id} className="flex items-center justify-between gap-3 py-3">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-white">{t.name}</span>
-                    <span className="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-cyan-300">
+                    <span className="text-sm font-medium text-[var(--text-primary)]">{t.name}</span>
+                    <span className="rounded-full bg-[#007AFF]/15 px-2 py-0.5 font-mono text-[11px] font-medium text-[#007AFF] dark:text-sky-300">
                       {t.scope}
                     </span>
                   </div>
-                  <div className="mt-0.5 text-xs text-slate-500">
-                    Prefijo: <span className="font-mono text-slate-400">{t.prefix}…</span> · Último uso:{' '}
-                    {formatDateTime(t.last_used_at)}
+                  <div className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                    Prefijo <span className="font-mono">{t.prefix}…</span> · Último uso:{' '}
+                    <span className="tabular-nums">{formatDateTime(t.last_used_at)}</span>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => void handleDeleteToken(t.id)}
-                  className="rounded-lg p-2 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-400"
+                  className="pressable rounded-full p-2 text-[var(--text-tertiary)] transition-colors hover:bg-rose-500/15 hover:text-rose-500"
                   title="Revocar token"
                 >
                   <Trash2 className="h-4 w-4" />
@@ -420,16 +440,18 @@ export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
 
       {/* Admin-only User Management */}
       {user.role === 'admin' && (
-        <div className="glass-card space-y-5 p-6">
-          <div className="flex items-center gap-2 text-sm font-semibold text-white">
-            <Users className="h-4 w-4 text-emerald-400" />
-            Gestión de usuarios (Admin)
+        <div className="glass-card space-y-5 p-5 sm:p-6">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+            <Users className="h-4 w-4 text-[#007AFF]" />
+            Gestión de usuarios
           </div>
 
-          <form onSubmit={handleCreateUser} className="grid grid-cols-1 gap-3 sm:grid-cols-5">
+          <form onSubmit={handleCreateUser} className="grid grid-cols-1 gap-2.5 sm:grid-cols-5">
             <input
               type="text"
               required
+              autoCapitalize="none"
+              autoCorrect="off"
               value={newUsername}
               onChange={(e) => setNewUsername(e.target.value)}
               placeholder="Usuario"
@@ -459,7 +481,7 @@ export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
               value={newUserAiLimit}
               onChange={(e) => setNewUserAiLimit(e.target.value)}
               placeholder="Límite IA/día"
-              className="input-field"
+              className="input-field tabular-nums"
             />
             <button type="submit" className="btn-primary">
               <UserPlus className="h-4 w-4" />
@@ -467,31 +489,33 @@ export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
             </button>
           </form>
 
-          {userError && <p className="text-xs text-rose-400">{userError}</p>}
+          {userError && <p className="text-xs text-rose-600 dark:text-rose-400">{userError}</p>}
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+              <thead className="border-b border-[var(--divider)] text-xs text-[var(--text-secondary)]">
                 <tr>
-                  <th className="py-2.5 pr-4">Usuario</th>
-                  <th className="px-3 py-2.5">Rol</th>
-                  <th className="px-3 py-2.5">Límite IA</th>
-                  <th className="px-3 py-2.5">Estado</th>
-                  <th className="pl-3 py-2.5 text-right">Acción</th>
+                  <th className="py-2.5 pr-4 font-medium">Usuario</th>
+                  <th className="px-3 py-2.5 font-medium">Rol</th>
+                  <th className="px-3 py-2.5 font-medium">Límite IA</th>
+                  <th className="px-3 py-2.5 font-medium">Estado</th>
+                  <th className="pl-3 py-2.5 text-right font-medium">Acción</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/70">
+              <tbody className="divide-y divide-[var(--divider)]">
                 {users.map((u) => (
                   <tr key={u.id}>
-                    <td className="py-3 pr-4 font-medium text-white">{u.username}</td>
-                    <td className="px-3 py-3 text-xs text-cyan-300">{u.role}</td>
-                    <td className="px-3 py-3 font-mono text-xs text-slate-300">{u.ai_daily_limit}/día</td>
+                    <td className="py-3 pr-4 font-medium text-[var(--text-primary)]">{u.username}</td>
+                    <td className="px-3 py-3 text-xs text-[#007AFF] dark:text-sky-300">{u.role}</td>
+                    <td className="px-3 py-3 font-mono text-xs text-[var(--text-secondary)] tabular-nums">
+                      {u.ai_daily_limit}/día
+                    </td>
                     <td className="px-3 py-3">
                       <span
-                        className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
                           u.active
-                            ? 'bg-emerald-500/15 text-emerald-300'
-                            : 'bg-rose-500/15 text-rose-300'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
                         }`}
                       >
                         {u.active ? 'Activo' : 'Desactivado'}
@@ -502,7 +526,7 @@ export function SettingsView({ user, onUserUpdated }: SettingsViewProps) {
                         <button
                           type="button"
                           onClick={() => void handleToggleUserActive(u)}
-                          className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 transition hover:bg-slate-800 hover:text-white"
+                          className="btn-secondary px-3 py-1 text-xs"
                         >
                           {u.active ? 'Desactivar' : 'Activar'}
                         </button>

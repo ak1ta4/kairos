@@ -1,40 +1,60 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../lib/api';
-import { colors } from '../theme';
+import { useTheme } from '../theme';
+import { GlassButton, GlassCard, GlassSheetModal } from '../components/Glass';
 import type { ControlAuditEntry, ControlStatusResponse } from '../types';
 
-export function ControlScreen() {
+interface ControlScreenProps {
+  bottomInset?: number;
+}
+
+type DetailTarget = 'pc' | 'homelab' | null;
+
+function readMetric(
+  snapshot: Record<string, unknown> | null | undefined,
+  keys: string[],
+  suffix = ''
+): string {
+  if (!snapshot) return '—';
+  for (const key of keys) {
+    const val = snapshot[key];
+    if (typeof val === 'number') return `${val}${suffix}`;
+    if (typeof val === 'string' && val.trim()) return `${val}${suffix}`;
+  }
+  return '—';
+}
+
+export function ControlScreen({ bottomInset = 96 }: ControlScreenProps) {
+  const { theme } = useTheme();
   const [status, setStatus] = useState<ControlStatusResponse | null>(null);
   const [audit, setAudit] = useState<ControlAuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [waking, setWaking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [wolMsg, setWolMsg] = useState<string | null>(null);
+  const [detailTarget, setDetailTarget] = useState<DetailTarget>(null);
 
   const loadData = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
-    setError(null);
     try {
-      const [statusData, auditData] = await Promise.all([
+      const [st, aud] = await Promise.all([
         api.getControlStatus(),
         api.getControlAudit().catch(() => []),
       ]);
-      setStatus(statusData);
-      setAudit(auditData);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al consultar control');
+      setStatus(st);
+      setAudit(aud);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -45,301 +65,473 @@ export function ControlScreen() {
     loadData();
   }, [loadData]);
 
-  async function handleWakePc() {
+  async function handleWake() {
+    if (waking) return;
     setWaking(true);
+    setWolMsg(null);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     try {
       const res = await api.triggerWol();
-      Alert.alert(
-        'Wake-on-LAN enviado',
-        res.message || 'Paquete mágico UDP enviado desde el homelab.'
-      );
+      setWolMsg(res.message || 'Paquete Wake-on-LAN enviado.');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       await loadData(true);
     } catch (err) {
-      Alert.alert(
-        'Error WoL',
-        err instanceof Error ? err.message : 'No se pudo enviar el paquete WoL.'
-      );
+      setWolMsg(err instanceof Error ? err.message : 'Error al enviar WoL.');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
     } finally {
       setWaking(false);
     }
   }
 
-  const pcState = status?.pc.state ?? 'unknown';
-  const pcBadgeColor =
-    pcState === 'online'
-      ? colors.success
-      : pcState === 'offline'
-        ? colors.danger
-        : colors.warning;
+  const pcOnline = Boolean(status?.pc.online);
+  const homelabUp = Boolean(status?.homelab.available);
+  const snap = status?.homelab.snapshot;
+
+  const cpuVal = readMetric(snap, ['cpu_percent', 'cpu', 'cpu_usage'], '%');
+  const ramVal = readMetric(snap, ['ram_percent', 'memory_percent', 'mem_percent'], '%');
+  const tempVal = readMetric(snap, ['temp_c', 'temperature', 'cpu_temp'], '°C');
+  const diskVal = readMetric(snap, ['disk_percent', 'disk_usage', 'disk'], '%');
 
   return (
-    <ScrollView
-      style={styles.root}
-      contentContainerStyle={styles.content}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => loadData(true)}
-          tintColor={colors.accent}
-        />
-      }
-    >
-      <View style={styles.headerRow}>
-        <Text style={styles.screenTitle}>Control PC / Homelab</Text>
-        <View style={styles.adminBadge}>
-          <Text style={styles.adminBadgeText}>ADMIN</Text>
-        </View>
-      </View>
-
-      {error ? <Text style={styles.errorText}>{error}</Text> : null}
-
-      <TouchableOpacity
-        style={[styles.wolButton, waking && { opacity: 0.7 }]}
-        onPress={handleWakePc}
-        disabled={waking}
-        activeOpacity={0.85}
+    <View style={styles.flex}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: bottomInset + 20 },
+        ]}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => loadData(true)}
+            tintColor={theme.accent}
+          />
+        }
       >
-        {waking ? (
-          <ActivityIndicator color={colors.text} size="large" />
-        ) : (
-          <Ionicons name="power" size={36} color={colors.text} />
-        )}
-        <Text style={styles.wolTitle}>Encender PC (Wake-on-LAN)</Text>
-        <Text style={styles.wolSubtitle}>
-          Envía paquete mágico UDP desde el homelab
-        </Text>
-      </TouchableOpacity>
+        <Text style={[styles.largeTitle, { color: theme.text }]}>Control</Text>
 
-      {loading && !status ? (
-        <View style={styles.centerBox}>
-          <ActivityIndicator color={colors.accent} />
-        </View>
-      ) : status ? (
-        <>
-          <View style={styles.card}>
-            <View style={styles.cardRow}>
-              <Text style={styles.cardTitle}>PC Principal</Text>
-              <View style={[styles.statePill, { borderColor: pcBadgeColor }]}>
-                <View style={[styles.stateDot, { backgroundColor: pcBadgeColor }]} />
-                <Text style={[styles.stateText, { color: pcBadgeColor }]}>
-                  {pcState.toUpperCase()}
-                </Text>
-              </View>
-            </View>
-            <Text style={styles.metaLine}>Host: {status.pc.host || 'No configurado'}</Text>
-            <Text style={styles.metaLine}>
-              MAC configurada: {status.pc.mac_configured ? 'Sí' : 'No'}
-            </Text>
-            <Text style={styles.metaLine}>
-              Comprobado: {status.pc.checked_at}
-            </Text>
+        {loading && !status ? (
+          <View style={styles.centerPad}>
+            <ActivityIndicator color={theme.accent} size="large" />
           </View>
+        ) : (
+          <>
+            {/* 2-Column Liquid Glass Fleet Cards */}
+            <View style={styles.grid}>
+              {/* PC Principal (Arch) */}
+              <View style={styles.gridCol}>
+                <Pressable
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setDetailTarget('pc');
+                  }}
+                  style={({ pressed }) => [
+                    pressed && { transform: [{ scale: 0.97 }], opacity: 0.92 },
+                  ]}
+                >
+                  <GlassCard radius={24} contentStyle={styles.deviceCard}>
+                    <View style={styles.deviceTop}>
+                      <View
+                        style={[
+                          styles.iconBadge,
+                          { backgroundColor: theme.glassFillSubtle },
+                        ]}
+                      >
+                        <Ionicons
+                          name="desktop-outline"
+                          size={22}
+                          color={theme.text}
+                        />
+                      </View>
+                      <View
+                        style={[
+                          styles.statusDot,
+                          {
+                            backgroundColor: pcOnline
+                              ? theme.success
+                              : theme.textTertiary,
+                          },
+                        ]}
+                      />
+                    </View>
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Homelab</Text>
-            <Text style={styles.metaLine}>
-              Snapshot disponible: {status.homelab.available ? 'Sí' : 'No'}
-            </Text>
-            {status.homelab.snapshot ? (
-              <View style={styles.snapshotBox}>
-                {Object.entries(status.homelab.snapshot)
-                  .slice(0, 8)
-                  .map(([k, v]) => (
-                    <View key={k} style={styles.snapshotRow}>
-                      <Text style={styles.snapshotKey}>{k}</Text>
-                      <Text style={styles.snapshotVal} numberOfLines={1}>
-                        {typeof v === 'object' ? JSON.stringify(v) : String(v)}
+                    <View style={styles.deviceMeta}>
+                      <Text
+                        style={[styles.deviceTitle, { color: theme.text }]}
+                        numberOfLines={1}
+                      >
+                        PC Principal
+                      </Text>
+                      <Text
+                        style={[
+                          styles.deviceSub,
+                          { color: theme.textSecondary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        Arch · {pcOnline ? 'Online' : 'Offline'}
                       </Text>
                     </View>
-                  ))}
-              </View>
-            ) : null}
-          </View>
-        </>
-      ) : null}
 
-      <Text style={styles.sectionTitle}>Auditoría reciente</Text>
-      {audit.length === 0 ? (
-        <View style={styles.card}>
-          <Text style={styles.metaLine}>Sin eventos registrados.</Text>
-        </View>
-      ) : (
-        audit.slice(0, 10).map((entry) => (
-          <View key={entry.id} style={styles.auditRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.auditAction}>
-                {entry.action} → {entry.target}
+                    <GlassButton
+                      label={waking ? 'Enviando...' : 'Wake'}
+                      icon="power"
+                      variant="primary"
+                      compact
+                      disabled={waking}
+                      onPress={handleWake}
+                    />
+                  </GlassCard>
+                </Pressable>
+              </View>
+
+              {/* Homelab */}
+              <View style={styles.gridCol}>
+                <Pressable
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setDetailTarget('homelab');
+                  }}
+                  style={({ pressed }) => [
+                    pressed && { transform: [{ scale: 0.97 }], opacity: 0.92 },
+                  ]}
+                >
+                  <GlassCard radius={24} contentStyle={styles.deviceCard}>
+                    <View style={styles.deviceTop}>
+                      <View
+                        style={[
+                          styles.iconBadge,
+                          { backgroundColor: theme.glassFillSubtle },
+                        ]}
+                      >
+                        <Ionicons
+                          name="server-outline"
+                          size={22}
+                          color={theme.text}
+                        />
+                      </View>
+                      <View
+                        style={[
+                          styles.statusDot,
+                          {
+                            backgroundColor: homelabUp
+                              ? theme.success
+                              : theme.warning,
+                          },
+                        ]}
+                      />
+                    </View>
+
+                    <View style={styles.deviceMeta}>
+                      <Text
+                        style={[styles.deviceTitle, { color: theme.text }]}
+                        numberOfLines={1}
+                      >
+                        Homelab
+                      </Text>
+                      <Text
+                        style={[
+                          styles.deviceSub,
+                          { color: theme.textSecondary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {homelabUp ? 'Snapshot activo' : 'Sin snapshot'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.miniMetrics}>
+                      <Text
+                        style={[styles.miniMetricText, { color: theme.text }]}
+                        numberOfLines={1}
+                      >
+                        CPU {cpuVal} · RAM {ramVal}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.miniMetricSub,
+                          { color: theme.textSecondary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        Temp {tempVal} · Disco {diskVal}
+                      </Text>
+                    </View>
+                  </GlassCard>
+                </Pressable>
+              </View>
+            </View>
+
+            {wolMsg ? (
+              <GlassCard radius={18} contentStyle={styles.noticeCard}>
+                <Ionicons name="radio-outline" size={18} color={theme.accent} />
+                <Text style={[styles.noticeText, { color: theme.text }]}>
+                  {wolMsg}
+                </Text>
+              </GlassCard>
+            ) : null}
+
+            {/* Recent Audit Card */}
+            <GlassCard radius={24} contentStyle={styles.auditCard}>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                Actividad reciente
               </Text>
-              <Text style={styles.auditMeta}>
-                {entry.username ? `${entry.username} · ` : ''}
-                {entry.created_at}
+              {audit.length === 0 ? (
+                <Text
+                  style={[styles.emptyText, { color: theme.textSecondary }]}
+                >
+                  Sin eventos registrados.
+                </Text>
+              ) : (
+                audit.slice(0, 6).map((entry, idx) => (
+                  <View
+                    key={entry.id}
+                    style={[
+                      styles.auditRow,
+                      idx < Math.min(audit.length, 6) - 1 && {
+                        borderBottomWidth: StyleSheet.hairlineWidth,
+                        borderBottomColor: theme.separator,
+                      },
+                    ]}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.auditAction, { color: theme.text }]}>
+                        {entry.action} · {entry.target}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.auditMeta,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        {entry.result}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.auditTime,
+                        { color: theme.textTertiary },
+                      ]}
+                    >
+                      {entry.created_at.slice(11, 16)}
+                    </Text>
+                  </View>
+                ))
+              )}
+            </GlassCard>
+          </>
+        )}
+      </ScrollView>
+
+      {/* Device Details & Audit Sheet */}
+      <GlassSheetModal
+        visible={detailTarget !== null}
+        onClose={() => setDetailTarget(null)}
+        title={detailTarget === 'pc' ? 'PC Principal (Arch)' : 'Homelab'}
+        subtitle={
+          detailTarget === 'pc'
+            ? status?.pc.host || 'Host local'
+            : status?.homelab.snapshot_path || 'snapshot.json'
+        }
+      >
+        {detailTarget === 'pc' ? (
+          <View style={styles.sheetStack}>
+            <View style={styles.kvRow}>
+              <Text style={[styles.kvKey, { color: theme.textSecondary }]}>
+                Estado
+              </Text>
+              <Text style={[styles.kvVal, { color: theme.text }]}>
+                {status?.pc.state ?? 'unknown'}
               </Text>
             </View>
-            <Text style={styles.auditResult}>{entry.result}</Text>
+            <View style={styles.kvRow}>
+              <Text style={[styles.kvKey, { color: theme.textSecondary }]}>
+                MAC configurada
+              </Text>
+              <Text style={[styles.kvVal, { color: theme.text }]}>
+                {status?.pc.mac_configured ? 'Sí' : 'No'}
+              </Text>
+            </View>
+            <View style={styles.kvRow}>
+              <Text style={[styles.kvKey, { color: theme.textSecondary }]}>
+                Comprobado
+              </Text>
+              <Text style={[styles.kvVal, { color: theme.text }]}>
+                {status?.pc.checked_at?.slice(0, 19).replace('T', ' ') || '—'}
+              </Text>
+            </View>
+            <GlassButton
+              label={waking ? 'Enviando...' : 'Despertar PC (WoL)'}
+              icon="power"
+              variant="primary"
+              disabled={waking}
+              onPress={handleWake}
+            />
           </View>
-        ))
-      )}
-    </ScrollView>
+        ) : (
+          <View style={styles.sheetStack}>
+            <View style={styles.kvRow}>
+              <Text style={[styles.kvKey, { color: theme.textSecondary }]}>
+                CPU
+              </Text>
+              <Text style={[styles.kvVal, { color: theme.text }]}>{cpuVal}</Text>
+            </View>
+            <View style={styles.kvRow}>
+              <Text style={[styles.kvKey, { color: theme.textSecondary }]}>
+                RAM
+              </Text>
+              <Text style={[styles.kvVal, { color: theme.text }]}>{ramVal}</Text>
+            </View>
+            <View style={styles.kvRow}>
+              <Text style={[styles.kvKey, { color: theme.textSecondary }]}>
+                Temperatura
+              </Text>
+              <Text style={[styles.kvVal, { color: theme.text }]}>{tempVal}</Text>
+            </View>
+            <View style={styles.kvRow}>
+              <Text style={[styles.kvKey, { color: theme.textSecondary }]}>
+                Disco
+              </Text>
+              <Text style={[styles.kvVal, { color: theme.text }]}>{diskVal}</Text>
+            </View>
+          </View>
+        )}
+      </GlassSheetModal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
+  flex: {
     flex: 1,
-    backgroundColor: colors.bg,
   },
-  content: {
-    padding: 16,
-    paddingBottom: 32,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-  },
-  screenTitle: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: colors.text,
-  },
-  adminBadge: {
-    backgroundColor: colors.warningSoft,
-    borderWidth: 1,
-    borderColor: colors.warning,
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  adminBadgeText: {
-    color: colors.warning,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  wolButton: {
-    backgroundColor: colors.accent,
-    borderRadius: 20,
-    paddingVertical: 24,
+  scrollContent: {
     paddingHorizontal: 16,
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  wolTitle: {
-    color: colors.text,
-    fontSize: 18,
-    fontWeight: '700',
-    marginTop: 10,
-  },
-  wolSubtitle: {
-    color: 'rgba(255,255,255,0.8)',
-    fontSize: 13,
-    marginTop: 4,
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 12,
-  },
-  cardRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  cardTitle: {
-    color: colors.text,
-    fontSize: 16,
-    fontWeight: '600',
-    marginBottom: 6,
-  },
-  statePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-  },
-  stateDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  stateText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  metaLine: {
-    color: colors.textMuted,
-    fontSize: 13,
-    marginTop: 3,
-  },
-  snapshotBox: {
-    marginTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
     paddingTop: 8,
-    gap: 6,
+    gap: 14,
   },
-  snapshotRow: {
+  largeTitle: {
+    fontSize: 34,
+    fontWeight: '700',
+    letterSpacing: -0.7,
+    marginBottom: 2,
+  },
+  centerPad: {
+    paddingVertical: 48,
+    alignItems: 'center',
+  },
+  grid: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 12,
+    marginHorizontal: -6,
   },
-  snapshotKey: {
-    color: colors.textDim,
-    fontSize: 12,
-  },
-  snapshotVal: {
-    color: colors.text,
-    fontSize: 12,
+  gridCol: {
     flex: 1,
-    textAlign: 'right',
+    paddingHorizontal: 6,
+  },
+  deviceCard: {
+    padding: 15,
+    gap: 12,
+    minHeight: 176,
+    justifyContent: 'space-between',
+  },
+  deviceTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  iconBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statusDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  deviceMeta: {
+    gap: 2,
+  },
+  deviceTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  deviceSub: {
+    fontSize: 12,
+  },
+  miniMetrics: {
+    gap: 2,
+  },
+  miniMetricText: {
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  miniMetricSub: {
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
+  noticeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+  },
+  noticeText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  auditCard: {
+    padding: 16,
+    gap: 4,
   },
   sectionTitle: {
-    color: colors.text,
-    fontSize: 16,
-    fontWeight: '600',
-    marginTop: 6,
-    marginBottom: 10,
+    fontSize: 17,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+    marginBottom: 6,
+  },
+  emptyText: {
+    fontSize: 14,
+    paddingVertical: 10,
   },
   auditRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 8,
+    paddingVertical: 10,
     gap: 10,
   },
   auditAction: {
-    color: colors.text,
     fontSize: 14,
     fontWeight: '600',
   },
   auditMeta: {
-    color: colors.textDim,
     fontSize: 12,
     marginTop: 2,
   },
-  auditResult: {
-    color: colors.textMuted,
+  auditTime: {
     fontSize: 12,
-    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
-  centerBox: {
-    paddingVertical: 30,
+  sheetStack: {
+    gap: 12,
+  },
+  kvRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
+    paddingVertical: 6,
   },
-  errorText: {
-    color: colors.danger,
-    fontSize: 13,
-    marginBottom: 12,
+  kvKey: {
+    fontSize: 14,
+  },
+  kvVal: {
+    fontSize: 15,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
 });

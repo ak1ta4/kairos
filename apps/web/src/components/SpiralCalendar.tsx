@@ -1,7 +1,15 @@
 import { useMemo } from 'react';
-import { Calendar, Edit3, Plus } from 'lucide-react';
+import { Edit3, Plus } from 'lucide-react';
 import type { CalendarDayBucket, SubscriptionCalendarResponse } from '@kairos/shared';
-import { cycleLabel, formatCurrency, formatEur, getTodayYmd, pickSubColor, statusLabel } from '../lib/format';
+import {
+  cycleLabel,
+  formatCurrency,
+  formatEur,
+  getTodayYmd,
+  pickSubColor,
+  statusLabel,
+} from '../lib/format';
+import { useTheme } from '../lib/theme';
 
 interface SpiralCalendarProps {
   calendar: SubscriptionCalendarResponse;
@@ -30,6 +38,8 @@ export function SpiralCalendar({
   onEditSubscription,
   onAddForDate,
 }: SpiralCalendarProps) {
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
   const todayYmd = getTodayYmd();
 
   const { points, pathD } = useMemo(() => {
@@ -57,7 +67,6 @@ export function SpiralCalendar({
       pts.push({ day, x, y, bucket });
     }
 
-    // Smooth continuous spiral guide path
     const samples = 180;
     const cmds: string[] = [];
     for (let i = 0; i <= samples; i++) {
@@ -75,6 +84,11 @@ export function SpiralCalendar({
   const selectedPoint = points.find((p) => p.day === selectedDay) ?? points[0];
   const selectedBucket = selectedPoint?.bucket;
 
+  const ringStroke = isDark ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.1)';
+  const nodeFillEmpty = isDark ? 'rgba(12, 21, 42, 0.85)' : 'rgba(255, 255, 255, 0.82)';
+  const nodeFillActive = isDark ? 'rgba(18, 32, 62, 0.96)' : 'rgba(255, 255, 255, 0.96)';
+  const nodeStrokeEmpty = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.14)';
+
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* SVG Archimedean Spiral */}
@@ -88,30 +102,40 @@ export function SpiralCalendar({
           >
             <defs>
               <linearGradient id="spiralTrack" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#10b981" stopOpacity="0.45" />
-                <stop offset="50%" stopColor="#06b6d4" stopOpacity="0.35" />
-                <stop offset="100%" stopColor="#8b5cf6" stopOpacity="0.45" />
+                <stop offset="0%" stopColor="#007AFF" stopOpacity="0.65" />
+                <stop offset="50%" stopColor="#38bdf8" stopOpacity="0.5" />
+                <stop offset="100%" stopColor="#10b981" stopOpacity="0.6" />
               </linearGradient>
               <radialGradient id="centerGlow" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor="#10b981" stopOpacity="0.16" />
-                <stop offset="100%" stopColor="#090d16" stopOpacity="0" />
+                <stop offset="0%" stopColor="#007AFF" stopOpacity={isDark ? 0.22 : 0.14} />
+                <stop offset="100%" stopColor="#007AFF" stopOpacity="0" />
               </radialGradient>
             </defs>
 
             {/* Subtle concentric rings */}
-            <circle cx={CENTER} cy={CENTER} r={260} fill="none" stroke="#1e293b" strokeWidth="1" strokeDasharray="3 6" />
-            <circle cx={CENTER} cy={CENTER} r={170} fill="none" stroke="#1e293b" strokeWidth="1" strokeDasharray="3 6" />
-            <circle cx={CENTER} cy={CENTER} r={95} fill="url(#centerGlow)" />
+            <circle cx={CENTER} cy={CENTER} r={260} fill="none" stroke={ringStroke} strokeWidth="1" strokeDasharray="3 6" />
+            <circle cx={CENTER} cy={CENTER} r={170} fill="none" stroke={ringStroke} strokeWidth="1" strokeDasharray="3 6" />
+            <circle cx={CENTER} cy={CENTER} r={96} fill="url(#centerGlow)" />
 
             {/* Spiral track */}
             <path d={pathD} fill="none" stroke="url(#spiralTrack)" strokeWidth="2.5" strokeLinecap="round" />
 
             {/* Center summary */}
             <g textAnchor="middle">
-              <text x={CENTER} y={CENTER - 8} className="fill-slate-400 text-[11px] font-medium uppercase tracking-widest">
+              <text
+                x={CENTER}
+                y={CENTER - 8}
+                fill={isDark ? '#a2b4d0' : '#425470'}
+                className="text-[11px] font-medium"
+              >
                 Cashflow
               </text>
-              <text x={CENTER} y={CENTER + 16} className="fill-white text-[18px] font-bold">
+              <text
+                x={CENTER}
+                y={CENTER + 16}
+                fill={isDark ? '#f5f8ff' : '#0b1426'}
+                className="text-[19px] font-semibold tabular-nums"
+              >
                 {formatEur(calendar.cashflow_eur)}
               </text>
             </g>
@@ -122,14 +146,26 @@ export function SpiralCalendar({
               const isSelected = day === selectedDay;
               const count = bucket.items.length;
               const hasSubs = count > 0;
-              const primaryColor = hasSubs ? pickSubColor(bucket.items[0].color, bucket.items[0].id) : '#334155';
+              const primaryColor = hasSubs ? pickSubColor(bucket.items[0].color, bucket.items[0].id) : nodeStrokeEmpty;
+
+              const dayTextColor = isSelected
+                ? '#007AFF'
+                : isToday
+                  ? '#10b981'
+                  : hasSubs
+                    ? isDark
+                      ? '#f5f8ff'
+                      : '#0b1426'
+                    : isDark
+                      ? '#8ba1c4'
+                      : '#5b6f8e';
 
               return (
                 <g
                   key={day}
                   transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}
                   onClick={() => onSelectDay(day)}
-                  className="cursor-pointer transition-transform"
+                  className="cursor-pointer"
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
@@ -141,10 +177,10 @@ export function SpiralCalendar({
                 >
                   {/* Selection halo */}
                   {isSelected && (
-                    <circle r={23} fill="none" stroke="#06b6d4" strokeWidth="2" strokeOpacity="0.85" />
+                    <circle r={23} fill="none" stroke="#007AFF" strokeWidth="2.2" strokeOpacity="0.85" />
                   )}
 
-                  {/* Today pulse ring */}
+                  {/* Today ring */}
                   {isToday && (
                     <circle r={20} fill="none" stroke="#10b981" strokeWidth="2" strokeDasharray="4 2" />
                   )}
@@ -152,8 +188,8 @@ export function SpiralCalendar({
                   {/* Node circle */}
                   <circle
                     r={16}
-                    fill={isSelected ? '#0f172a' : hasSubs ? '#111827' : '#0b1120'}
-                    stroke={isSelected ? '#06b6d4' : hasSubs ? primaryColor : '#1e293b'}
+                    fill={isSelected || hasSubs ? nodeFillActive : nodeFillEmpty}
+                    stroke={isSelected ? '#007AFF' : primaryColor}
                     strokeWidth={hasSubs || isSelected ? 2 : 1.25}
                   />
 
@@ -161,9 +197,8 @@ export function SpiralCalendar({
                   <text
                     y={hasSubs ? 1 : 4}
                     textAnchor="middle"
-                    className={`text-[11px] font-semibold ${
-                      isToday ? 'fill-emerald-400' : isSelected ? 'fill-cyan-300' : hasSubs ? 'fill-white' : 'fill-slate-400'
-                    }`}
+                    fill={dayTextColor}
+                    className="text-[11px] font-semibold tabular-nums"
                   >
                     {day}
                   </text>
@@ -190,8 +225,17 @@ export function SpiralCalendar({
                   {/* Count pill when multiple subscriptions fall on the same day */}
                   {count > 1 && (
                     <g transform="translate(13, -13)">
-                      <rect x={-9} y={-7} width={18} height={14} rx={7} fill="#8b5cf6" stroke="#090d16" strokeWidth="1.5" />
-                      <text y={3} textAnchor="middle" className="fill-white text-[9px] font-bold">
+                      <rect
+                        x={-9}
+                        y={-7}
+                        width={18}
+                        height={14}
+                        rx={7}
+                        fill="#007AFF"
+                        stroke={isDark ? '#060c1a' : '#ffffff'}
+                        strokeWidth="1.5"
+                      />
+                      <text y={3} textAnchor="middle" fill="#ffffff" className="text-[9px] font-bold tabular-nums">
                         {count}
                       </text>
                     </g>
@@ -203,75 +247,75 @@ export function SpiralCalendar({
         </div>
 
         {/* Legend */}
-        <div className="mt-2 flex flex-wrap items-center justify-center gap-4 text-xs text-slate-400">
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-4 text-xs text-[var(--text-secondary)]">
           <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full border border-emerald-400 bg-emerald-400/20" />
+            <span className="h-2.5 w-2.5 rounded-full border border-emerald-500 bg-emerald-500/20" />
             Hoy
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-cyan-400" />
-            Día seleccionado
+            <span className="h-2.5 w-2.5 rounded-full bg-[#007AFF]" />
+            Seleccionado
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="rounded-full bg-violet-500 px-1.5 text-[10px] font-bold text-white">2</span>
+            <span className="rounded-full bg-[#007AFF] px-1.5 text-[10px] font-bold text-white">2</span>
             Varios cobros
           </span>
         </div>
       </div>
 
-      {/* Selected Day Detail Panel */}
+      {/* Selected Day Detail Drawer / Panel */}
       <div className="glass-card flex flex-col justify-between p-5 sm:p-6 lg:col-span-5">
         <div>
-          <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
+          <div className="flex items-start justify-between gap-3 border-b border-[var(--divider)] pb-4">
             <div>
-              <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-cyan-400">
-                <Calendar className="h-3.5 w-3.5" />
-                Detalle del día
-              </div>
-              <h3 className="mt-1 text-xl font-bold text-white">
+              <h3 className="text-xl font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
                 Día {selectedBucket?.day ?? selectedDay}
                 {selectedBucket?.date === todayYmd && (
-                  <span className="ml-2 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-semibold text-emerald-300">
+                  <span className="ml-2 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                     Hoy
                   </span>
                 )}
               </h3>
-              <p className="text-xs text-slate-400">{selectedBucket?.date}</p>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)] tabular-nums">
+                {selectedBucket?.date}
+              </p>
             </div>
             <div className="text-right">
-              <div className="text-xs text-slate-400">Total del día</div>
-              <div className="text-lg font-bold text-emerald-400">
+              <div className="text-xs text-[var(--text-secondary)]">Total del día</div>
+              <div className="text-lg font-semibold text-[#007AFF] tabular-nums">
                 {formatEur(selectedBucket?.total_eur ?? 0)}
               </div>
             </div>
           </div>
 
-          <div className="mt-4 space-y-3">
+          <div className="mt-4 space-y-2.5">
             {selectedBucket && selectedBucket.items.length > 0 ? (
               selectedBucket.items.map((item) => {
                 const color = pickSubColor(item.color, item.id);
                 return (
                   <div
                     key={item.id}
-                    className="group flex items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3.5 transition hover:border-slate-700"
+                    className="glass-inset flex items-center justify-between gap-3 p-3.5"
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <div
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-slate-950"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold text-white shadow-sm"
                         style={{ backgroundColor: color }}
                       >
                         {item.name.slice(0, 2).toUpperCase()}
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="truncate font-semibold text-white">{item.name}</span>
+                          <span className="truncate font-semibold text-[var(--text-primary)]">
+                            {item.name}
+                          </span>
                           {item.status === 'trial' && (
-                            <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                               {statusLabel(item.status)}
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-slate-400">
+                        <div className="text-xs text-[var(--text-secondary)]">
                           {cycleLabel(item.billing_cycle)}
                           {item.currency !== 'EUR' && ` · ${formatCurrency(item.amount_original, item.currency)}`}
                         </div>
@@ -279,12 +323,15 @@ export function SpiralCalendar({
                     </div>
 
                     <div className="flex shrink-0 items-center gap-2">
-                      <span className="font-semibold text-slate-100">{formatEur(item.amount_eur)}</span>
+                      <span className="font-semibold text-[var(--text-primary)] tabular-nums">
+                        {formatEur(item.amount_eur)}
+                      </span>
                       <button
                         type="button"
                         onClick={() => onEditSubscription(item.id)}
-                        className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+                        className="pressable rounded-full p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
                         title="Editar suscripción"
+                        aria-label={`Editar ${item.name}`}
                       >
                         <Edit3 className="h-4 w-4" />
                       </button>
@@ -293,10 +340,10 @@ export function SpiralCalendar({
                 );
               })
             ) : (
-              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 py-10 text-center">
-                <p className="text-sm font-medium text-slate-300">Sin cobros este día</p>
-                <p className="mt-1 text-xs text-slate-500">
-                  Selecciona otro nodo de la espiral o añade una suscripción.
+              <div className="glass-inset flex flex-col items-center justify-center py-10 text-center">
+                <p className="text-sm font-medium text-[var(--text-primary)]">Sin cobros este día</p>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  Toca otro día en la espiral o añade una suscripción.
                 </p>
               </div>
             )}

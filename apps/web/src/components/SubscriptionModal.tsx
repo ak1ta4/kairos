@@ -98,16 +98,17 @@ export function SubscriptionModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="glass-card max-h-[92vh] w-full max-w-lg overflow-y-auto p-6 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-          <h2 className="text-lg font-bold text-white">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+      <div className="glass-panel max-h-[90dvh] w-full max-w-lg overflow-y-auto overscroll-contain p-5 sm:p-6">
+        <div className="flex items-center justify-between border-b border-[var(--divider)] pb-4">
+          <h2 className="text-lg font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
             {isEdit ? 'Editar suscripción' : 'Nueva suscripción'}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+            className="pressable rounded-full p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
+            aria-label="Cerrar"
           >
             <X className="h-5 w-5" />
           </button>
@@ -116,33 +117,34 @@ export function SubscriptionModal({
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-400">Nombre *</label>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">Nombre *</label>
               <input
                 type="text"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Ej. Spotify, Netflix, Hetzner..."
+                placeholder="Ej. Spotify, Netflix, Hetzner…"
                 className="input-field"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">Importe *</label>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">Importe *</label>
               <input
                 type="number"
+                inputMode="decimal"
                 step="0.01"
                 min="0.01"
                 required
                 value={amountOriginal}
                 onChange={(e) => setAmountOriginal(e.target.value)}
                 placeholder="9.99"
-                className="input-field"
+                className="input-field tabular-nums"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">Moneda</label>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">Moneda</label>
               <select value={currency} onChange={(e) => setCurrency(e.target.value)} className="input-field">
                 <option value="EUR">EUR (€)</option>
                 <option value="USD">USD ($)</option>
@@ -154,7 +156,7 @@ export function SubscriptionModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">Periodicidad</label>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">Periodicidad</label>
               <select
                 value={billingCycle}
                 onChange={(e) => setBillingCycle(e.target.value as BillingCycle)}
@@ -169,19 +171,21 @@ export function SubscriptionModal({
 
             {billingCycle === 'custom' ? (
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-400">Cada cuántos días</label>
+                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                  Cada cuántos días
+                </label>
                 <input
                   type="number"
                   min="1"
                   max="730"
                   value={customIntervalDays}
                   onChange={(e) => setCustomIntervalDays(e.target.value)}
-                  className="input-field"
+                  className="input-field tabular-nums"
                 />
               </div>
             ) : (
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-400">Estado</label>
+                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">Estado</label>
                 <select
                   value={status}
                   onChange={(e) => setStatus(e.target.value as SubscriptionStatus)}
@@ -196,43 +200,51 @@ export function SubscriptionModal({
             )}
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">Próximo cobro *</label>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                Próximo cobro *
+              </label>
               <input
                 type="date"
                 required
                 value={nextChargeDate}
                 onChange={(e) => setNextChargeDate(e.target.value)}
-                className="input-field"
+                className="input-field tabular-nums"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">Avisar días antes</label>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                Avisar días antes
+              </label>
               <input
                 type="number"
                 min="0"
                 max="60"
                 value={remindDaysBefore}
                 onChange={(e) => setRemindDaysBefore(e.target.value)}
-                className="input-field"
+                className="input-field tabular-nums"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">Categoría</label>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">Categoría</label>
               <input
                 type="text"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                placeholder="Streaming, Cloud, IA..."
+                placeholder="Streaming, Cloud, IA…"
                 className="input-field"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">Dominio (opcional)</label>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                Dominio (opcional)
+              </label>
               <input
                 type="text"
+                autoCapitalize="none"
+                autoCorrect="off"
                 value={domain}
                 onChange={(e) => setDomain(e.target.value)}
                 placeholder="spotify.com"
@@ -242,15 +254,19 @@ export function SubscriptionModal({
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-400">Color en la espiral</label>
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              Color en la espiral
+            </label>
             <div className="flex flex-wrap gap-2">
               {SUBSCRIPTION_COLORS.map((hex) => (
                 <button
                   key={hex}
                   type="button"
                   onClick={() => setColor(hex)}
-                  className={`h-7 w-7 rounded-full border-2 transition ${
-                    color === hex ? 'scale-110 border-white' : 'border-transparent opacity-75 hover:opacity-100'
+                  className={`pressable h-7 w-7 rounded-full border-2 transition ${
+                    color === hex
+                      ? 'scale-110 border-[#007AFF] ring-2 ring-[#007AFF]/40'
+                      : 'border-transparent opacity-80 hover:opacity-100'
                   }`}
                   style={{ backgroundColor: hex }}
                   aria-label={`Color ${hex}`}
@@ -260,7 +276,7 @@ export function SubscriptionModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-400">Notas</label>
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">Notas</label>
             <textarea
               rows={2}
               value={notes}
@@ -271,27 +287,27 @@ export function SubscriptionModal({
           </div>
 
           {error && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-300">
+            <div className="rounded-xl border border-rose-500/35 bg-rose-500/12 px-3.5 py-2.5 text-sm text-rose-600 dark:text-rose-300">
               {error}
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-3 border-t border-slate-800 pt-4">
+          <div className="flex items-center justify-between gap-3 border-t border-[var(--divider)] pt-4">
             {isEdit ? (
               <button type="button" onClick={handleDelete} disabled={deleting} className="btn-danger">
                 <Trash2 className="h-4 w-4" />
-                {deleting ? 'Eliminando...' : 'Eliminar'}
+                {deleting ? 'Eliminando…' : 'Eliminar'}
               </button>
             ) : (
               <div />
             )}
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               <button type="button" onClick={onClose} className="btn-secondary">
                 Cancelar
               </button>
               <button type="submit" disabled={saving} className="btn-primary">
-                {saving ? 'Guardando...' : isEdit ? 'Guardar cambios' : 'Crear'}
+                {saving ? 'Guardando…' : isEdit ? 'Guardar' : 'Crear'}
               </button>
             </div>
           </div>

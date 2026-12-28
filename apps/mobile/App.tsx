@@ -1,16 +1,23 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  SafeAreaView,
+  Pressable,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { BlurView } from 'expo-blur';
+import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
+import {
+  SafeAreaProvider,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import { api, getStoredToken } from './src/lib/api';
-import { colors } from './src/theme';
+import { ThemeProvider, useTheme } from './src/theme';
+import { LiquidBackdrop } from './src/components/LiquidBackdrop';
+import { GlassIconButton } from './src/components/Glass';
 import type { UserPublic } from './src/types';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { SubscriptionsScreen } from './src/screens/SubscriptionsScreen';
@@ -19,19 +26,22 @@ import { AiScreen } from './src/screens/AiScreen';
 import { ControlScreen } from './src/screens/ControlScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 
-type TabKey = 'subscriptions' | 'reminders' | 'ai' | 'control' | 'settings';
+type TabKey = 'subscriptions' | 'reminders' | 'control' | 'ai' | 'settings';
 
-interface TabItem {
-  key: TabKey;
+interface DockTab {
+  key: 'subscriptions' | 'reminders' | 'control';
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
   activeIcon: keyof typeof Ionicons.glyphMap;
 }
 
-export default function App() {
+function KairosShell() {
+  const { theme, toggleTheme } = useTheme();
+  const insets = useSafeAreaInsets();
   const [user, setUser] = useState<UserPublic | null>(null);
   const [booting, setBooting] = useState(true);
   const [activeTab, setActiveTab] = useState<TabKey>('subscriptions');
+  const [quickAddSignal, setQuickAddSignal] = useState(0);
 
   useEffect(() => {
     let mounted = true;
@@ -56,78 +66,111 @@ export default function App() {
 
   if (booting) {
     return (
-      <SafeAreaView style={styles.bootRoot}>
-        <StatusBar style="light" />
-        <ActivityIndicator color={colors.accent} size="large" />
-      </SafeAreaView>
+      <View style={styles.root}>
+        <LiquidBackdrop />
+        <StatusBar style={theme.isDark ? 'light' : 'dark'} />
+        <View style={styles.bootCenter}>
+          <ActivityIndicator color={theme.accent} size="large" />
+        </View>
+      </View>
     );
   }
 
   if (!user) {
     return (
-      <SafeAreaView style={styles.root}>
-        <StatusBar style="light" />
+      <View style={styles.root}>
+        <LiquidBackdrop />
+        <StatusBar style={theme.isDark ? 'light' : 'dark'} />
         <LoginScreen
           onLoggedIn={(u) => {
             setUser(u);
             setActiveTab('subscriptions');
           }}
         />
-      </SafeAreaView>
+      </View>
     );
   }
 
-  const tabs: TabItem[] = [
+  const dockTabs: DockTab[] = [
     {
       key: 'subscriptions',
-      label: 'Pagos',
-      icon: 'pie-chart-outline',
-      activeIcon: 'pie-chart',
+      label: 'Espiral',
+      icon: 'disc-outline',
+      activeIcon: 'disc',
     },
     {
       key: 'reminders',
       label: 'Avisos',
-      icon: 'checkbox-outline',
-      activeIcon: 'checkbox',
-    },
-    {
-      key: 'ai',
-      label: 'IA',
-      icon: 'sparkles-outline',
-      activeIcon: 'sparkles',
+      icon: 'checkmark-circle-outline',
+      activeIcon: 'checkmark-circle',
     },
     ...(user.role === 'admin'
       ? [
           {
             key: 'control' as const,
             label: 'Control',
-            icon: 'power-outline' as const,
-            activeIcon: 'power' as const,
+            icon: 'hardware-chip-outline' as const,
+            activeIcon: 'hardware-chip' as const,
           },
         ]
       : []),
-    {
-      key: 'settings',
-      label: 'Ajustes',
-      icon: 'settings-outline',
-      activeIcon: 'settings',
-    },
   ];
 
   const currentTab: TabKey =
     activeTab === 'control' && user.role !== 'admin' ? 'subscriptions' : activeTab;
 
+  const selectTab = (tab: TabKey) => {
+    if (tab === currentTab) return;
+    Haptics.selectionAsync().catch(() => {});
+    setActiveTab(tab);
+  };
+
+  const handleQuickAdd = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    if (currentTab !== 'subscriptions' && currentTab !== 'reminders') {
+      setActiveTab('subscriptions');
+    }
+    setQuickAddSignal((n) => n + 1);
+  };
+
+  const topChromeHeight = insets.top + 60;
+  const bottomChromeHeight = Math.max(insets.bottom, 10) + 78;
+
   return (
-    <SafeAreaView style={styles.root}>
-      <StatusBar style="light" />
-      <View style={styles.screenContainer}>
-        {currentTab === 'subscriptions' && <SubscriptionsScreen />}
-        {currentTab === 'reminders' && <RemindersScreen />}
+    <View style={styles.root}>
+      <LiquidBackdrop />
+      <StatusBar style={theme.isDark ? 'light' : 'dark'} />
+
+      {/* Main Screen Area */}
+      <View
+        style={[
+          styles.screenContainer,
+          {
+            paddingTop: topChromeHeight,
+            paddingBottom: currentTab === 'ai' ? bottomChromeHeight : 0,
+          },
+        ]}
+      >
+        {currentTab === 'subscriptions' && (
+          <SubscriptionsScreen
+            quickAddSignal={quickAddSignal}
+            bottomInset={bottomChromeHeight}
+          />
+        )}
+        {currentTab === 'reminders' && (
+          <RemindersScreen
+            quickAddSignal={quickAddSignal}
+            bottomInset={bottomChromeHeight}
+          />
+        )}
+        {currentTab === 'control' && user.role === 'admin' && (
+          <ControlScreen bottomInset={bottomChromeHeight} />
+        )}
         {currentTab === 'ai' && <AiScreen user={user} />}
-        {currentTab === 'control' && user.role === 'admin' && <ControlScreen />}
         {currentTab === 'settings' && (
           <SettingsScreen
             user={user}
+            bottomInset={bottomChromeHeight}
             onLoggedOut={() => {
               setUser(null);
               setActiveTab('subscriptions');
@@ -136,72 +179,257 @@ export default function App() {
         )}
       </View>
 
-      <View style={styles.tabBar}>
-        {tabs.map((tab) => {
-          const isActive = currentTab === tab.key;
-          return (
-            <TouchableOpacity
-              key={tab.key}
-              style={styles.tabItem}
-              onPress={() => setActiveTab(tab.key)}
-              activeOpacity={0.75}
-            >
-              <Ionicons
-                name={isActive ? tab.activeIcon : tab.icon}
-                size={22}
-                color={isActive ? colors.accent : colors.textMuted}
-              />
-              <Text
-                style={[
-                  styles.tabLabel,
-                  isActive && styles.tabLabelActive,
+      {/* Floating iOS 26 Top Bar */}
+      <View
+        pointerEvents="box-none"
+        style={[styles.topBar, { top: insets.top + 8 }]}
+      >
+        <GlassIconButton
+          icon={currentTab === 'settings' ? 'chevron-back' : 'settings-outline'}
+          active={currentTab === 'settings'}
+          onPress={() =>
+            selectTab(currentTab === 'settings' ? 'subscriptions' : 'settings')
+          }
+          accessibilityLabel="Ajustes"
+        />
+
+        <View
+          style={[
+            styles.topCapsule,
+            {
+              backgroundColor: theme.glassFill,
+              borderColor: theme.glassBorder,
+              shadowColor: theme.shadowColor,
+            },
+          ]}
+        >
+          <BlurView
+            tint={theme.blurTint}
+            intensity={theme.blurIntensity}
+            style={StyleSheet.absoluteFill}
+          />
+          <Pressable
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              toggleTheme();
+            }}
+            accessibilityLabel="Cambiar tema"
+            style={({ pressed }) => [
+              styles.capsuleBtn,
+              pressed && { opacity: 0.72, transform: [{ scale: 0.94 }] },
+            ]}
+          >
+            <Ionicons
+              name={theme.isDark ? 'sunny-outline' : 'moon-outline'}
+              size={19}
+              color={theme.text}
+            />
+          </Pressable>
+          <View
+            style={[styles.capsuleDivider, { backgroundColor: theme.separator }]}
+          />
+          <Pressable
+            onPress={handleQuickAdd}
+            accessibilityLabel="Añadir rápido"
+            style={({ pressed }) => [
+              styles.capsuleBtn,
+              pressed && { opacity: 0.72, transform: [{ scale: 0.94 }] },
+            ]}
+          >
+            <Ionicons name="add" size={22} color={theme.text} />
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Floating iOS 26 Bottom Tab Bar + Detached Circular IA Button */}
+      <View
+        pointerEvents="box-none"
+        style={[styles.bottomBarWrap, { bottom: Math.max(insets.bottom, 8) + 8 }]}
+      >
+        <View
+          style={[
+            styles.dockPill,
+            {
+              backgroundColor: theme.glassFillStrong,
+              borderColor: theme.glassBorder,
+              shadowColor: theme.shadowColor,
+            },
+          ]}
+        >
+          <BlurView
+            tint={theme.blurTint}
+            intensity={theme.sheetBlurIntensity}
+            style={StyleSheet.absoluteFill}
+          />
+          {dockTabs.map((tab) => {
+            const isActive = currentTab === tab.key;
+            return (
+              <Pressable
+                key={tab.key}
+                onPress={() => selectTab(tab.key)}
+                style={({ pressed }) => [
+                  styles.dockItem,
+                  isActive && { backgroundColor: theme.accentSoft },
+                  pressed && !isActive && { opacity: 0.72 },
                 ]}
               >
-                {tab.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
+                <Ionicons
+                  name={isActive ? tab.activeIcon : tab.icon}
+                  size={21}
+                  color={isActive ? theme.accent : theme.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.dockLabel,
+                    {
+                      color: isActive ? theme.accent : theme.textSecondary,
+                      fontWeight: isActive ? '700' : '600',
+                    },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Pressable
+          onPress={() => selectTab('ai')}
+          accessibilityLabel="Asistente IA"
+          style={({ pressed }) => [
+            styles.aiOrb,
+            {
+              backgroundColor:
+                currentTab === 'ai' ? theme.accent : theme.glassFillStrong,
+              borderColor:
+                currentTab === 'ai'
+                  ? 'rgba(255,255,255,0.38)'
+                  : theme.glassBorder,
+              shadowColor: theme.shadowColor,
+              transform: [{ scale: pressed ? 0.94 : 1 }],
+              opacity: pressed ? 0.88 : 1,
+            },
+          ]}
+        >
+          {currentTab !== 'ai' && (
+            <BlurView
+              tint={theme.blurTint}
+              intensity={theme.sheetBlurIntensity}
+              style={StyleSheet.absoluteFill}
+            />
+          )}
+          <Ionicons
+            name={currentTab === 'ai' ? 'sparkles' : 'sparkles-outline'}
+            size={23}
+            color={currentTab === 'ai' ? '#FFFFFF' : theme.text}
+          />
+        </Pressable>
       </View>
-    </SafeAreaView>
+    </View>
+  );
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <KairosShell />
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  bootRoot: {
-    flex: 1,
-    backgroundColor: colors.bg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   root: {
     flex: 1,
-    backgroundColor: colors.bg,
+  },
+  bootCenter: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   screenContainer: {
     flex: 1,
   },
-  tabBar: {
+  topBar: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
     flexDirection: 'row',
-    backgroundColor: colors.surface,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: 8,
-    paddingBottom: 6,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    zIndex: 20,
   },
-  tabItem: {
-    flex: 1,
+  topCapsule: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 44,
+    borderRadius: 999,
+    borderWidth: 1,
+    overflow: 'hidden',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.2,
+    shadowRadius: 16,
+    elevation: 6,
+  },
+  capsuleBtn: {
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
   },
-  tabLabel: {
+  capsuleDivider: {
+    width: 1,
+    height: 20,
+  },
+  bottomBarWrap: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    zIndex: 20,
+  },
+  dockPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 62,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 6,
+    overflow: 'hidden',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.28,
+    shadowRadius: 24,
+    elevation: 10,
+  },
+  dockItem: {
+    flex: 1,
+    height: 50,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  dockLabel: {
     fontSize: 11,
-    color: colors.textMuted,
-    fontWeight: '500',
+    letterSpacing: -0.1,
   },
-  tabLabelActive: {
-    color: colors.accent,
-    fontWeight: '700',
+  aiOrb: {
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.28,
+    shadowRadius: 24,
+    elevation: 10,
   },
 });

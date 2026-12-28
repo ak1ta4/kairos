@@ -1,739 +1,696 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
-import Svg, { Circle, G, Path, Text as SvgText } from 'react-native-svg';
+import * as Haptics from 'expo-haptics';
+import Svg, { Circle, Defs, G, Line, RadialGradient, Stop, Text as SvgText } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../lib/api';
-import { colors } from '../theme';
+import { useTheme } from '../theme';
+import {
+  GlassButton,
+  GlassCard,
+  GlassIconButton,
+  GlassSegmentedControl,
+  GlassSheetModal,
+} from '../components/Glass';
 import type {
   BillingCycle,
   CalendarDayBucket,
+  Subscription,
   SubscriptionCalendarResponse,
 } from '../types';
 
-function formatMonthKey(date: Date): string {
+interface SubscriptionsScreenProps {
+  quickAddSignal?: number;
+  bottomInset?: number;
+}
+
+type ViewMode = 'spiral' | 'list';
+
+function formatMonth(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
   return `${y}-${m}`;
 }
 
-function shiftMonth(monthKey: string, delta: number): string {
-  const [y, m] = monthKey.split('-').map(Number);
-  const d = new Date(y, m - 1 + delta, 1);
-  return formatMonthKey(d);
+function monthLabel(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, (m || 1) - 1, 1);
+  const name = d.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+  return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
-function monthLabel(monthKey: string): string {
-  const [y, m] = monthKey.split('-').map(Number);
-  const d = new Date(y, m - 1, 1);
-  return d.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+function shiftMonth(ym: string, delta: number): string {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, (m || 1) - 1 + delta, 1);
+  return formatMonth(d);
 }
 
-interface SpiralCalendarProps {
-  calendar: SubscriptionCalendarResponse;
-  selectedDay: number | null;
-  onSelectDay: (day: number) => void;
-}
-
-function SpiralCalendar({ calendar, selectedDay, onSelectDay }: SpiralCalendarProps) {
-  const size = 300;
-  const cx = size / 2;
-  const cy = size / 2;
-  const daysCount = Math.max(28, calendar.days_in_month);
-
-  const dayMap = useMemo(() => {
-    const map = new Map<number, CalendarDayBucket>();
-    for (const bucket of calendar.days) {
-      map.set(bucket.day, bucket);
-    }
-    return map;
-  }, [calendar.days]);
-
-  const points = useMemo(() => {
-    const list: Array<{
-      day: number;
-      x: number;
-      y: number;
-      bucket?: CalendarDayBucket;
-    }> = [];
-    const turns = 1.65;
-    const minR = 46;
-    const maxR = 128;
-
-    for (let day = 1; day <= daysCount; day += 1) {
-      const t = (day - 1) / Math.max(1, daysCount - 1);
-      const angle = -Math.PI / 2 + t * turns * Math.PI * 2;
-      const r = minR + t * (maxR - minR);
-      list.push({
-        day,
-        x: cx + r * Math.cos(angle),
-        y: cy + r * Math.sin(angle),
-        bucket: dayMap.get(day),
-      });
-    }
-    return list;
-  }, [daysCount, dayMap, cx, cy]);
-
-  const spiralPath = useMemo(() => {
-    if (points.length === 0) return '';
-    return points
-      .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-      .join(' ');
-  }, [points]);
-
-  return (
-    <View style={styles.spiralWrap}>
-      <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        <Path
-          d={spiralPath}
-          fill="none"
-          stroke={colors.border}
-          strokeWidth={2}
-          strokeDasharray="4 4"
-        />
-        <Circle
-          cx={cx}
-          cy={cy}
-          r={34}
-          fill={colors.surfaceAlt}
-          stroke={colors.border}
-          strokeWidth={1}
-        />
-        <SvgText
-          x={cx}
-          y={cy - 4}
-          fill={colors.text}
-          fontSize="14"
-          fontWeight="700"
-          textAnchor="middle"
-        >
-          {calendar.cashflow_eur.toFixed(0)} €
-        </SvgText>
-        <SvgText
-          x={cx}
-          y={cy + 13}
-          fill={colors.textMuted}
-          fontSize="9"
-          textAnchor="middle"
-        >
-          {calendar.active_count} activas
-        </SvgText>
-
-        {points.map((pt) => {
-          const hasItems = Boolean(pt.bucket && pt.bucket.items.length > 0);
-          const isSelected = selectedDay === pt.day;
-          const dotColor = hasItems
-            ? pt.bucket?.items[0]?.color || colors.accent
-            : colors.surfaceAlt;
-          const radius = isSelected ? 13 : hasItems ? 11 : 8;
-
-          return (
-            <G key={pt.day} onPress={() => onSelectDay(pt.day)}>
-              <Circle
-                cx={pt.x}
-                cy={pt.y}
-                r={radius}
-                fill={dotColor}
-                stroke={isSelected ? colors.text : hasItems ? colors.bg : colors.border}
-                strokeWidth={isSelected ? 2 : 1}
-              />
-              <SvgText
-                x={pt.x}
-                y={pt.y + 3.5}
-                fill={hasItems ? colors.text : colors.textDim}
-                fontSize={hasItems ? '9.5' : '8'}
-                fontWeight={hasItems ? '700' : '500'}
-                textAnchor="middle"
-              >
-                {pt.day}
-              </SvgText>
-            </G>
-          );
-        })}
-      </Svg>
-    </View>
-  );
-}
-
-export function SubscriptionsScreen() {
-  const [month, setMonth] = useState(() => formatMonthKey(new Date()));
+export function SubscriptionsScreen({
+  quickAddSignal = 0,
+  bottomInset = 96,
+}: SubscriptionsScreenProps) {
+  const { theme } = useTheme();
+  const [mode, setMode] = useState<ViewMode>('spiral');
+  const [month, setMonth] = useState(() => formatMonth(new Date()));
   const [calendar, setCalendar] = useState<SubscriptionCalendarResponse | null>(null);
-  const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Add subscription modal
-  const [modalOpen, setModalOpen] = useState(false);
+  const [selectedDay, setSelectedDay] = useState<CalendarDayBucket | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+
+  // Create form state
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
-  const [currency, setCurrency] = useState('EUR');
   const [cycle, setCycle] = useState<BillingCycle>('monthly');
-  const [billingDay, setBillingDay] = useState('1');
+  const [billingDay, setBillingDay] = useState(String(new Date().getDate()));
+  const [category, setCategory] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const loadData = useCallback(
-    async (isRefresh = false) => {
-      if (isRefresh) setRefreshing(true);
-      else setLoading(true);
-      setError(null);
-      try {
-        const data = await api.getCalendar(month);
-        setCalendar(data);
-        setSelectedDay(null);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'No se pudo cargar el calendario');
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    },
-    [month]
-  );
+  const lastQuickAddRef = useRef(quickAddSignal);
+  useEffect(() => {
+    if (quickAddSignal > lastQuickAddRef.current) {
+      lastQuickAddRef.current = quickAddSignal;
+      setCreateOpen(true);
+    }
+  }, [quickAddSignal]);
+
+  const loadData = useCallback(async (targetMonth: string, isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+    setError(null);
+    try {
+      const [cal, subs] = await Promise.all([
+        api.getCalendar(targetMonth),
+        api.getSubscriptions(),
+      ]);
+      setCalendar(cal);
+      setSubscriptions(subs);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error al cargar suscripciones');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    loadData(month);
+  }, [month, loadData]);
 
-  const upcomingBuckets = useMemo(() => {
-    if (!calendar) return [];
-    const withItems = calendar.days.filter((d) => d.items.length > 0);
-    if (selectedDay !== null) {
-      return withItems.filter((d) => d.day === selectedDay);
+  const spiralNodes = useMemo(() => {
+    const daysInMonth = calendar?.days_in_month ?? 30;
+    const bucketMap = new Map<number, CalendarDayBucket>();
+    for (const b of calendar?.days ?? []) {
+      bucketMap.set(b.day, b);
     }
-    return withItems;
-  }, [calendar, selectedDay]);
+    const cx = 160;
+    const cy = 160;
+    const nodes: Array<{
+      day: number;
+      x: number;
+      y: number;
+      bucket: CalendarDayBucket;
+    }> = [];
 
-  async function handleCreateSubscription() {
+    for (let d = 1; d <= daysInMonth; d++) {
+      const t = (d - 1) / Math.max(1, daysInMonth - 1);
+      const angle = -Math.PI / 2 + t * Math.PI * 3.6;
+      const radius = 34 + t * 106;
+      const x = cx + Math.cos(angle) * radius;
+      const y = cy + Math.sin(angle) * radius;
+      const dateStr = `${month}-${String(d).padStart(2, '0')}`;
+      nodes.push({
+        day: d,
+        x,
+        y,
+        bucket: bucketMap.get(d) ?? { day: d, date: dateStr, total_eur: 0, items: [] },
+      });
+    }
+    return nodes;
+  }, [calendar, month]);
+
+  async function handleCreate() {
     const parsedAmount = Number(amount.replace(',', '.'));
     const parsedDay = Math.min(31, Math.max(1, Number(billingDay) || 1));
     if (!name.trim() || Number.isNaN(parsedAmount) || parsedAmount <= 0) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
       return;
     }
-
-    const nextDate = `${month}-${String(parsedDay).padStart(2, '0')}`;
     setSaving(true);
     try {
+      const today = new Date();
+      const nextDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(
+        2,
+        '0'
+      )}-${String(parsedDay).padStart(2, '0')}`;
       await api.createSubscription({
         name: name.trim(),
         amount_original: parsedAmount,
-        currency: currency.trim().toUpperCase() || 'EUR',
+        currency: 'EUR',
         billing_cycle: cycle,
         billing_day: parsedDay,
         next_charge_date: nextDate,
-        remind_days_before: 2,
+        category: category.trim() || undefined,
       });
-      setModalOpen(false);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setName('');
       setAmount('');
-      await loadData(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al crear suscripción');
+      setCategory('');
+      setCreateOpen(false);
+      await loadData(month, true);
+    } catch {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <View style={styles.root}>
+    <View style={styles.flex}>
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: bottomInset + 20 },
+        ]}
+        showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => loadData(true)}
-            tintColor={colors.accent}
+            onRefresh={() => loadData(month, true)}
+            tintColor={theme.accent}
           />
         }
       >
-        <View style={styles.headerRow}>
-          <Text style={styles.screenTitle}>Suscripciones</Text>
-          <TouchableOpacity
-            style={styles.addBtn}
-            onPress={() => setModalOpen(true)}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="add" size={18} color={colors.text} />
-            <Text style={styles.addBtnText}>Añadir</Text>
-          </TouchableOpacity>
-        </View>
+        <Text style={[styles.largeTitle, { color: theme.text }]}>
+          Suscripciones
+        </Text>
 
-        <View style={styles.monthSwitcher}>
-          <TouchableOpacity
-            style={styles.monthNavBtn}
-            onPress={() => setMonth((m) => shiftMonth(m, -1))}
-          >
-            <Ionicons name="chevron-back" size={20} color={colors.text} />
-          </TouchableOpacity>
-          <Text style={styles.monthText}>{monthLabel(month)}</Text>
-          <TouchableOpacity
-            style={styles.monthNavBtn}
-            onPress={() => setMonth((m) => shiftMonth(m, 1))}
-          >
-            <Ionicons name="chevron-forward" size={20} color={colors.text} />
-          </TouchableOpacity>
-        </View>
+        <GlassSegmentedControl
+          value={mode}
+          onChange={setMode}
+          options={[
+            { key: 'spiral', label: 'Espiral' },
+            { key: 'list', label: 'Lista' },
+          ]}
+        />
 
-        {error ? <Text style={styles.errorText}>{error}</Text> : null}
+        {/* Refined Balance Card */}
+        <GlassCard radius={26} contentStyle={styles.balanceBody}>
+          <View style={styles.monthRow}>
+            <GlassIconButton
+              icon="chevron-back"
+              size={36}
+              iconSize={18}
+              onPress={() => setMonth((m) => shiftMonth(m, -1))}
+              accessibilityLabel="Mes anterior"
+            />
+            <Text style={[styles.monthText, { color: theme.text }]}>
+              {monthLabel(month)}
+            </Text>
+            <GlassIconButton
+              icon="chevron-forward"
+              size={36}
+              iconSize={18}
+              onPress={() => setMonth((m) => shiftMonth(m, 1))}
+              accessibilityLabel="Mes siguiente"
+            />
+          </View>
+
+          <Text style={[styles.heroAmount, { color: theme.text }]}>
+            €{(calendar?.cashflow_eur ?? 0).toFixed(2)}
+          </Text>
+
+          <View style={styles.metricsRow}>
+            <View style={styles.metricCol}>
+              <Text style={[styles.metricValue, { color: theme.text }]}>
+                €{(calendar?.monthly_equivalent_eur ?? 0).toFixed(2)}
+              </Text>
+              <Text style={[styles.metricLabel, { color: theme.textSecondary }]}>
+                Prorrateo / mes
+              </Text>
+            </View>
+            <View
+              style={[styles.metricDivider, { backgroundColor: theme.separator }]}
+            />
+            <View style={styles.metricCol}>
+              <Text style={[styles.metricValue, { color: theme.text }]}>
+                {calendar?.active_count ?? subscriptions.length}
+              </Text>
+              <Text style={[styles.metricLabel, { color: theme.textSecondary }]}>
+                Activas
+              </Text>
+            </View>
+          </View>
+        </GlassCard>
+
+        {error ? (
+          <GlassCard radius={20}>
+            <Text style={[styles.errorText, { color: theme.danger }]}>
+              {error}
+            </Text>
+          </GlassCard>
+        ) : null}
 
         {loading && !calendar ? (
-          <View style={styles.centerBox}>
-            <ActivityIndicator color={colors.accent} size="large" />
+          <View style={styles.centerPad}>
+            <ActivityIndicator color={theme.accent} size="large" />
           </View>
-        ) : calendar ? (
-          <>
-            <View style={styles.kpiRow}>
-              <View style={styles.kpiCard}>
-                <Text style={styles.kpiLabel}>Cashflow del mes</Text>
-                <Text style={styles.kpiValue}>
-                  {calendar.cashflow_eur.toFixed(2)} €
-                </Text>
-              </View>
-              <View style={styles.kpiCard}>
-                <Text style={styles.kpiLabel}>Equivalente mensual</Text>
-                <Text style={styles.kpiValue}>
-                  {calendar.monthly_equivalent_eur.toFixed(2)} €
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.card}>
-              <View style={styles.cardHeader}>
-                <Text style={styles.cardTitle}>Calendario en espiral</Text>
-                {selectedDay !== null ? (
-                  <TouchableOpacity onPress={() => setSelectedDay(null)}>
-                    <Text style={styles.clearFilter}>Ver todo el mes</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-              <SpiralCalendar
-                calendar={calendar}
-                selectedDay={selectedDay}
-                onSelectDay={(d) => setSelectedDay((prev) => (prev === d ? null : d))}
-              />
-            </View>
-
-            <Text style={styles.sectionTitle}>
-              {selectedDay !== null
-                ? `Cobros del día ${selectedDay}`
-                : 'Próximos cobros del mes'}
+        ) : mode === 'spiral' ? (
+          <GlassCard radius={28} contentStyle={styles.spiralCard}>
+            <Svg width="100%" height={320} viewBox="0 0 320 320">
+              <Defs>
+                <RadialGradient id="spiralGlow" cx="50%" cy="50%" r="50%">
+                  <Stop offset="0%" stopColor={theme.accent} stopOpacity="0.28" />
+                  <Stop offset="100%" stopColor={theme.accent} stopOpacity="0" />
+                </RadialGradient>
+              </Defs>
+              <Circle cx={160} cy={160} r={146} fill="url(#spiralGlow)" />
+              {/* Connecting spiral segments */}
+              {spiralNodes.map((node, idx) => {
+                if (idx === 0) return null;
+                const prev = spiralNodes[idx - 1];
+                return (
+                  <Line
+                    key={`line-${node.day}`}
+                    x1={prev.x}
+                    y1={prev.y}
+                    x2={node.x}
+                    y2={node.y}
+                    stroke={theme.glassBorder}
+                    strokeWidth={1.25}
+                  />
+                );
+              })}
+              {/* Day nodes */}
+              {spiralNodes.map((node) => {
+                const hasItems = node.bucket.items.length > 0;
+                const r = hasItems ? 14 : 9;
+                const fill = hasItems
+                  ? node.bucket.items[0]?.color || theme.accent
+                  : theme.glassFillStrong;
+                return (
+                  <G
+                    key={`day-${node.day}`}
+                    onPress={() => {
+                      Haptics.selectionAsync().catch(() => {});
+                      setSelectedDay(node.bucket);
+                    }}
+                  >
+                    <Circle
+                      cx={node.x}
+                      cy={node.y}
+                      r={r}
+                      fill={fill}
+                      stroke={hasItems ? '#FFFFFF' : theme.glassBorder}
+                      strokeWidth={hasItems ? 1.6 : 1}
+                    />
+                    <SvgText
+                      x={node.x}
+                      y={node.y + 3.5}
+                      fontSize={hasItems ? 10 : 8.5}
+                      fontWeight={hasItems ? '700' : '600'}
+                      fill={hasItems ? '#FFFFFF' : theme.textSecondary}
+                      textAnchor="middle"
+                    >
+                      {node.day}
+                    </SvgText>
+                  </G>
+                );
+              })}
+            </Svg>
+            <Text style={[styles.spiralHint, { color: theme.textSecondary }]}>
+              Toca cualquier día para ver el desglose de cobros
             </Text>
-
-            {upcomingBuckets.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <Text style={styles.emptyText}>No hay cobros para mostrar.</Text>
-              </View>
-            ) : (
-              upcomingBuckets.map((bucket) => (
-                <View key={bucket.date} style={styles.bucketCard}>
-                  <View style={styles.bucketHeader}>
-                    <Text style={styles.bucketDate}>
-                      Día {bucket.day} · {bucket.date}
-                    </Text>
-                    <Text style={styles.bucketTotal}>
-                      {bucket.total_eur.toFixed(2)} €
+          </GlassCard>
+        ) : (
+          <View style={styles.grid}>
+            {subscriptions.map((sub) => (
+              <View key={sub.id} style={styles.gridCol}>
+                <GlassCard radius={22} contentStyle={styles.subCard}>
+                  <View style={styles.subTopRow}>
+                    <View
+                      style={[
+                        styles.subDot,
+                        { backgroundColor: sub.color || theme.accent },
+                      ]}
+                    />
+                    <Text
+                      style={[styles.subDay, { color: theme.textSecondary }]}
+                    >
+                      Día {sub.billing_day}
                     </Text>
                   </View>
-                  {bucket.items.map((item) => (
-                    <View key={item.id} style={styles.subRow}>
-                      <View
-                        style={[
-                          styles.subDot,
-                          { backgroundColor: item.color || colors.accent },
-                        ]}
-                      />
-                      <View style={styles.subInfo}>
-                        <Text style={styles.subName}>{item.name}</Text>
-                        <Text style={styles.subMeta}>
-                          {item.billing_cycle} · {item.status}
-                        </Text>
-                      </View>
-                      <Text style={styles.subAmount}>
-                        {item.amount_eur.toFixed(2)} €
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              ))
-            )}
-          </>
-        ) : null}
+                  <Text
+                    style={[styles.subName, { color: theme.text }]}
+                    numberOfLines={1}
+                  >
+                    {sub.name}
+                  </Text>
+                  <Text style={[styles.subAmount, { color: theme.text }]}>
+                    €{sub.amount_eur.toFixed(2)}
+                  </Text>
+                  <Text
+                    style={[styles.subCycle, { color: theme.textSecondary }]}
+                    numberOfLines={1}
+                  >
+                    {sub.billing_cycle}
+                    {sub.category ? ` · ${sub.category}` : ''}
+                  </Text>
+                </GlassCard>
+              </View>
+            ))}
+          </View>
+        )}
       </ScrollView>
 
-      <Modal
-        visible={modalOpen}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setModalOpen(false)}
+      {/* Day Breakdown Sheet */}
+      <GlassSheetModal
+        visible={selectedDay !== null}
+        onClose={() => setSelectedDay(null)}
+        title={selectedDay ? `Día ${selectedDay.day}` : ''}
+        subtitle={
+          selectedDay
+            ? `${selectedDay.date} · Total €${selectedDay.total_eur.toFixed(2)}`
+            : undefined
+        }
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Nueva suscripción</Text>
-              <TouchableOpacity onPress={() => setModalOpen(false)}>
-                <Ionicons name="close" size={22} color={colors.textMuted} />
-              </TouchableOpacity>
-            </View>
-
-            <Text style={styles.label}>Nombre</Text>
-            <TextInput
-              style={styles.input}
-              value={name}
-              onChangeText={setName}
-              placeholder="Spotify, Netflix, iCloud..."
-              placeholderTextColor={colors.textDim}
-            />
-
-            <View style={styles.rowInputs}>
+        {selectedDay && selectedDay.items.length === 0 ? (
+          <Text style={[styles.emptySheet, { color: theme.textSecondary }]}>
+            Sin cobros programados para este día.
+          </Text>
+        ) : (
+          selectedDay?.items.map((item) => (
+            <View
+              key={item.id}
+              style={[
+                styles.dayItemRow,
+                { borderBottomColor: theme.separator },
+              ]}
+            >
+              <View
+                style={[
+                  styles.subDot,
+                  { backgroundColor: item.color || theme.accent },
+                ]}
+              />
               <View style={{ flex: 1 }}>
-                <Text style={styles.label}>Importe</Text>
-                <TextInput
-                  style={styles.input}
-                  value={amount}
-                  onChangeText={setAmount}
-                  placeholder="9.99"
-                  placeholderTextColor={colors.textDim}
-                  keyboardType="decimal-pad"
-                />
+                <Text style={[styles.dayItemName, { color: theme.text }]}>
+                  {item.name}
+                </Text>
+                <Text style={[styles.dayItemMeta, { color: theme.textSecondary }]}>
+                  {item.billing_cycle} · {item.status}
+                </Text>
               </View>
-              <View style={{ width: 90 }}>
-                <Text style={styles.label}>Divisa</Text>
-                <TextInput
-                  style={styles.input}
-                  value={currency}
-                  onChangeText={setCurrency}
-                  placeholder="EUR"
-                  placeholderTextColor={colors.textDim}
-                  autoCapitalize="characters"
-                  maxLength={3}
-                />
-              </View>
+              <Text style={[styles.dayItemAmount, { color: theme.text }]}>
+                €{item.amount_eur.toFixed(2)}
+              </Text>
             </View>
+          ))
+        )}
+      </GlassSheetModal>
 
-            <Text style={styles.label}>Día de cobro (1-31)</Text>
+      {/* Create Subscription Sheet */}
+      <GlassSheetModal
+        visible={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Nueva suscripción"
+        subtitle="Añade un cobro recurrente a tu espiral"
+      >
+        <View style={styles.formField}>
+          <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+            Nombre
+          </Text>
+          <TextInput
+            value={name}
+            onChangeText={setName}
+            placeholder="iCloud+, Spotify, Hetzner..."
+            placeholderTextColor={theme.textTertiary}
+            style={[
+              styles.formInput,
+              {
+                color: theme.text,
+                backgroundColor: theme.inputFill,
+                borderColor: theme.glassBorderSubtle,
+              },
+            ]}
+          />
+        </View>
+
+        <View style={styles.formRow}>
+          <View style={[styles.formField, { flex: 1 }]}>
+            <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+              Importe (€)
+            </Text>
             <TextInput
-              style={styles.input}
+              value={amount}
+              onChangeText={setAmount}
+              placeholder="9.99"
+              placeholderTextColor={theme.textTertiary}
+              keyboardType="decimal-pad"
+              style={[
+                styles.formInput,
+                {
+                  color: theme.text,
+                  backgroundColor: theme.inputFill,
+                  borderColor: theme.glassBorderSubtle,
+                },
+              ]}
+            />
+          </View>
+          <View style={[styles.formField, { width: 104 }]}>
+            <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+              Día
+            </Text>
+            <TextInput
               value={billingDay}
               onChangeText={setBillingDay}
+              placeholder="15"
+              placeholderTextColor={theme.textTertiary}
               keyboardType="number-pad"
               maxLength={2}
+              style={[
+                styles.formInput,
+                {
+                  color: theme.text,
+                  backgroundColor: theme.inputFill,
+                  borderColor: theme.glassBorderSubtle,
+                },
+              ]}
             />
-
-            <Text style={styles.label}>Ciclo</Text>
-            <View style={styles.cycleRow}>
-              {(['monthly', 'yearly', 'weekly'] as BillingCycle[]).map((c) => (
-                <TouchableOpacity
-                  key={c}
-                  style={[styles.cycleChip, cycle === c && styles.cycleChipActive]}
-                  onPress={() => setCycle(c)}
-                >
-                  <Text
-                    style={[
-                      styles.cycleChipText,
-                      cycle === c && styles.cycleChipTextActive,
-                    ]}
-                  >
-                    {c === 'monthly' ? 'Mensual' : c === 'yearly' ? 'Anual' : 'Semanal'}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <TouchableOpacity
-              style={[styles.saveBtn, saving && { opacity: 0.6 }]}
-              onPress={handleCreateSubscription}
-              disabled={saving}
-            >
-              {saving ? (
-                <ActivityIndicator color={colors.text} />
-              ) : (
-                <Text style={styles.saveBtnText}>Guardar suscripción</Text>
-              )}
-            </TouchableOpacity>
           </View>
         </View>
-      </Modal>
+
+        <GlassSegmentedControl
+          value={cycle}
+          onChange={setCycle}
+          options={[
+            { key: 'monthly', label: 'Mensual' },
+            { key: 'yearly', label: 'Anual' },
+            { key: 'weekly', label: 'Semanal' },
+          ]}
+        />
+
+        <View style={styles.formField}>
+          <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+            Categoría (opcional)
+          </Text>
+          <TextInput
+            value={category}
+            onChangeText={setCategory}
+            placeholder="Cloud, Media, IA..."
+            placeholderTextColor={theme.textTertiary}
+            style={[
+              styles.formInput,
+              {
+                color: theme.text,
+                backgroundColor: theme.inputFill,
+                borderColor: theme.glassBorderSubtle,
+              },
+            ]}
+          />
+        </View>
+
+        <GlassButton
+          label={saving ? 'Guardando...' : 'Guardar suscripción'}
+          variant="primary"
+          icon="checkmark"
+          disabled={saving}
+          onPress={handleCreate}
+        />
+      </GlassSheetModal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
+  flex: {
     flex: 1,
-    backgroundColor: colors.bg,
   },
-  content: {
-    padding: 16,
-    paddingBottom: 32,
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    gap: 14,
   },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  screenTitle: {
-    fontSize: 24,
+  largeTitle: {
+    fontSize: 34,
     fontWeight: '700',
-    color: colors.text,
+    letterSpacing: -0.7,
+    marginBottom: 2,
   },
-  addBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: colors.accent,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
+  balanceBody: {
+    padding: 18,
+    gap: 14,
   },
-  addBtnText: {
-    color: colors.text,
-    fontWeight: '600',
-    fontSize: 14,
-  },
-  monthSwitcher: {
+  monthRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: colors.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 8,
-    marginBottom: 14,
-  },
-  monthNavBtn: {
-    padding: 6,
   },
   monthText: {
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: '600',
-    textTransform: 'capitalize',
-  },
-  kpiRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 14,
-  },
-  kpiCard: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 14,
-  },
-  kpiLabel: {
-    color: colors.textMuted,
-    fontSize: 12,
-    marginBottom: 6,
-  },
-  kpiValue: {
-    color: colors.text,
-    fontSize: 20,
-    fontWeight: '700',
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 14,
-    marginBottom: 18,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  cardTitle: {
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  clearFilter: {
-    color: colors.accent,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  spiralWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sectionTitle: {
-    color: colors.text,
     fontSize: 16,
     fontWeight: '600',
-    marginBottom: 10,
+    letterSpacing: -0.2,
   },
-  emptyCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 18,
-    alignItems: 'center',
-  },
-  emptyText: {
-    color: colors.textMuted,
-    fontSize: 14,
-  },
-  bucketCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 14,
-    marginBottom: 10,
-  },
-  bucketHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-    paddingBottom: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  bucketDate: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  bucketTotal: {
-    color: colors.text,
-    fontSize: 13,
+  heroAmount: {
+    fontSize: 42,
     fontWeight: '700',
+    letterSpacing: -1.2,
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
   },
-  subRow: {
+  metricsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 6,
+    justifyContent: 'space-around',
+    paddingTop: 4,
+  },
+  metricCol: {
+    alignItems: 'center',
+    gap: 2,
+    flex: 1,
+  },
+  metricValue: {
+    fontSize: 17,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  metricLabel: {
+    fontSize: 12,
+  },
+  metricDivider: {
+    width: 1,
+    height: 28,
+  },
+  spiralCard: {
+    padding: 12,
+    alignItems: 'center',
+  },
+  spiralHint: {
+    fontSize: 12,
+    marginTop: 4,
+    marginBottom: 4,
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginHorizontal: -6,
+  },
+  gridCol: {
+    width: '50%',
+    padding: 6,
+  },
+  subCard: {
+    padding: 14,
+    gap: 6,
+  },
+  subTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   subDot: {
     width: 10,
     height: 10,
     borderRadius: 5,
-    marginRight: 10,
   },
-  subInfo: {
-    flex: 1,
+  subDay: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
   subName: {
-    color: colors.text,
     fontSize: 15,
     fontWeight: '600',
-  },
-  subMeta: {
-    color: colors.textDim,
-    fontSize: 12,
-    textTransform: 'capitalize',
+    letterSpacing: -0.2,
   },
   subAmount: {
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: 20,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
-  centerBox: {
-    paddingVertical: 60,
+  subCycle: {
+    fontSize: 12,
+  },
+  centerPad: {
+    paddingVertical: 48,
     alignItems: 'center',
   },
   errorText: {
-    color: colors.danger,
-    marginBottom: 12,
-    fontSize: 13,
+    fontSize: 14,
+    fontWeight: '500',
   },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    justifyContent: 'flex-end',
-  },
-  modalCard: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    padding: 20,
-    borderTopWidth: 1,
-    borderColor: colors.border,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  modalTitle: {
-    color: colors.text,
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  label: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: 10,
-    marginBottom: 6,
-  },
-  input: {
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: colors.text,
+  emptySheet: {
     fontSize: 15,
+    paddingVertical: 12,
   },
-  rowInputs: {
+  dayItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  dayItemName: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  dayItemMeta: {
+    fontSize: 13,
+    marginTop: 2,
+  },
+  dayItemAmount: {
+    fontSize: 16,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  formField: {
+    gap: 6,
+  },
+  formRow: {
     flexDirection: 'row',
     gap: 10,
   },
-  cycleRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  cycleChip: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 10,
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-  },
-  cycleChipActive: {
-    backgroundColor: colors.accentSoft,
-    borderColor: colors.accent,
-  },
-  cycleChipText: {
-    color: colors.textMuted,
+  formLabel: {
     fontSize: 13,
     fontWeight: '600',
+    marginLeft: 4,
   },
-  cycleChipTextActive: {
-    color: colors.text,
-  },
-  saveBtn: {
-    backgroundColor: colors.accent,
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginTop: 18,
-    marginBottom: 8,
-  },
-  saveBtnText: {
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: '600',
+  formInput: {
+    minHeight: 46,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    fontSize: 16,
   },
 });

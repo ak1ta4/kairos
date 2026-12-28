@@ -1,34 +1,53 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../lib/api';
 import { scheduleLocalNotifications } from '../lib/notifications';
-import { colors } from '../theme';
+import { useTheme } from '../theme';
+import { GlassButton, GlassCard } from '../components/Glass';
 import type { FeedResponse, Reminder } from '../types';
 
-export function RemindersScreen() {
+interface RemindersScreenProps {
+  quickAddSignal?: number;
+  bottomInset?: number;
+}
+
+export function RemindersScreen({
+  quickAddSignal = 0,
+  bottomInset = 96,
+}: RemindersScreenProps) {
+  const { theme } = useTheme();
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [feed, setFeed] = useState<FeedResponse | null>(null);
-  const [newText, setNewText] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [scheduling, setScheduling] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [newText, setNewText] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const lastQuickAddRef = useRef(quickAddSignal);
+
+  useEffect(() => {
+    if (quickAddSignal > lastQuickAddRef.current) {
+      lastQuickAddRef.current = quickAddSignal;
+      inputRef.current?.focus();
+    }
+  }, [quickAddSignal]);
 
   const loadData = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
-    setError(null);
     try {
       const [remList, feedData] = await Promise.all([
         api.getReminders(),
@@ -36,8 +55,6 @@ export function RemindersScreen() {
       ]);
       setReminders(remList);
       setFeed(feedData);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al cargar recordatorios');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -48,25 +65,29 @@ export function RemindersScreen() {
     loadData();
   }, [loadData]);
 
-  async function handleQuickAdd() {
-    if (!newText.trim()) return;
-    const text = newText.trim();
-    setNewText('');
+  async function handleAdd() {
+    if (!newText.trim() || adding) return;
+    setAdding(true);
     try {
       const created = await api.createReminder({
-        text,
+        text: newText.trim(),
         show_in_feed: true,
         priority: 3,
       });
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setReminders((prev) => [created, ...prev]);
+      setNewText('');
       api.getFeed().then(setFeed).catch(() => {});
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo crear el recordatorio');
+    } catch {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+    } finally {
+      setAdding(false);
     }
   }
 
-  async function handleToggleDone(item: Reminder) {
+  async function toggleDone(item: Reminder) {
     const nextDone = !item.done;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     setReminders((prev) =>
       prev.map((r) => (r.id === item.id ? { ...r, done: nextDone } : r))
     );
@@ -80,261 +101,281 @@ export function RemindersScreen() {
     }
   }
 
-  async function handleScheduleLocal() {
-    setScheduling(true);
+  async function handleDelete(id: number) {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    const backup = reminders;
+    setReminders((prev) => prev.filter((r) => r.id !== id));
+    try {
+      await api.deleteReminder(id);
+    } catch {
+      setReminders(backup);
+    }
+  }
+
+  async function handleSyncNotifications() {
+    setSyncMessage(null);
     try {
       const subs = await api.getSubscriptions();
-      const result = await scheduleLocalNotifications(subs, reminders);
-      if (!result.permissionGranted) {
-        Alert.alert(
-          'Permisos necesarios',
-          'Activa las notificaciones para Kairos en Ajustes de iOS.'
-        );
+      const res = await scheduleLocalNotifications(subs, reminders);
+      if (!res.permissionGranted) {
+        setSyncMessage('Permiso de notificaciones denegado en iOS.');
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
       } else {
-        Alert.alert(
-          'Avisos locales programados',
-          `Se han programado ${result.scheduledCount} notificaciones locales en este iPhone (0 €, sin APNs).`
-        );
+        setSyncMessage(`${res.scheduledCount} avisos sincronizados en iOS.`);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
-    } catch (err) {
-      Alert.alert(
-        'Error',
-        err instanceof Error ? err.message : 'No se pudieron programar los avisos.'
-      );
-    } finally {
-      setScheduling(false);
+    } catch {
+      setSyncMessage('No se pudieron sincronizar los avisos.');
     }
   }
 
   return (
     <ScrollView
-      style={styles.root}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[
+        styles.scrollContent,
+        { paddingBottom: bottomInset + 20 },
+      ]}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
           onRefresh={() => loadData(true)}
-          tintColor={colors.accent}
+          tintColor={theme.accent}
         />
       }
     >
-      <Text style={styles.screenTitle}>Recordatorios</Text>
+      <Text style={[styles.largeTitle, { color: theme.text }]}>Avisos</Text>
 
-      <View style={styles.feedPill}>
-        <Ionicons name="radio-outline" size={16} color={colors.accent} />
-        <Text style={styles.feedPillText} numberOfLines={2}>
-          {feed?.text || 'Sin texto activo en el feed único'}
+      {/* Live Mado Feed Pill */}
+      <GlassCard radius={22} contentStyle={styles.feedCard}>
+        <View style={styles.feedHeader}>
+          <View style={[styles.liveDot, { backgroundColor: theme.success }]} />
+          <Text style={[styles.feedTitle, { color: theme.textSecondary }]}>
+            Mado Feed
+          </Text>
+        </View>
+        <Text
+          style={[styles.feedText, { color: theme.text }]}
+          numberOfLines={2}
+        >
+          {feed?.text?.trim() || 'Sin elementos activos en el feed.'}
         </Text>
-      </View>
+      </GlassCard>
 
-      <TouchableOpacity
-        style={styles.notifyBtn}
-        onPress={handleScheduleLocal}
-        disabled={scheduling}
-        activeOpacity={0.85}
-      >
-        {scheduling ? (
-          <ActivityIndicator color={colors.text} size="small" />
-        ) : (
-          <Ionicons name="notifications-outline" size={18} color={colors.text} />
-        )}
-        <Text style={styles.notifyBtnText}>Programar avisos locales</Text>
-      </TouchableOpacity>
-
-      <View style={styles.quickAddRow}>
+      {/* Quick-add Bar */}
+      <GlassCard radius={22} contentStyle={styles.addRow}>
         <TextInput
-          style={styles.quickInput}
+          ref={inputRef}
           value={newText}
           onChangeText={setNewText}
-          placeholder="Añadir recordatorio rápido..."
-          placeholderTextColor={colors.textDim}
-          onSubmitEditing={handleQuickAdd}
+          placeholder="Nuevo recordatorio..."
+          placeholderTextColor={theme.textTertiary}
+          onSubmitEditing={handleAdd}
           returnKeyType="done"
+          style={[styles.addInput, { color: theme.text }]}
         />
-        <TouchableOpacity style={styles.quickAddBtn} onPress={handleQuickAdd}>
-          <Ionicons name="add" size={22} color={colors.text} />
-        </TouchableOpacity>
-      </View>
+        <Pressable
+          onPress={handleAdd}
+          disabled={adding || !newText.trim()}
+          style={({ pressed }) => [
+            styles.addBtn,
+            {
+              backgroundColor: theme.accent,
+              opacity: !newText.trim() || adding ? 0.4 : pressed ? 0.85 : 1,
+              transform: [{ scale: pressed ? 0.94 : 1 }],
+            },
+          ]}
+        >
+          <Ionicons name="add" size={22} color="#FFFFFF" />
+        </Pressable>
+      </GlassCard>
 
-      {error ? <Text style={styles.errorText}>{error}</Text> : null}
-
-      {loading && reminders.length === 0 ? (
-        <View style={styles.centerBox}>
-          <ActivityIndicator color={colors.accent} />
-        </View>
-      ) : reminders.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <Text style={styles.emptyText}>No tienes recordatorios pendientes.</Text>
+      {/* Grouped Inset Reminders List */}
+      {loading ? (
+        <View style={styles.centerPad}>
+          <ActivityIndicator color={theme.accent} size="large" />
         </View>
       ) : (
-        reminders.map((item) => (
-          <TouchableOpacity
-            key={item.id}
-            style={[styles.remCard, item.done && styles.remCardDone]}
-            onPress={() => handleToggleDone(item)}
-            activeOpacity={0.75}
-          >
-            <Ionicons
-              name={item.done ? 'checkmark-circle' : 'ellipse-outline'}
-              size={22}
-              color={item.done ? colors.success : colors.textMuted}
-            />
-            <View style={styles.remBody}>
-              <Text style={[styles.remText, item.done && styles.remTextDone]}>
-                {item.text}
-              </Text>
-              {item.due_at ? (
-                <Text style={styles.remDue}>{item.due_at.slice(0, 10)}</Text>
-              ) : null}
-            </View>
-            {item.show_in_feed ? (
-              <View style={styles.feedBadge}>
-                <Text style={styles.feedBadgeText}>Feed</Text>
+        <GlassCard radius={24} contentStyle={styles.listCard}>
+          {reminders.length === 0 ? (
+            <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+              No tienes avisos pendientes.
+            </Text>
+          ) : (
+            reminders.map((item, idx) => (
+              <View
+                key={item.id}
+                style={[
+                  styles.row,
+                  idx < reminders.length - 1 && {
+                    borderBottomWidth: StyleSheet.hairlineWidth,
+                    borderBottomColor: theme.separator,
+                  },
+                ]}
+              >
+                <Pressable
+                  onPress={() => toggleDone(item)}
+                  hitSlop={8}
+                  style={styles.checkWrap}
+                >
+                  <Ionicons
+                    name={item.done ? 'checkmark-circle' : 'ellipse-outline'}
+                    size={24}
+                    color={item.done ? theme.success : theme.textSecondary}
+                  />
+                </Pressable>
+                <View style={styles.rowBody}>
+                  <Text
+                    style={[
+                      styles.rowText,
+                      {
+                        color: item.done ? theme.textTertiary : theme.text,
+                        textDecorationLine: item.done ? 'line-through' : 'none',
+                      },
+                    ]}
+                  >
+                    {item.text}
+                  </Text>
+                  {item.due_at ? (
+                    <Text
+                      style={[styles.rowMeta, { color: theme.textSecondary }]}
+                    >
+                      {item.due_at.slice(0, 10)}
+                    </Text>
+                  ) : null}
+                </View>
+                <Pressable
+                  onPress={() => handleDelete(item.id)}
+                  hitSlop={8}
+                  style={({ pressed }) => [
+                    styles.deleteBtn,
+                    pressed && { opacity: 0.6 },
+                  ]}
+                >
+                  <Ionicons
+                    name="trash-outline"
+                    size={18}
+                    color={theme.textTertiary}
+                  />
+                </Pressable>
               </View>
-            ) : null}
-          </TouchableOpacity>
-        ))
+            ))
+          )}
+        </GlassCard>
       )}
+
+      <GlassButton
+        label="Sincronizar avisos iOS"
+        icon="notifications-outline"
+        onPress={handleSyncNotifications}
+      />
+
+      {syncMessage ? (
+        <Text style={[styles.syncMessage, { color: theme.textSecondary }]}>
+          {syncMessage}
+        </Text>
+      ) : null}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: colors.bg,
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    gap: 14,
   },
-  content: {
-    padding: 16,
-    paddingBottom: 32,
-  },
-  screenTitle: {
-    fontSize: 24,
+  largeTitle: {
+    fontSize: 34,
     fontWeight: '700',
-    color: colors.text,
-    marginBottom: 14,
+    letterSpacing: -0.7,
+    marginBottom: 2,
   },
-  feedPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: colors.accentSoft,
-    borderWidth: 1,
-    borderColor: colors.accent,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    marginBottom: 12,
-  },
-  feedPillText: {
-    color: colors.text,
-    fontSize: 13,
-    flex: 1,
-    lineHeight: 18,
-  },
-  notifyBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
-    paddingVertical: 12,
-    marginBottom: 14,
-  },
-  notifyBtnText: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  quickAddRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 16,
-  },
-  quickInput: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: colors.text,
-    fontSize: 15,
-  },
-  quickAddBtn: {
-    width: 48,
-    borderRadius: 12,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  remCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 14,
+  feedCard: {
     padding: 14,
-    marginBottom: 10,
+    gap: 6,
   },
-  remCardDone: {
-    opacity: 0.55,
+  feedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
-  remBody: {
+  liveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  feedTitle: {
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 0.2,
+  },
+  feedText: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  addRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 8,
+    paddingLeft: 14,
+    gap: 10,
+  },
+  addInput: {
     flex: 1,
+    minHeight: 40,
+    fontSize: 16,
   },
-  remText: {
-    color: colors.text,
+  addBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  listCard: {
+    paddingVertical: 4,
+    paddingHorizontal: 14,
+  },
+  emptyText: {
     fontSize: 15,
+    textAlign: 'center',
+    paddingVertical: 20,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 13,
+    gap: 12,
+  },
+  checkWrap: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowBody: {
+    flex: 1,
+    gap: 2,
+  },
+  rowText: {
+    fontSize: 16,
     fontWeight: '500',
   },
-  remTextDone: {
-    textDecorationLine: 'line-through',
-    color: colors.textMuted,
-  },
-  remDue: {
-    color: colors.textDim,
+  rowMeta: {
     fontSize: 12,
-    marginTop: 3,
+    fontVariant: ['tabular-nums'],
   },
-  feedBadge: {
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderWidth: 1,
-    borderColor: colors.border,
+  deleteBtn: {
+    padding: 6,
   },
-  feedBadgeText: {
-    color: colors.textMuted,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  centerBox: {
+  centerPad: {
     paddingVertical: 40,
     alignItems: 'center',
   },
-  emptyCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 20,
-    alignItems: 'center',
-  },
-  emptyText: {
-    color: colors.textMuted,
-    fontSize: 14,
-  },
-  errorText: {
-    color: colors.danger,
+  syncMessage: {
     fontSize: 13,
-    marginBottom: 12,
+    textAlign: 'center',
   },
 });

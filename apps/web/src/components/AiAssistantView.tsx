@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { AlertTriangle, Bot, Cpu, Send, Sparkles, User } from 'lucide-react';
+import { AlertTriangle, Bot, Cpu, Send, Sparkles } from 'lucide-react';
 import type { AiAskResponse } from '@kairos/shared';
 import { api, ApiError } from '../lib/api';
 
@@ -70,53 +70,45 @@ export function AiAssistantView() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-8rem)] flex-col gap-4 lg:h-[calc(100vh-5rem)]">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">Asistente IA</h1>
-          <p className="mt-0.5 text-sm text-slate-400">
-            Consultas sobre tus suscripciones y recordatorios a coste 0 €.
-          </p>
+    <div className="flex h-[calc(100dvh-11.5rem)] flex-col gap-4 lg:h-[calc(100dvh-8.5rem)]">
+      {/* Prompt Chips + Quota */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap gap-2">
+          {QUICK_PROMPTS.map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              disabled={loading}
+              onClick={() => void sendQuestion(prompt)}
+              className="glass-pill pressable px-3.5 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-50"
+            >
+              {prompt}
+            </button>
+          ))}
         </div>
 
         {usage && (
-          <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/80 px-3.5 py-2 text-xs">
-            <Cpu className="h-3.5 w-3.5 text-cyan-400" />
-            <span className="text-slate-400">Cuota diaria:</span>
-            <span className="font-semibold text-white">
-              {usage.remaining} / {usage.daily_limit} restantes
+          <div className="glass-pill flex items-center gap-2 px-3.5 py-1.5 text-xs">
+            <Cpu className="h-3.5 w-3.5 text-[#007AFF]" />
+            <span className="text-[var(--text-secondary)]">Cuota:</span>
+            <span className="font-semibold text-[var(--text-primary)] tabular-nums">
+              {usage.remaining} / {usage.daily_limit}
             </span>
           </div>
         )}
       </div>
 
-      {/* Quick prompt chips */}
-      <div className="flex flex-wrap gap-2">
-        {QUICK_PROMPTS.map((prompt) => (
-          <button
-            key={prompt}
-            type="button"
-            disabled={loading}
-            onClick={() => void sendQuestion(prompt)}
-            className="rounded-full border border-slate-800 bg-slate-900/80 px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-50"
-          >
-            {prompt}
-          </button>
-        ))}
-      </div>
-
-      {/* Messages */}
-      <div className="glass-card flex-1 space-y-4 overflow-y-auto p-5">
+      {/* Frosted Glass Chat Container */}
+      <div className="glass-panel flex-1 space-y-3.5 overflow-y-auto overscroll-contain p-4 sm:p-5">
         {messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-violet-500/30 bg-violet-500/10 text-violet-400">
+            <div className="glass-pill flex h-12 w-12 items-center justify-center text-[#007AFF]">
               <Sparkles className="h-6 w-6" />
             </div>
-            <p className="mt-3 text-sm font-semibold text-slate-200">
+            <p className="mt-3 text-sm font-semibold text-[var(--text-primary)]">
               Pregunta sobre tus gastos, renovaciones o recordatorios
             </p>
-            <p className="mt-1 max-w-md text-xs text-slate-500">
+            <p className="mt-1 max-w-md text-xs text-[var(--text-secondary)]">
               Kairos inyecta únicamente tu resumen estructurado (&lt;2 KB) sin compartir datos con otros usuarios.
             </p>
           </div>
@@ -124,73 +116,66 @@ export function AiAssistantView() {
           messages.map((m) => (
             <div
               key={m.id}
-              className={`flex gap-3 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+              className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
             >
-              {m.role === 'assistant' && (
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
-                  <Bot className="h-4 w-4" />
-                </div>
-              )}
-
               <div
-                className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed sm:max-w-[75%] ${
+                className={`max-w-[85%] px-4 py-2.5 text-sm leading-relaxed sm:max-w-[75%] ${
                   m.role === 'user'
-                    ? 'bg-emerald-500 text-slate-950 font-medium'
-                    : 'border border-slate-800 bg-slate-950/80 text-slate-100'
+                    ? 'rounded-[20px] rounded-br-[6px] bg-[#007AFF] text-white shadow-[0_6px_18px_-6px_rgba(0,122,255,0.55)]'
+                    : 'glass-inset rounded-[20px] rounded-bl-[6px] text-[var(--text-primary)]'
                 }`}
               >
                 <div className="whitespace-pre-wrap">{m.text}</div>
                 {m.meta && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-2 text-[11px] text-slate-400">
-                    <span className="rounded-md bg-slate-900 px-2 py-0.5 font-mono text-cyan-300">
+                  <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-[var(--divider)] pt-2 text-[11px] text-[var(--text-secondary)]">
+                    <span className="font-mono">
                       {m.meta.provider} · {m.meta.model}
                     </span>
                     {m.meta.used_fallback && (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 font-medium text-amber-300">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">
                         <AlertTriangle className="h-3 w-3" />
-                        Fallback activado
+                        Fallback
                       </span>
                     )}
                   </div>
                 )}
               </div>
-
-              {m.role === 'user' && (
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-slate-300">
-                  <User className="h-4 w-4" />
-                </div>
-              )}
             </div>
           ))
         )}
 
         {loading && (
-          <div className="flex items-center gap-2 text-xs text-slate-400">
-            <Bot className="h-4 w-4 animate-pulse text-emerald-400" />
-            Pensando...
+          <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <Bot className="h-4 w-4 animate-pulse text-[#007AFF]" />
+            Pensando…
           </div>
         )}
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">
+        <div className="rounded-2xl border border-rose-500/35 bg-rose-500/12 px-4 py-2.5 text-sm text-rose-600 dark:text-rose-300">
           {error}
         </div>
       )}
 
-      {/* Input */}
-      <form onSubmit={handleSubmit} className="flex gap-2.5">
+      {/* iMessage-style Composer */}
+      <form onSubmit={handleSubmit} className="glass-pill flex items-center gap-2 p-1.5 pl-4">
         <input
           type="text"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="Escribe tu pregunta..."
+          placeholder="Escribe tu pregunta…"
           disabled={loading}
-          className="input-field flex-1"
+          enterKeyHint="send"
+          className="w-full bg-transparent text-base text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none sm:text-sm"
         />
-        <button type="submit" disabled={loading || !question.trim()} className="btn-primary shrink-0">
+        <button
+          type="submit"
+          disabled={loading || !question.trim()}
+          className="btn-primary h-9 w-9 shrink-0 p-0"
+          aria-label="Enviar pregunta"
+        >
           <Send className="h-4 w-4" />
-          Enviar
         </button>
       </form>
     </div>
