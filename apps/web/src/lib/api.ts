@@ -1,0 +1,347 @@
+import type {
+  AiAskResponse,
+  ApiTokenPublic,
+  BillingCycle,
+  ControlAuditEntry,
+  ControlStatusResponse,
+  FeedResponse,
+  ImportDraftItem,
+  Reminder,
+  Subscription,
+  SubscriptionCalendarResponse,
+  SubscriptionSource,
+  SubscriptionStatus,
+  SubscriptionSummaryResponse,
+  TokenScope,
+  UserPublic,
+  UserRole,
+} from '@kairos/shared';
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, skipAuthHandler = false): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const res = await fetch(path, {
+    ...init,
+    credentials: 'include',
+    headers,
+  });
+
+  if (res.status === 401 && !skipAuthHandler && unauthorizedHandler) {
+    unauthorizedHandler();
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
+  const contentType = res.headers.get('content-type') ?? '';
+  const isJson = contentType.includes('application/json');
+  const payload = isJson ? await res.json().catch(() => null) : await res.text().catch(() => '');
+
+  if (!res.ok) {
+    const msg =
+      (payload && typeof payload === 'object' && ('error' in payload || 'message' in payload)
+        ? String((payload as Record<string, unknown>).error ?? (payload as Record<string, unknown>).message)
+        : typeof payload === 'string' && payload.trim()
+          ? payload
+          : `Error HTTP ${res.status}`) || `Error HTTP ${res.status}`;
+    const code =
+      payload && typeof payload === 'object' && 'code' in payload
+        ? String((payload as Record<string, unknown>).code)
+        : undefined;
+    throw new ApiError(msg, res.status, code);
+  }
+
+  return payload as T;
+}
+
+function unwrapList<T>(data: unknown, ...keys: string[]): T[] {
+  if (Array.isArray(data)) return data as T[];
+  if (data && typeof data === 'object') {
+    const obj = data as Record<string, unknown>;
+    for (const key of keys) {
+      if (Array.isArray(obj[key])) return obj[key] as T[];
+    }
+  }
+  return [];
+}
+
+export interface CreateSubscriptionInput {
+  name: string;
+  logo_slug?: string | null;
+  domain?: string | null;
+  color?: string | null;
+  category?: string | null;
+  amount_original: number;
+  currency: string;
+  amount_eur?: number;
+  billing_cycle: BillingCycle;
+  custom_interval_days?: number | null;
+  billing_day?: number;
+  next_charge_date: string;
+  remind_days_before: number;
+  source?: SubscriptionSource;
+  status: SubscriptionStatus;
+  notes?: string | null;
+}
+
+export interface CreateReminderInput {
+  text: string;
+  due_at?: string | null;
+  done?: boolean;
+  show_in_feed?: boolean;
+  priority?: number;
+  subscription_id?: number | null;
+}
+
+export interface TotpSetupResponse {
+  secret: string;
+  otpauth_uri: string;
+}
+
+export interface WolResponse {
+  ok?: boolean;
+  sent?: boolean;
+  message?: string;
+  target?: string;
+}
+
+export const api = {
+  // Auth
+  async me(): Promise<UserPublic> {
+    const data = await request<{ user?: UserPublic } | UserPublic>('/api/auth/me', {}, true);
+    if (data && typeof data === 'object' && 'user' in data && data.user) {
+      return data.user;
+    }
+    return data as UserPublic;
+  },
+
+  async login(input: { username: string; password: string; totp_code?: string }): Promise<{ user: UserPublic; token?: string }> {
+    return request<{ user: UserPublic; token?: string }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+      true
+    );
+  },
+
+  async logout(): Promise<void> {
+    await request('/api/auth/logout', { method: 'POST' }, true);
+  },
+
+  async changePassword(input: { current_password: string; new_password: string }): Promise<void> {
+    await request('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  async setupTotp(): Promise<TotpSetupResponse> {
+    return request<TotpSetupResponse>('/api/auth/totp/setup', { method: 'POST' });
+  },
+
+  async verifyTotp(code: string): Promise<void> {
+    await request('/api/auth/totp/verify', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+  },
+
+  async disableTotp(code: string): Promise<void> {
+    await request('/api/auth/totp/disable', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+  },
+
+  // Subscriptions
+  async listSubscriptions(): Promise<Subscription[]> {
+    const data = await request<unknown>('/api/subscriptions');
+    return unwrapList<Subscription>(data, 'subscriptions', 'items');
+  },
+
+  async getCalendar(month: string): Promise<SubscriptionCalendarResponse> {
+    return request<SubscriptionCalendarResponse>(`/api/subscriptions/calendar?month=${encodeURIComponent(month)}`);
+  },
+
+  async getSummary(): Promise<SubscriptionSummaryResponse> {
+    return request<SubscriptionSummaryResponse>('/api/subscriptions/summary');
+  },
+
+  async createSubscription(input: CreateSubscriptionInput): Promise<Subscription> {
+    const data = await request<{ subscription?: Subscription } | Subscription>('/api/subscriptions', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return data && typeof data === 'object' && 'subscription' in data && data.subscription
+      ? data.subscription
+      : (data as Subscription);
+  },
+
+  async updateSubscription(id: number, input: Partial<CreateSubscriptionInput>): Promise<Subscription> {
+    const data = await request<{ subscription?: Subscription } | Subscription>(`/api/subscriptions/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+    return data && typeof data === 'object' && 'subscription' in data && data.subscription
+      ? data.subscription
+      : (data as Subscription);
+  },
+
+  async deleteSubscription(id: number): Promise<void> {
+    await request(`/api/subscriptions/${id}`, { method: 'DELETE' });
+  },
+
+  async importPreview(mode: 'csv' | 'emails_json', content: string): Promise<ImportDraftItem[]> {
+    const data = await request<unknown>('/api/subscriptions/import/preview', {
+      method: 'POST',
+      body: JSON.stringify({ mode, content }),
+    });
+    return unwrapList<ImportDraftItem>(data, 'items', 'drafts');
+  },
+
+  async importConfirm(items: CreateSubscriptionInput[]): Promise<{ created: number }> {
+    const data = await request<{ count?: number; subscriptions?: Subscription[] }>(
+      '/api/subscriptions/import/confirm',
+      {
+        method: 'POST',
+        body: JSON.stringify({ items }),
+      }
+    );
+    const created =
+      typeof data?.count === 'number'
+        ? data.count
+        : Array.isArray(data?.subscriptions)
+          ? data.subscriptions.length
+          : items.length;
+    return { created };
+  },
+
+  // Reminders & Feed
+  async listReminders(): Promise<Reminder[]> {
+    const data = await request<unknown>('/api/reminders');
+    return unwrapList<Reminder>(data, 'reminders', 'items');
+  },
+
+  async createReminder(input: CreateReminderInput): Promise<Reminder> {
+    const data = await request<{ reminder?: Reminder } | Reminder>('/api/reminders', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return data && typeof data === 'object' && 'reminder' in data && data.reminder
+      ? data.reminder
+      : (data as Reminder);
+  },
+
+  async updateReminder(id: number, input: Partial<CreateReminderInput>): Promise<Reminder> {
+    const data = await request<{ reminder?: Reminder } | Reminder>(`/api/reminders/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+    return data && typeof data === 'object' && 'reminder' in data && data.reminder
+      ? data.reminder
+      : (data as Reminder);
+  },
+
+  async deleteReminder(id: number): Promise<void> {
+    await request(`/api/reminders/${id}`, { method: 'DELETE' });
+  },
+
+  async getFeed(): Promise<FeedResponse> {
+    return request<FeedResponse>('/api/feed/text', {
+      headers: { Accept: 'application/json' },
+    });
+  },
+
+  // AI Assistant
+  async askAi(question: string): Promise<AiAskResponse> {
+    return request<AiAskResponse>('/api/ai/ask', {
+      method: 'POST',
+      body: JSON.stringify({ question }),
+    });
+  },
+
+  // Control (Admin only)
+  async getControlStatus(): Promise<ControlStatusResponse> {
+    return request<ControlStatusResponse>('/api/control/status');
+  },
+
+  async sendWol(): Promise<WolResponse> {
+    return request<WolResponse>('/api/control/wol', { method: 'POST' });
+  },
+
+  async getControlAudit(): Promise<ControlAuditEntry[]> {
+    const data = await request<unknown>('/api/control/audit');
+    return unwrapList<ControlAuditEntry>(data, 'audit', 'entries', 'items');
+  },
+
+  // API Tokens
+  async listTokens(): Promise<ApiTokenPublic[]> {
+    const data = await request<unknown>('/api/tokens');
+    return unwrapList<ApiTokenPublic>(data, 'tokens', 'items');
+  },
+
+  async createToken(input: { name: string; scope: TokenScope }): Promise<{ token: string; api_token?: ApiTokenPublic }> {
+    return request<{ token: string; api_token?: ApiTokenPublic }>('/api/tokens', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  async deleteToken(id: number): Promise<void> {
+    await request(`/api/tokens/${id}`, { method: 'DELETE' });
+  },
+
+  // Admin Users
+  async listUsers(): Promise<UserPublic[]> {
+    const data = await request<unknown>('/api/users');
+    return unwrapList<UserPublic>(data, 'users', 'items');
+  },
+
+  async createUser(input: {
+    username: string;
+    password: string;
+    role: UserRole;
+    ai_daily_limit: number;
+  }): Promise<UserPublic> {
+    const data = await request<{ user?: UserPublic } | UserPublic>('/api/users', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return data && typeof data === 'object' && 'user' in data && data.user ? data.user : (data as UserPublic);
+  },
+
+  async updateUser(
+    id: number,
+    input: Partial<{ role: UserRole; ai_daily_limit: number; active: boolean }>
+  ): Promise<UserPublic> {
+    const data = await request<{ user?: UserPublic } | UserPublic>(`/api/users/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+    return data && typeof data === 'object' && 'user' in data && data.user ? data.user : (data as UserPublic);
+  },
+};

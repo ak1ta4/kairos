@@ -1,0 +1,241 @@
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { randomBytes, scryptSync } from 'node:crypto';
+import type {
+  ApiTokenPublic,
+  ControlAuditEntry,
+  Reminder,
+  Subscription,
+  TokenScope,
+  UserPublic,
+  UserRole,
+} from '@kairos/shared';
+
+export interface UserRow {
+  id: number;
+  username: string;
+  password_hash: string;
+  role: UserRole;
+  ai_daily_limit: number;
+  totp_secret: string | null;
+  totp_enabled: number;
+  active: number;
+  created_at: string;
+}
+
+export function hashPasswordSync(password: string): string {
+  const salt = randomBytes(16).toString('hex');
+  const derived = scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function toUserPublic(row: UserRow): UserPublic {
+  return {
+    id: Number(row.id),
+    username: row.username,
+    role: row.role,
+    ai_daily_limit: Number(row.ai_daily_limit),
+    totp_enabled: Boolean(row.totp_enabled),
+    active: Boolean(row.active),
+    created_at: row.created_at,
+  };
+}
+
+export function toSubscription(row: Record<string, unknown>): Subscription {
+  return {
+    id: Number(row.id),
+    user_id: Number(row.user_id),
+    name: String(row.name),
+    logo_slug: row.logo_slug == null ? null : String(row.logo_slug),
+    domain: row.domain == null ? null : String(row.domain),
+    color: row.color == null ? null : String(row.color),
+    category: row.category == null ? null : String(row.category),
+    amount_original: Number(row.amount_original),
+    currency: String(row.currency),
+    amount_eur: Number(row.amount_eur),
+    billing_cycle: String(row.billing_cycle) as Subscription['billing_cycle'],
+    custom_interval_days: row.custom_interval_days == null ? null : Number(row.custom_interval_days),
+    billing_day: Number(row.billing_day),
+    next_charge_date: String(row.next_charge_date),
+    remind_days_before: Number(row.remind_days_before),
+    source: String(row.source) as Subscription['source'],
+    status: String(row.status) as Subscription['status'],
+    notes: row.notes == null ? null : String(row.notes),
+    last_notified_for_date: row.last_notified_for_date == null ? null : String(row.last_notified_for_date),
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
+  };
+}
+
+export function toReminder(row: Record<string, unknown>): Reminder {
+  return {
+    id: Number(row.id),
+    user_id: Number(row.user_id),
+    subscription_id: row.subscription_id == null ? null : Number(row.subscription_id),
+    text: String(row.text),
+    due_at: row.due_at == null ? null : String(row.due_at),
+    done: Boolean(row.done),
+    show_in_feed: Boolean(row.show_in_feed),
+    priority: Number(row.priority),
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
+  };
+}
+
+export function toApiTokenPublic(row: Record<string, unknown>): ApiTokenPublic {
+  return {
+    id: Number(row.id),
+    user_id: Number(row.user_id),
+    name: String(row.name),
+    scope: String(row.scope) as TokenScope,
+    prefix: String(row.prefix),
+    last_used_at: row.last_used_at == null ? null : String(row.last_used_at),
+    created_at: String(row.created_at),
+  };
+}
+
+export function toControlAuditEntry(row: Record<string, unknown>): ControlAuditEntry {
+  return {
+    id: Number(row.id),
+    user_id: Number(row.user_id),
+    username: row.username == null ? undefined : String(row.username),
+    action: String(row.action),
+    target: String(row.target),
+    result: String(row.result),
+    created_at: String(row.created_at),
+  };
+}
+
+export function createDatabase(dbPath?: string): DatabaseSync {
+  const resolvedPath =
+    dbPath ?? path.join(process.env.DATA_DIR || './data', 'kairos.sqlite');
+
+  if (resolvedPath !== ':memory:') {
+    mkdirSync(path.dirname(resolvedPath), { recursive: true });
+  }
+
+  const db = new DatabaseSync(resolvedPath);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('admin', 'user')) DEFAULT 'user',
+      ai_daily_limit INTEGER NOT NULL DEFAULT 25,
+      totp_secret TEXT,
+      totp_enabled INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      logo_slug TEXT,
+      domain TEXT,
+      color TEXT,
+      category TEXT,
+      amount_original REAL NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'EUR',
+      amount_eur REAL NOT NULL,
+      billing_cycle TEXT NOT NULL CHECK (billing_cycle IN ('monthly', 'yearly', 'weekly', 'custom')) DEFAULT 'monthly',
+      custom_interval_days INTEGER,
+      billing_day INTEGER NOT NULL,
+      next_charge_date TEXT NOT NULL,
+      remind_days_before INTEGER NOT NULL DEFAULT 3,
+      source TEXT NOT NULL CHECK (source IN ('manual', 'email', 'csv')) DEFAULT 'manual',
+      status TEXT NOT NULL CHECK (status IN ('active', 'trial', 'paused', 'cancelled')) DEFAULT 'active',
+      notes TEXT,
+      last_notified_for_date TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS reminders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      subscription_id INTEGER REFERENCES subscriptions(id) ON DELETE SET NULL,
+      text TEXT NOT NULL,
+      due_at TEXT,
+      done INTEGER NOT NULL DEFAULT 0,
+      show_in_feed INTEGER NOT NULL DEFAULT 1,
+      priority INTEGER NOT NULL DEFAULT 3,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS api_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      scope TEXT NOT NULL CHECK (scope IN ('feed', 'mcp', 'wol', 'full')),
+      prefix TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      last_used_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_usage (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      date_ymd TEXT NOT NULL,
+      count INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(user_id, date_ymd)
+    );
+
+    CREATE TABLE IF NOT EXISTS control_audit (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      action TEXT NOT NULL,
+      target TEXT NOT NULL,
+      result TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_subscriptions_user_id ON subscriptions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_reminders_user_id ON reminders(user_id);
+    CREATE INDEX IF NOT EXISTS idx_api_tokens_user_id ON api_tokens(user_id);
+    CREATE INDEX IF NOT EXISTS idx_control_audit_created_at ON control_audit(created_at);
+  `);
+
+  return db;
+}
+
+export function seedInitialAdmin(
+  db: DatabaseSync,
+  options?: { username?: string; password?: string }
+): boolean {
+  const row = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number } | undefined;
+  if (row && Number(row.count) > 0) {
+    return false;
+  }
+
+  const username = options?.username ?? process.env.ADMIN_USERNAME;
+  const password = options?.password ?? process.env.ADMIN_PASSWORD;
+  if (!username || !password) {
+    return false;
+  }
+
+  const now = new Date().toISOString();
+  const passwordHash = hashPasswordSync(password);
+  db.prepare(
+    `INSERT INTO users (username, password_hash, role, ai_daily_limit, totp_secret, totp_enabled, active, created_at)
+     VALUES (?, ?, 'admin', 100, NULL, 0, 1, ?)`
+  ).run(username.trim(), passwordHash, now);
+
+  return true;
+}

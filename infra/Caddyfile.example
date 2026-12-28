@@ -1,0 +1,27 @@
+# Example Caddyfile for Kairos (HTTPS reverse proxy on the homelab)
+# Replace kairos.example.com with your actual subdomain.
+
+kairos.example.com {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Block sensitive homelab control and MCP endpoints from public internet traffic.
+	# Only private LAN (RFC1918), Tailscale CGNAT (100.64.0.0/10), and localhost are allowed.
+	@public_blocked {
+		not remote_ip 192.168.0.0/16 10.0.0.0/8 100.64.0.0/10 127.0.0.1 ::1
+		path /api/control/* /api/mcp/*
+	}
+	respond @public_blocked "Forbidden: LAN or Tailscale access required" 403
+
+	reverse_proxy 127.0.0.1:3080 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

@@ -1,0 +1,101 @@
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import { Hono } from 'hono';
+import { LoginRateLimiter, type AppEnv } from './auth.js';
+import { createDatabase, seedInitialAdmin } from './db.js';
+import { createAiRoutes, type AiConfig } from './routes/ai.js';
+import { createAuthRoutes } from './routes/auth.js';
+import { createControlRoutes, type ControlConfig } from './routes/control.js';
+import { createFeedRoutes, createRemindersRoutes } from './routes/reminders.js';
+import { createSubscriptionsRoutes } from './routes/subscriptions.js';
+import { createTokensRoutes } from './routes/tokens.js';
+import { createUsersRoutes } from './routes/users.js';
+
+export interface CreateAppOptions {
+  db?: DatabaseSync;
+  dbPath?: string;
+  seedAdmin?: { username?: string; password?: string } | false;
+  ai?: AiConfig;
+  control?: ControlConfig;
+  rateLimiter?: LoginRateLimiter;
+  staticDir?: string;
+}
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+};
+
+export function createApp(options: CreateAppOptions = {}): {
+  app: Hono<AppEnv>;
+  db: DatabaseSync;
+} {
+  const db = options.db ?? createDatabase(options.dbPath);
+
+  if (options.seedAdmin !== false) {
+    seedInitialAdmin(db, options.seedAdmin);
+  }
+
+  const app = new Hono<AppEnv>();
+
+  app.get('/api/health', (c) => {
+    return c.json({
+      ok: true,
+      service: 'kairos-api',
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.route('/api/auth', createAuthRoutes(db, options.rateLimiter));
+  app.route('/api/users', createUsersRoutes(db));
+  app.route('/api/tokens', createTokensRoutes(db));
+  app.route('/api/reminders', createRemindersRoutes(db));
+  app.route('/api/feed', createFeedRoutes(db));
+  app.route('/api/subscriptions', createSubscriptionsRoutes(db));
+  app.route('/api/ai', createAiRoutes(db, options.ai));
+  app.route('/api/control', createControlRoutes(db, options.control));
+
+  if (options.staticDir && existsSync(options.staticDir)) {
+    const rootDir = path.resolve(options.staticDir);
+    const indexPath = path.join(rootDir, 'index.html');
+
+    app.get('*', (c) => {
+      if (c.req.path.startsWith('/api/')) {
+        return c.json({ error: 'Not found' }, 404);
+      }
+
+      const relPath = c.req.path.replace(/^\/+/, '');
+      const candidate = path.resolve(rootDir, relPath);
+      if (
+        relPath &&
+        candidate.startsWith(rootDir + path.sep) &&
+        existsSync(candidate) &&
+        statSync(candidate).isFile()
+      ) {
+        const ext = path.extname(candidate).toLowerCase();
+        const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+        return c.body(readFileSync(candidate), 200, { 'Content-Type': contentType });
+      }
+
+      if (existsSync(indexPath)) {
+        return c.html(readFileSync(indexPath, 'utf8'));
+      }
+
+      return c.text('Not Found', 404);
+    });
+  }
+
+  return { app, db };
+}

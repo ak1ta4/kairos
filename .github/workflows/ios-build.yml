@@ -1,0 +1,72 @@
+name: Build iOS IPA (SideStore)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-ios-unsigned:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Expo prebuild (iOS)
+        run: npx expo prebuild --platform ios --non-interactive
+
+      - name: Install CocoaPods
+        run: |
+          cd ios
+          pod install --repo-update
+
+      - name: Build unsigned Release .app
+        run: |
+          xcodebuild \
+            -workspace ios/Kairos.xcworkspace \
+            -scheme Kairos \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package Kairos-unsigned.ipa
+        run: |
+          rm -rf build-ipa
+          mkdir -p build-ipa/Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/Kairos.app build-ipa/Payload/Kairos.app
+          cd build-ipa
+          zip -r ../Kairos-unsigned.ipa Payload
+
+      - name: Upload Kairos-unsigned.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kairos-unsigned-ipa
+          path: apps/mobile/Kairos-unsigned.ipa
+          retention-days: 30

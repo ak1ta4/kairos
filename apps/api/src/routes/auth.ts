@@ -1,0 +1,168 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { changePasswordSchema, loginSchema } from '@kairos/shared';
+import {
+  clearSessionCookie,
+  createSession,
+  getClientIp,
+  hashPassword,
+  LoginRateLimiter,
+  requireAuth,
+  setSessionCookie,
+  verifyPassword,
+  type AppEnv,
+} from '../auth.js';
+import { toUserPublic, type UserRow } from '../db.js';
+import { generateTotpSecret, generateTotpUri, verifyTotpCode } from '../totp.js';
+
+const totpCodeSchema = z.object({
+  code: z.string().trim().length(6),
+});
+
+export function createAuthRoutes(db: DatabaseSync, rateLimiter = new LoginRateLimiter()): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+
+  app.post('/login', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = loginSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid credentials payload', details: parsed.error.flatten() }, 400);
+    }
+
+    const { username, password, totp_code } = parsed.data;
+    const ip = getClientIp(c);
+    const limit = rateLimiter.check(ip, username);
+    if (!limit.allowed) {
+      c.header('Retry-After', String(limit.retryAfterSec));
+      return c.json({ error: 'Too many login attempts', retry_after_sec: limit.retryAfterSec }, 429);
+    }
+
+    const userRow = db
+      .prepare('SELECT * FROM users WHERE username = ?')
+      .get(username) as UserRow | undefined;
+
+    if (!userRow || !userRow.active || !verifyPassword(password, userRow.password_hash)) {
+      rateLimiter.recordFailure(ip, username);
+      return c.json({ error: 'Invalid username or password' }, 401);
+    }
+
+    if (userRow.totp_enabled) {
+      if (!totp_code) {
+        return c.json({ error: 'TOTP code required', totp_required: true }, 401);
+      }
+      if (!userRow.totp_secret || !verifyTotpCode(userRow.totp_secret, totp_code)) {
+        rateLimiter.recordFailure(ip, username);
+        return c.json({ error: 'Invalid TOTP code', totp_required: true }, 401);
+      }
+    }
+
+    rateLimiter.recordSuccess(ip, username);
+    const { token } = createSession(db, Number(userRow.id));
+    setSessionCookie(c, token);
+
+    return c.json({
+      user: toUserPublic(userRow),
+      token,
+    });
+  });
+
+  app.post('/logout', requireAuth(db, ['full', 'mcp', 'feed', 'wol']), (c) => {
+    const auth = c.get('auth');
+    if (auth.authType === 'session') {
+      db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(auth.tokenHash);
+    }
+    clearSessionCookie(c);
+    return c.json({ ok: true });
+  });
+
+  app.get('/me', requireAuth(db, ['full', 'mcp', 'feed', 'wol']), (c) => {
+    const auth = c.get('auth');
+    return c.json({ user: auth.user });
+  });
+
+  app.post('/password', requireAuth(db, ['full']), async (c) => {
+    const auth = c.get('auth');
+    const body = await c.req.json().catch(() => null);
+    const parsed = changePasswordSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid password payload', details: parsed.error.flatten() }, 400);
+    }
+
+    const userRow = db
+      .prepare('SELECT * FROM users WHERE id = ?')
+      .get(auth.user.id) as UserRow | undefined;
+    if (!userRow) {
+      return c.json({ error: 'User not found' }, 404);
+    }
+
+    if (!verifyPassword(parsed.data.current_password, userRow.password_hash)) {
+      return c.json({ error: 'Current password is incorrect' }, 401);
+    }
+
+    const newHash = hashPassword(parsed.data.new_password);
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(newHash, auth.user.id);
+    return c.json({ ok: true });
+  });
+
+  app.post('/totp/setup', requireAuth(db, ['full']), (c) => {
+    const auth = c.get('auth');
+    const secret = generateTotpSecret();
+    db.prepare('UPDATE users SET totp_secret = ?, totp_enabled = 0 WHERE id = ?').run(
+      secret,
+      auth.user.id
+    );
+    const otpauth_uri = generateTotpUri(secret, auth.user.username);
+    return c.json({ secret, otpauth_uri });
+  });
+
+  app.post('/totp/verify', requireAuth(db, ['full']), async (c) => {
+    const auth = c.get('auth');
+    const body = await c.req.json().catch(() => null);
+    const parsed = totpCodeSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid TOTP code payload' }, 400);
+    }
+
+    const userRow = db
+      .prepare('SELECT * FROM users WHERE id = ?')
+      .get(auth.user.id) as UserRow | undefined;
+    if (!userRow || !userRow.totp_secret) {
+      return c.json({ error: 'TOTP setup not initialized' }, 400);
+    }
+
+    if (!verifyTotpCode(userRow.totp_secret, parsed.data.code)) {
+      return c.json({ error: 'Invalid TOTP code' }, 400);
+    }
+
+    db.prepare('UPDATE users SET totp_enabled = 1 WHERE id = ?').run(auth.user.id);
+    return c.json({ ok: true, totp_enabled: true });
+  });
+
+  app.post('/totp/disable', requireAuth(db, ['full']), async (c) => {
+    const auth = c.get('auth');
+    const body = await c.req.json().catch(() => null);
+    const parsed = totpCodeSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid TOTP code payload' }, 400);
+    }
+
+    const userRow = db
+      .prepare('SELECT * FROM users WHERE id = ?')
+      .get(auth.user.id) as UserRow | undefined;
+    if (!userRow || !userRow.totp_enabled || !userRow.totp_secret) {
+      return c.json({ error: 'TOTP is not enabled' }, 400);
+    }
+
+    if (!verifyTotpCode(userRow.totp_secret, parsed.data.code)) {
+      return c.json({ error: 'Invalid TOTP code' }, 400);
+    }
+
+    db.prepare('UPDATE users SET totp_enabled = 0, totp_secret = NULL WHERE id = ?').run(
+      auth.user.id
+    );
+    return c.json({ ok: true, totp_enabled: false });
+  });
+
+  return app;
+}

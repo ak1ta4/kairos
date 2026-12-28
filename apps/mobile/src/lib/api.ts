@@ -1,0 +1,271 @@
+import * as SecureStore from 'expo-secure-store';
+import type {
+  AiAskResponse,
+  BillingCycle,
+  ControlAuditEntry,
+  ControlStatusResponse,
+  FeedResponse,
+  Reminder,
+  Subscription,
+  SubscriptionCalendarResponse,
+  SubscriptionSummaryResponse,
+  UserPublic,
+} from '../types';
+
+const TOKEN_KEY = 'kairos_auth_token';
+const SERVER_URL_KEY = 'kairos_server_url';
+const DEFAULT_SERVER_URL = 'http://100.64.0.1:3080';
+
+let cachedToken: string | null = null;
+let cachedServerUrl: string | null = null;
+
+export function normalizeServerUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
+export async function getStoredServerUrl(): Promise<string> {
+  if (cachedServerUrl) return cachedServerUrl;
+  const saved = await SecureStore.getItemAsync(SERVER_URL_KEY);
+  cachedServerUrl = saved ? normalizeServerUrl(saved) : DEFAULT_SERVER_URL;
+  return cachedServerUrl;
+}
+
+export async function setStoredServerUrl(url: string): Promise<string> {
+  const normalized = normalizeServerUrl(url);
+  cachedServerUrl = normalized;
+  await SecureStore.setItemAsync(SERVER_URL_KEY, normalized);
+  return normalized;
+}
+
+export async function getStoredToken(): Promise<string | null> {
+  if (cachedToken) return cachedToken;
+  const saved = await SecureStore.getItemAsync(TOKEN_KEY);
+  cachedToken = saved;
+  return saved;
+}
+
+export async function setStoredToken(token: string | null): Promise<void> {
+  cachedToken = token;
+  if (token) {
+    await SecureStore.setItemAsync(TOKEN_KEY, token);
+  } else {
+    await SecureStore.deleteItemAsync(TOKEN_KEY);
+  }
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  overrideServerUrl?: string
+): Promise<T> {
+  const baseUrl = overrideServerUrl
+    ? normalizeServerUrl(overrideServerUrl)
+    : await getStoredServerUrl();
+  const token = await getStoredToken();
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...((options.headers as Record<string, string>) || {}),
+  };
+
+  const response = await fetch(`${baseUrl}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (!response.ok) {
+    let message = `HTTP ${response.status}`;
+    try {
+      const data = (await response.json()) as { error?: string; message?: string };
+      message = data.error || data.message || message;
+    } catch {
+      // ignore json parse failure
+    }
+    throw new ApiError(message, response.status);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  return (await response.json()) as T;
+}
+
+export interface LoginResponse {
+  token: string;
+  user: UserPublic;
+}
+
+export interface CreateSubscriptionInput {
+  name: string;
+  amount_original: number;
+  currency?: string;
+  billing_cycle: BillingCycle;
+  billing_day: number;
+  next_charge_date: string;
+  remind_days_before?: number;
+  category?: string;
+  color?: string;
+  domain?: string;
+  notes?: string;
+}
+
+export interface CreateReminderInput {
+  text: string;
+  due_at?: string | null;
+  show_in_feed?: boolean;
+  priority?: number;
+  subscription_id?: number | null;
+}
+
+export interface WolResponse {
+  ok: boolean;
+  message?: string;
+  target?: string;
+  sent_at?: string;
+}
+
+export const api = {
+  async login(
+    serverUrl: string,
+    username: string,
+    password: string,
+    totpCode?: string
+  ): Promise<LoginResponse> {
+    const normalized = await setStoredServerUrl(serverUrl);
+    const body: Record<string, string> = { username, password };
+    if (totpCode && totpCode.trim()) {
+      body.totp_code = totpCode.trim();
+    }
+    const data = await request<LoginResponse>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+      normalized
+    );
+    await setStoredToken(data.token);
+    return data;
+  },
+
+  async logout(): Promise<void> {
+    try {
+      await request('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // clear local token even if server is unreachable
+    } finally {
+      await setStoredToken(null);
+    }
+  },
+
+  async getMe(): Promise<UserPublic> {
+    const data = await request<{ user?: UserPublic } & Partial<UserPublic>>('/api/auth/me');
+    if (data.user) return data.user;
+    return data as UserPublic;
+  },
+
+  async getSubscriptions(): Promise<Subscription[]> {
+    const data = await request<
+      { subscriptions?: Subscription[]; items?: Subscription[] } | Subscription[]
+    >('/api/subscriptions');
+    return Array.isArray(data) ? data : data.subscriptions ?? data.items ?? [];
+  },
+
+  async getCalendar(month: string): Promise<SubscriptionCalendarResponse> {
+    return request<SubscriptionCalendarResponse>(
+      `/api/subscriptions/calendar?month=${encodeURIComponent(month)}`
+    );
+  },
+
+  async getSummary(month?: string): Promise<SubscriptionSummaryResponse> {
+    const qs = month ? `?month=${encodeURIComponent(month)}` : '';
+    return request<SubscriptionSummaryResponse>(`/api/subscriptions/summary${qs}`);
+  },
+
+  async createSubscription(input: CreateSubscriptionInput): Promise<Subscription> {
+    const data = await request<{ subscription?: Subscription } & Partial<Subscription>>(
+      '/api/subscriptions',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+    return data.subscription ?? (data as Subscription);
+  },
+
+  async getReminders(): Promise<Reminder[]> {
+    const data = await request<
+      { reminders?: Reminder[]; items?: Reminder[] } | Reminder[]
+    >('/api/reminders');
+    return Array.isArray(data) ? data : data.reminders ?? data.items ?? [];
+  },
+
+  async createReminder(input: CreateReminderInput): Promise<Reminder> {
+    const data = await request<{ reminder?: Reminder } & Partial<Reminder>>(
+      '/api/reminders',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+    return data.reminder ?? (data as Reminder);
+  },
+
+  async updateReminder(
+    id: number,
+    patch: Partial<Pick<Reminder, 'text' | 'done' | 'due_at' | 'show_in_feed' | 'priority'>>
+  ): Promise<Reminder> {
+    const data = await request<{ reminder?: Reminder } & Partial<Reminder>>(
+      `/api/reminders/${id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    );
+    return data.reminder ?? (data as Reminder);
+  },
+
+  async deleteReminder(id: number): Promise<void> {
+    await request<void>(`/api/reminders/${id}`, { method: 'DELETE' });
+  },
+
+  async getFeed(): Promise<FeedResponse> {
+    return request<FeedResponse>('/api/feed/text');
+  },
+
+  async askAi(question: string): Promise<AiAskResponse> {
+    return request<AiAskResponse>('/api/ai/ask', {
+      method: 'POST',
+      body: JSON.stringify({ question }),
+    });
+  },
+
+  async getControlStatus(): Promise<ControlStatusResponse> {
+    return request<ControlStatusResponse>('/api/control/status');
+  },
+
+  async triggerWol(): Promise<WolResponse> {
+    return request<WolResponse>('/api/control/wol', {
+      method: 'POST',
+    });
+  },
+
+  async getControlAudit(): Promise<ControlAuditEntry[]> {
+    const data = await request<
+      { entries?: ControlAuditEntry[]; items?: ControlAuditEntry[] } | ControlAuditEntry[]
+    >('/api/control/audit');
+    return Array.isArray(data) ? data : data.entries ?? data.items ?? [];
+  },
+};

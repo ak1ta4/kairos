@@ -1,0 +1,25 @@
+services:
+  kairos:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: kairos:latest
+    container_name: kairos
+    restart: unless-stopped
+    # Host networking is required so UDP Wake-on-LAN (WoL) broadcast magic packets
+    # sent from /api/control/wol reach the physical LAN (e.g. 192.168.1.255:9)
+    # instead of being isolated inside a Docker bridge network.
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3080
+      DATA_DIR: /data
+      HOMELAB_SNAPSHOT_PATH: /var/lib/homelab-estado/snapshot.json
+    volumes:
+      - /srv/datos/kairos:/data
+      - /var/lib/homelab-estado/snapshot.json:/var/lib/homelab-estado/snapshot.json:ro
+    security_opt:
+      - no-new-privileges:true
