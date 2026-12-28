@@ -1,0 +1,20 @@
+[Unit]
+Description=Kairos — Hub self-hosted (Homelab, Dispositivos, Pagos, Avisos)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=orca
+Group=orca
+WorkingDirectory=/home/orca/orca/workspaces/recordatorios-suscripciones/main
+EnvironmentFile=/home/orca/orca/workspaces/recordatorios-suscripciones/main/.env
+Environment=WEB_DIST_DIR=/home/orca/orca/workspaces/recordatorios-suscripciones/main/apps/web/dist
+ExecStart=/usr/local/bin/node /home/orca/orca/workspaces/recordatorios-suscripciones/main/apps/api/dist/index.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
