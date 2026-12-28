@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Linking,
   Pressable,
   RefreshControl,
@@ -10,6 +11,9 @@ import {
   Text,
   View,
 } from 'react-native';
+
+const FRACTAL_NORTH_IMG = require('../../assets/devices/fractal-north.jpg');
+const HP_VICTUS_IMG = require('../../assets/devices/hp-victus.jpg');
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
@@ -308,20 +312,17 @@ export function DevicesScreen({
           />
         }
       >
-        {/* Plugged In Style Header */}
+        {/* Plugged In Exact Two-Line Bold Header */}
         <Animated.View entering={FadeInDown.duration(260)} style={styles.headerBlock}>
-          <Text style={[styles.title, { color: theme.text }]}>Dispositivos</Text>
-          <View style={styles.subtitleRow}>
-            <Text style={[styles.subtitleBright, { color: theme.text }]}>
-              {onlineCount} {onlineCount === 1 ? 'encendido' : 'encendidos'}
-            </Text>
-            <Text style={[styles.subtitleMuted, { color: theme.textTertiary }]}>
-              {' · '}
-            </Text>
-            <Text style={[styles.subtitleMuted, { color: theme.textSecondary }]}>
-              {asleepCount} {asleepCount === 1 ? 'dormido' : 'dormidos'}
-            </Text>
-          </View>
+          <Text style={[styles.eyebrowTitle, { color: theme.textSecondary }]}>
+            Dispositivos
+          </Text>
+          <Text style={[styles.heroLine1, { color: theme.text }]}>
+            {onlineCount} {onlineCount === 1 ? 'equipo encendido' : 'equipos encendidos'}
+          </Text>
+          <Text style={[styles.heroLine2, { color: theme.textTertiary }]}>
+            {asleepCount} {asleepCount === 1 ? 'dormido' : 'dormidos'}
+          </Text>
         </Animated.View>
 
         {feedback ? (
@@ -364,57 +365,47 @@ export function DevicesScreen({
                       pressed && { opacity: 0.92, transform: [{ scale: 0.985 }] },
                     ]}
                   >
-                    <GlassCard contentStyle={styles.deviceCardBody}>
+                    <GlassCard radius={24} contentStyle={styles.deviceCardBody}>
                       <View style={styles.deviceTopRow}>
                         <View
                           style={[
-                            styles.deviceIconWrap,
+                            styles.devicePhotoWrap,
                             {
-                              backgroundColor: device.online
-                                ? theme.accentSoft
-                                : theme.glassFillSubtle,
-                              borderColor: device.online
-                                ? theme.accentBorder
-                                : theme.glassBorder,
+                              borderColor: theme.glassBorderSubtle,
+                              backgroundColor: '#1C1C21',
                             },
                           ]}
                         >
-                          <Ionicons
-                            name={isServer ? 'server-outline' : 'desktop-outline'}
-                            size={22}
-                            color={device.online ? theme.accent : theme.textSecondary}
+                          <Image
+                            source={isServer ? HP_VICTUS_IMG : FRACTAL_NORTH_IMG}
+                            style={styles.devicePhoto}
+                            resizeMode="cover"
                           />
                         </View>
 
                         <View style={styles.deviceTitleCol}>
-                          <View style={styles.deviceNameRow}>
-                            <Text
-                              style={[styles.deviceName, { color: theme.text }]}
-                              numberOfLines={1}
-                            >
-                              {device.name}
-                            </Text>
-                            <Text
-                              style={[
-                                styles.deviceOsTag,
-                                { color: theme.textTertiary },
-                              ]}
-                              numberOfLines={1}
-                            >
-                              · {device.os || (isServer ? 'Debian' : 'Arch')}
-                            </Text>
-                          </View>
+                          <Text
+                            style={[styles.deviceName, { color: theme.text }]}
+                            numberOfLines={1}
+                          >
+                            {device.name}
+                          </Text>
                           <View style={styles.deviceStatusRow}>
-                            <View
-                              style={[
-                                styles.liveDot,
-                                {
-                                  backgroundColor: device.online
-                                    ? theme.success
-                                    : theme.textTertiary,
-                                },
-                              ]}
-                            />
+                            {device.online ? (
+                              <View
+                                style={[
+                                  styles.liveDot,
+                                  { backgroundColor: theme.gruvGreen },
+                                ]}
+                              />
+                            ) : (
+                              <View
+                                style={[
+                                  styles.asleepRing,
+                                  { borderColor: theme.textTertiary },
+                                ]}
+                              />
+                            )}
                             <Text
                               style={[
                                 styles.deviceSummary,
@@ -422,9 +413,26 @@ export function DevicesScreen({
                               ]}
                               numberOfLines={1}
                             >
-                              {renderDeviceSummaryLine(device)}
+                              {device.online
+                                ? isServer
+                                  ? `On · ${device.os || 'Debian'}`
+                                  : `On · ${device.os || 'Arch'}`
+                                : 'Dormido'}
                             </Text>
                           </View>
+                          <Text
+                            style={[
+                              styles.deviceSubMeta,
+                              { color: theme.textTertiary },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {isServer
+                              ? renderDeviceSummaryLine(device)
+                              : device.online
+                                ? renderDeviceSummaryLine(device)
+                                : 'Fractal North · RTX 4070'}
+                          </Text>
                         </View>
 
                         {!device.online && device.can_wake !== false ? (
@@ -434,32 +442,32 @@ export function DevicesScreen({
                               handleWake(device);
                             }}
                             disabled={isWaking}
+                            hitSlop={6}
                             style={({ pressed }) => [
                               styles.wakePill,
                               {
-                                backgroundColor: theme.accent,
-                                opacity: isWaking ? 0.6 : pressed ? 0.84 : 1,
+                                backgroundColor: theme.isDark
+                                  ? 'rgba(255, 255, 255, 0.92)'
+                                  : '#111114',
+                                opacity: isWaking ? 0.6 : pressed ? 0.8 : 1,
+                                transform: [{ scale: pressed ? 0.96 : 1 }],
                               },
                             ]}
                           >
                             {isWaking ? (
-                              <ActivityIndicator size="small" color={theme.accentText} />
+                              <ActivityIndicator
+                                size="small"
+                                color={theme.isDark ? '#111114' : '#FFFFFF'}
+                              />
                             ) : (
-                              <>
-                                <Ionicons
-                                  name="power"
-                                  size={13}
-                                  color={theme.accentText}
-                                />
-                                <Text
-                                  style={[
-                                    styles.wakePillText,
-                                    { color: theme.accentText },
-                                  ]}
-                                >
-                                  Wake
-                                </Text>
-                              </>
+                              <Text
+                                style={[
+                                  styles.wakePillText,
+                                  { color: theme.isDark ? '#111114' : '#FFFFFF' },
+                                ]}
+                              >
+                                Wake
+                              </Text>
                             )}
                           </Pressable>
                         ) : (
@@ -467,6 +475,7 @@ export function DevicesScreen({
                             name="chevron-forward"
                             size={18}
                             color={theme.textTertiary}
+                            style={{ flexShrink: 0 }}
                           />
                         )}
                       </View>
@@ -476,6 +485,68 @@ export function DevicesScreen({
               );
             })}
           </View>
+        )}
+
+        {/* Quick Actions Strip (eliminates dead space cleanly) */}
+        {devices.length > 0 && (
+          <Animated.View entering={FadeInDown.delay(140).duration(280)} style={styles.quickStrip}>
+            <Text style={[styles.stripTitle, { color: theme.textTertiary }]}>
+              ACCIONES DIRECTAS · TAILSCALE
+            </Text>
+            <View style={styles.quickStripRow}>
+              <Pressable
+                onPress={() => {
+                  const homelab = devices.find((d) => d.kind === 'server' || d.id === 'homelab') ?? devices[0];
+                  if (homelab) openTerminalFor(homelab);
+                }}
+                style={({ pressed }) => [
+                  styles.quickTile,
+                  {
+                    backgroundColor: theme.glassFill,
+                    borderColor: theme.glassBorder,
+                    opacity: pressed ? 0.78 : 1,
+                    transform: [{ scale: pressed ? 0.97 : 1 }],
+                  },
+                ]}
+              >
+                <View style={[styles.quickTileIcon, { backgroundColor: theme.accentSoft }]}>
+                  <Ionicons name="terminal-outline" size={18} color={theme.accent} />
+                </View>
+                <Text style={[styles.quickTileLabel, { color: theme.text }]} numberOfLines={1}>
+                  Terminal 2FA
+                </Text>
+                <Text style={[styles.quickTileSub, { color: theme.textTertiary }]} numberOfLines={1}>
+                  Homelab · Termius
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  const pc = devices.find((d) => d.kind === 'desktop' || d.id === 'pc');
+                  if (pc) handleOpenScreen(pc);
+                }}
+                style={({ pressed }) => [
+                  styles.quickTile,
+                  {
+                    backgroundColor: theme.glassFill,
+                    borderColor: theme.glassBorder,
+                    opacity: pressed ? 0.78 : 1,
+                    transform: [{ scale: pressed ? 0.97 : 1 }],
+                  },
+                ]}
+              >
+                <View style={[styles.quickTileIcon, { backgroundColor: theme.glassFillSubtle }]}>
+                  <Ionicons name="tv-outline" size={18} color={theme.text} />
+                </View>
+                <Text style={[styles.quickTileLabel, { color: theme.text }]} numberOfLines={1}>
+                  Moonlight
+                </Text>
+                <Text style={[styles.quickTileSub, { color: theme.textTertiary }]} numberOfLines={1}>
+                  Escritorio remoto
+                </Text>
+              </Pressable>
+            </View>
+          </Animated.View>
         )}
       </ScrollView>
 
@@ -494,6 +565,26 @@ export function DevicesScreen({
       >
         {selectedDevice ? (
           <View style={styles.sheetInner}>
+            {/* Plugged In Centered Hero Hardware Render */}
+            <View style={styles.sheetHeroWrap}>
+              <View
+                style={[
+                  styles.sheetHeroPhotoWrap,
+                  { borderColor: theme.glassBorderSubtle, backgroundColor: '#1C1C21' },
+                ]}
+              >
+                <Image
+                  source={
+                    selectedDevice.kind === 'server' || selectedDevice.id === 'homelab'
+                      ? HP_VICTUS_IMG
+                      : FRACTAL_NORTH_IMG
+                  }
+                  style={styles.sheetHeroPhoto}
+                  resizeMode="cover"
+                />
+              </View>
+            </View>
+
             {/* 4 Circular Quick Action Buttons */}
             <View style={styles.quickActionsRow}>
               <QuickCircleAction
@@ -725,28 +816,27 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   headerBlock: {
-    gap: 4,
+    gap: 2,
     paddingHorizontal: 2,
-    marginBottom: 2,
+    marginBottom: 4,
   },
-  title: {
-    fontSize: 32,
-    fontWeight: '800',
-    letterSpacing: -0.9,
-  },
-  subtitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  subtitleBright: {
+  eyebrowTitle: {
     fontSize: 15,
     fontWeight: '600',
     letterSpacing: -0.2,
+    marginBottom: 4,
   },
-  subtitleMuted: {
-    fontSize: 15,
-    fontWeight: '500',
-    letterSpacing: -0.2,
+  heroLine1: {
+    fontSize: 33,
+    fontWeight: '800',
+    letterSpacing: -1.0,
+    lineHeight: 37,
+  },
+  heroLine2: {
+    fontSize: 33,
+    fontWeight: '800',
+    letterSpacing: -1.0,
+    lineHeight: 37,
   },
   feedbackBanner: {
     flexDirection: 'row',
@@ -771,39 +861,35 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   deviceCardBody: {
-    paddingVertical: 15,
-    paddingHorizontal: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
   },
   deviceTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 13,
+    gap: 14,
   },
-  deviceIconWrap: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
+  devicePhotoWrap: {
+    width: 82,
+    height: 82,
+    borderRadius: 18,
     borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+    overflow: 'hidden',
+    flexShrink: 0,
+  },
+  devicePhoto: {
+    width: '100%',
+    height: '100%',
   },
   deviceTitleCol: {
     flex: 1,
-    gap: 4,
-  },
-  deviceNameRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 5,
+    minWidth: 0,
+    gap: 3,
   },
   deviceName: {
-    fontSize: 16.5,
+    fontSize: 18,
     fontWeight: '700',
-    letterSpacing: -0.3,
-  },
-  deviceOsTag: {
-    fontSize: 13,
-    fontWeight: '500',
+    letterSpacing: -0.4,
   },
   deviceStatusRow: {
     flexDirection: 'row',
@@ -811,30 +897,96 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   liveDot: {
-    width: 7,
-    height: 7,
+    width: 8,
+    height: 8,
     borderRadius: 4,
   },
+  asleepRing: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1.5,
+  },
   deviceSummary: {
-    flex: 1,
-    fontSize: 13,
+    fontSize: 14,
+    fontWeight: '500',
     letterSpacing: -0.1,
+  },
+  deviceSubMeta: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 1,
   },
   wakePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    flexShrink: 0,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
     borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 74,
   },
   wakePillText: {
-    fontSize: 12.5,
+    fontSize: 14,
     fontWeight: '700',
-    letterSpacing: -0.1,
+    letterSpacing: -0.2,
+  },
+  quickStrip: {
+    gap: 10,
+    marginTop: 4,
+  },
+  stripTitle: {
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 1.1,
+    paddingHorizontal: 2,
+  },
+  quickStripRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  quickTile: {
+    flex: 1,
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 14,
+    gap: 6,
+  },
+  quickTileIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  quickTileLabel: {
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  quickTileSub: {
+    fontSize: 12,
+    fontWeight: '500',
   },
   sheetInner: {
     gap: 18,
+  },
+  sheetHeroWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  sheetHeroPhotoWrap: {
+    width: 132,
+    height: 132,
+    borderRadius: 26,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  sheetHeroPhoto: {
+    width: '100%',
+    height: '100%',
   },
   quickActionsRow: {
     flexDirection: 'row',
