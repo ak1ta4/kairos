@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Builds & caches
+dist/
+build/
+.vite/
+.expo/
+.turbo/
+*.tsbuildinfo
+
+# Secrets & runtime data (NEVER commit)
+.env
+.env.local
+.env.*.local
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# Mobile native artifacts
+apps/mobile/ios/
+apps/mobile/android/
+*.ipa
+*.mobileprovision
+*.p12
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,23 @@
+{
+  "name": "kairos",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kairos — Hub self-hosted de recordatorios, suscripciones en espiral y control del homelab",
+  "workspaces": [
+    "packages/shared",
+    "apps/api",
+    "apps/web",
+    "apps/mcp"
+  ],
+  "scripts": {
+    "build:shared": "npm -w @kairos/shared run build",
+    "build:api": "npm -w @kairos/api run build",
+    "build:web": "npm -w @kairos/web run build",
+    "build:mcp": "npm -w @kairos/mcp run build",
+    "build": "npm run build:shared && npm run build:api && npm run build:web && npm run build:mcp",
+    "dev:api": "npm -w @kairos/api run dev",
+    "dev:web": "npm -w @kairos/web run dev",
+    "test": "npm -w @kairos/api run test",
+    "typecheck": "npm run build:shared && npm -w @kairos/api run typecheck && npm -w @kairos/web run typecheck && npm -w @kairos/mcp run typecheck"
+  }
+}
