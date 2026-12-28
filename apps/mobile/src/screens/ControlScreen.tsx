@@ -29,6 +29,7 @@ import { GlassButton, GlassCard, GlassSheetModal } from '../components/Glass';
 import { ApertureRings } from '../components/ApertureRings';
 import { AnimatedBar } from '../components/AnimatedBar';
 import { ServiceIcon } from '../components/ServiceIcon';
+import { DraggableShortcutGrid } from '../components/DraggableShortcutGrid';
 import type {
   ContainerAction,
   ControlAuditEntry,
@@ -502,6 +503,20 @@ export function ControlScreen({
     [orderedServices]
   );
 
+  const handleDragOrderChange = useCallback(
+    (newOrderNames: string[], isPartialTop8: boolean) => {
+      if (isPartialTop8) {
+        const rest = orderedServices
+          .map((s) => s.nombre)
+          .filter((n) => !newOrderNames.includes(n));
+        setShortcutOrder([...newOrderNames, ...rest]);
+      } else {
+        setShortcutOrder(newOrderNames);
+      }
+    },
+    [orderedServices]
+  );
+
   const toggleReorderMode = useCallback(async () => {
     if (!reordering) {
       Haptics.selectionAsync().catch(() => {});
@@ -864,140 +879,11 @@ export function ControlScreen({
                 </View>
 
                 <GlassCard radius={20} contentStyle={styles.shortcutsCard}>
-                  <View style={styles.shortcutsGrid}>
-                    {visibleShortcuts.map((s, idx) => (
-                      <Animated.View
-                        key={s.nombre}
-                        layout={LinearTransition.springify()
-                          .damping(18)
-                          .stiffness(180)}
-                        style={styles.shortcutCell}
-                      >
-                        <Pressable
-                          disabled={reordering}
-                          onPress={() => {
-                            if (!/^https?:\/\//i.test(s.url)) return;
-                            Haptics.impactAsync(
-                              Haptics.ImpactFeedbackStyle.Light
-                            ).catch(() => {});
-                            Linking.openURL(s.url).catch(() => {});
-                          }}
-                          style={({ pressed }) => [
-                            styles.shortcutPressInner,
-                            !reordering &&
-                              pressed && {
-                                opacity: 0.72,
-                                transform: [{ scale: 0.94 }],
-                              },
-                          ]}
-                        >
-                          <View
-                            style={[
-                              styles.shortcutTile,
-                              {
-                                backgroundColor: reordering
-                                  ? theme.accentSoft
-                                  : theme.isDark
-                                    ? 'rgba(20, 20, 25, 0.85)'
-                                    : 'rgba(0, 0, 0, 0.04)',
-                                borderColor: reordering
-                                  ? theme.accent
-                                  : theme.glassBorder,
-                                borderStyle: reordering ? 'dashed' : 'solid',
-                              },
-                            ]}
-                          >
-                            <ServiceIcon name={s.nombre} size={30} />
-                          </View>
-                          <Text
-                            style={[
-                              styles.shortcutLabel,
-                              { color: theme.textSecondary },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {s.nombre}
-                          </Text>
-                        </Pressable>
-
-                        {reordering && (
-                          <View style={styles.reorderControlsRow}>
-                            <Pressable
-                              onPress={() => moveShortcut(s.nombre, 'left')}
-                              disabled={idx === 0}
-                              hitSlop={4}
-                              style={({ pressed }) => [
-                                styles.microBtn,
-                                {
-                                  backgroundColor: theme.glassFillStrong,
-                                  borderColor: theme.glassBorder,
-                                  opacity: idx === 0 ? 0.3 : pressed ? 0.7 : 1,
-                                },
-                              ]}
-                              accessibilityLabel={`Mover ${s.nombre} antes`}
-                            >
-                              <Ionicons
-                                name="arrow-back"
-                                size={11}
-                                color={theme.text}
-                              />
-                            </Pressable>
-                            <Pressable
-                              onPress={() => moveShortcut(s.nombre, 'top')}
-                              disabled={idx === 0}
-                              hitSlop={4}
-                              style={({ pressed }) => [
-                                styles.microBtn,
-                                {
-                                  backgroundColor:
-                                    idx === 0
-                                      ? theme.glassFillSubtle
-                                      : theme.accentSoft,
-                                  borderColor:
-                                    idx === 0
-                                      ? theme.glassBorder
-                                      : theme.accentBorder,
-                                  opacity: idx === 0 ? 0.35 : pressed ? 0.7 : 1,
-                                },
-                              ]}
-                              accessibilityLabel={`Fijar ${s.nombre} primero`}
-                            >
-                              <Ionicons
-                                name="star"
-                                size={10}
-                                color={theme.accent}
-                              />
-                            </Pressable>
-                            <Pressable
-                              onPress={() => moveShortcut(s.nombre, 'right')}
-                              disabled={idx === orderedServices.length - 1}
-                              hitSlop={4}
-                              style={({ pressed }) => [
-                                styles.microBtn,
-                                {
-                                  backgroundColor: theme.glassFillStrong,
-                                  borderColor: theme.glassBorder,
-                                  opacity:
-                                    idx === orderedServices.length - 1
-                                      ? 0.3
-                                      : pressed
-                                        ? 0.7
-                                        : 1,
-                                },
-                              ]}
-                              accessibilityLabel={`Mover ${s.nombre} después`}
-                            >
-                              <Ionicons
-                                name="arrow-forward"
-                                size={11}
-                                color={theme.text}
-                              />
-                            </Pressable>
-                          </View>
-                        )}
-                      </Animated.View>
-                    ))}
-                  </View>
+                  <DraggableShortcutGrid
+                    items={visibleShortcuts}
+                    reordering={reordering}
+                    onOrderChange={(names) => handleDragOrderChange(names, true)}
+                  />
                 </GlassCard>
               </Animated.View>
             )}
@@ -1740,14 +1626,14 @@ export function ControlScreen({
         title="Todos los accesos"
         subtitle={
           reordering
-            ? 'Los 8 primeros aparecen en Resumen · ★ sube al puesto 1'
+            ? 'Arrastra los iconos · Los 8 primeros aparecen en Resumen'
             : `${orderedServices.length} servicios disponibles`
         }
       >
         <View style={styles.sheetReorderBar}>
           <Text style={[styles.sheetReorderHint, { color: theme.textSecondary }]}>
             {reordering
-              ? 'Pulsa ← / → o ★ para ordenar'
+              ? 'Mantén y arrastra cualquier icono'
               : 'Personaliza los 8 accesos de Resumen'}
           </Text>
           <Pressable
@@ -1789,124 +1675,14 @@ export function ControlScreen({
         {reordering ? (
           <View style={styles.sheetAccessGroup}>
             <Text style={[styles.groupTitle, { color: theme.accent }]}>
-              ORDEN PERSONALIZADO (TOP 8 EN RESUMEN)
+              ARRASTRA PARA ORDENAR (TOP 8 EN RESUMEN)
             </Text>
-            <View style={styles.shortcutsGrid}>
-              {orderedServices.map((s, idx) => (
-                <Animated.View
-                  key={s.nombre}
-                  layout={LinearTransition.springify()
-                    .damping(18)
-                    .stiffness(180)}
-                  style={styles.shortcutCell}
-                >
-                  <View style={styles.shortcutPressInner}>
-                    <View
-                      style={[
-                        styles.shortcutTile,
-                        {
-                          backgroundColor:
-                            idx < 8 ? theme.accentSoft : theme.glassFillSubtle,
-                          borderColor:
-                            idx < 8 ? theme.accent : theme.glassBorder,
-                          borderStyle: 'dashed',
-                        },
-                      ]}
-                    >
-                      <ServiceIcon name={s.nombre} size={30} />
-                      <View
-                        style={[
-                          styles.orderBadge,
-                          {
-                            backgroundColor:
-                              idx < 8 ? theme.accent : theme.glassFillStrong,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.orderBadgeText,
-                            {
-                              color:
-                                idx < 8 ? theme.accentText : theme.textSecondary,
-                            },
-                          ]}
-                        >
-                          {idx + 1}
-                        </Text>
-                      </View>
-                    </View>
-                    <Text
-                      style={[
-                        styles.shortcutLabel,
-                        { color: theme.textSecondary },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {s.nombre}
-                    </Text>
-                  </View>
-                  <View style={styles.reorderControlsRow}>
-                    <Pressable
-                      onPress={() => moveShortcut(s.nombre, 'left')}
-                      disabled={idx === 0}
-                      hitSlop={4}
-                      style={({ pressed }) => [
-                        styles.microBtn,
-                        {
-                          backgroundColor: theme.glassFillStrong,
-                          borderColor: theme.glassBorder,
-                          opacity: idx === 0 ? 0.3 : pressed ? 0.7 : 1,
-                        },
-                      ]}
-                    >
-                      <Ionicons name="arrow-back" size={11} color={theme.text} />
-                    </Pressable>
-                    <Pressable
-                      onPress={() => moveShortcut(s.nombre, 'top')}
-                      disabled={idx === 0}
-                      hitSlop={4}
-                      style={({ pressed }) => [
-                        styles.microBtn,
-                        {
-                          backgroundColor:
-                            idx === 0 ? theme.glassFillSubtle : theme.accentSoft,
-                          borderColor:
-                            idx === 0 ? theme.glassBorder : theme.accentBorder,
-                          opacity: idx === 0 ? 0.35 : pressed ? 0.7 : 1,
-                        },
-                      ]}
-                    >
-                      <Ionicons name="star" size={10} color={theme.accent} />
-                    </Pressable>
-                    <Pressable
-                      onPress={() => moveShortcut(s.nombre, 'right')}
-                      disabled={idx === orderedServices.length - 1}
-                      hitSlop={4}
-                      style={({ pressed }) => [
-                        styles.microBtn,
-                        {
-                          backgroundColor: theme.glassFillStrong,
-                          borderColor: theme.glassBorder,
-                          opacity:
-                            idx === orderedServices.length - 1
-                              ? 0.3
-                              : pressed
-                                ? 0.7
-                                : 1,
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name="arrow-forward"
-                        size={11}
-                        color={theme.text}
-                      />
-                    </Pressable>
-                  </View>
-                </Animated.View>
-              ))}
-            </View>
+            <DraggableShortcutGrid
+              items={orderedServices}
+              reordering={true}
+              showTop8Highlight={true}
+              onOrderChange={(names) => handleDragOrderChange(names, false)}
+            />
           </View>
         ) : (
           services.map((group) => (
