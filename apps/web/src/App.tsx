@@ -126,8 +126,8 @@ function AppShell() {
               aria-current={active ? 'page' : undefined}
               className={`pressable flex h-11 w-11 items-center justify-center rounded-full transition-colors ${
                 active
-                  ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
-                  : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10'
+                  ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-[0_4px_14px_-2px_rgba(254,128,25,0.45)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--text-primary)]'
               }`}
             >
               <Icon className="h-5 w-5" />
@@ -158,7 +158,7 @@ function AppShell() {
                 {activeMeta.title}
               </h1>
               <span className="glass-pill hidden items-center gap-1.5 px-3 py-1 font-mono text-[11px] font-medium text-[var(--text-secondary)] sm:inline-flex">
-                <span className="h-2 w-2 rounded-full bg-[#0aac23]" />
+                <span className="h-2 w-2 rounded-full bg-[var(--gruv-green)] shadow-[0_0_8px_rgba(184,187,38,0.55)]" />
                 LIVE · HOMELAB
               </span>
             </div>
@@ -222,7 +222,7 @@ function AppShell() {
         <div className="glass-pill relative flex w-full max-w-md items-center p-1.5">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute bottom-1.5 left-1.5 top-1.5 rounded-full bg-[var(--accent)] shadow-[0_4px_14px_-2px_rgba(0,0,0,0.22)]"
+            className="pointer-events-none absolute bottom-1.5 left-1.5 top-1.5 rounded-full bg-[var(--accent)] shadow-[0_4px_14px_-2px_rgba(254,128,25,0.42)]"
             style={{
               width: `calc((100% - 12px) / ${visibleNav.length})`,
               transform: `translate3d(${Math.max(0, visibleNav.findIndex((item) => item.id === currentTab)) * 100}%, 0, 0)`,

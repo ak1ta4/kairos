@@ -31,7 +31,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const metas = document.querySelectorAll('meta[name="theme-color"]');
     metas.forEach((meta) => {
       if (!meta.hasAttribute('media')) {
-        meta.setAttribute('content', theme === 'dark' ? '#08080A' : '#F5F5F7');
+        meta.setAttribute('content', theme === 'dark' ? '#26262B' : '#F5F5F7');
       }
     });
   }, [theme]);
@@ -64,8 +64,8 @@ export function AtmosphericBackdrop() {
       className="pointer-events-none fixed inset-0 -z-10 transition-colors duration-200"
       style={{
         background: isDark
-          ? 'radial-gradient(80% 50% at 50% 0%, rgba(255, 255, 255, 0.035) 0%, #111114 28%, #08080A 100%)'
-          : '#F5F5F7',
+          ? 'radial-gradient(85% 48% at 50% 0%, rgba(254, 128, 25, 0.05) 0%, transparent 65%), linear-gradient(180deg, #26262B 0%, #17171B 48%, #0E0E11 100%)'
+          : 'radial-gradient(85% 45% at 50% 0%, rgba(214, 93, 14, 0.03) 0%, transparent 60%), linear-gradient(180deg, #F5F5F7 0%, #F5F5F7 70%, #EFEFF2 100%)',
       }}
     />
   );

@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import Animated, {
   FadeInDown,
+  LinearTransition,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
@@ -33,6 +34,7 @@ import type {
   ControlAuditEntry,
   ControlStatusResponse,
   HomelabContainer,
+  HomelabServiceItem,
   TinteroAction,
 } from '../types';
 
@@ -170,6 +172,9 @@ export function ControlScreen({
   const [tinteroBusy, setTinteroBusy] = useState(false);
   const [tinteroMsg, setTinteroMsg] = useState<string | null>(null);
   const [allShortcutsOpen, setAllShortcutsOpen] = useState(false);
+  const [shortcutOrder, setShortcutOrder] = useState<string[]>([]);
+  const [reordering, setReordering] = useState(false);
+  const [savingOrder, setSavingOrder] = useState(false);
 
   // Container search & filter + action sheet
   const [containerQuery, setContainerQuery] = useState('');
@@ -232,9 +237,10 @@ export function ControlScreen({
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     if (!isRefresh) {
-      const [cachedStatus, cachedAudit] = await Promise.all([
+      const [cachedStatus, cachedAudit, cachedPrefs] = await Promise.all([
         cache.getControlStatus(),
         cache.getControlAudit(),
+        cache.getPreferences(),
       ]);
       if (cachedStatus) {
         setStatus(cachedStatus);
@@ -243,14 +249,22 @@ export function ControlScreen({
       if (cachedAudit) {
         setAudit(cachedAudit);
       }
+      if (cachedPrefs?.shortcut_order?.length) {
+        setShortcutOrder(cachedPrefs.shortcut_order);
+      }
     }
     try {
-      const [st, aud] = await Promise.all([
+      const [st, aud, prefs] = await Promise.all([
         api.getControlStatus(),
         api.getControlAudit().catch(() => []),
+        api.getPreferences().catch(() => null),
       ]);
       setStatus(st);
       setAudit(aud);
+      if (prefs) {
+        setShortcutOrder(prefs.shortcut_order ?? []);
+        cache.setPreferences(prefs).catch(() => {});
+      }
       setOffline(false);
       cache.setControlStatus(st).catch(() => {});
       cache.setControlAudit(aud).catch(() => {});
@@ -366,9 +380,12 @@ export function ControlScreen({
   const homelabUp = Boolean(status?.homelab.available && snap);
   const pcOnline = Boolean(status?.pc.online);
   const tinteroOnline = Boolean(
-    status?.tintero?.online ?? status?.tintero?.active
+    status?.tintero?.running ??
+      status?.tintero?.online ??
+      status?.tintero?.active
   );
-  const tinteroModel = status?.tintero?.model || null;
+  const tinteroModel =
+    status?.tintero?.models?.[0] ?? status?.tintero?.model ?? null;
 
   // Derived metrics
   const load1m = snap?.host?.load_avg?.[0] ?? 0;
@@ -427,15 +444,98 @@ export function ControlScreen({
     (seg?.antivirus?.n_infectados ?? 0);
 
   const services = useMemo(() => status?.services ?? [], [status?.services]);
-  const flatServices = useMemo(
+  const flatServices = useMemo<Array<HomelabServiceItem & { grupo: string }>>(
     () =>
       services.flatMap((g) =>
         g.servicios.map((s) => ({ ...s, grupo: g.grupo }))
       ),
     [services]
   );
-  const visibleShortcuts = flatServices.slice(0, 8);
-  const hasMoreShortcuts = flatServices.length > 8;
+
+  const orderedServices = useMemo(() => {
+    if (flatServices.length === 0) return [];
+    if (shortcutOrder.length === 0) return flatServices;
+
+    const orderIndex = new Map<string, number>();
+    shortcutOrder.forEach((name, idx) => {
+      orderIndex.set(name.toLowerCase(), idx);
+    });
+
+    return [...flatServices].sort((a, b) => {
+      const idxA = orderIndex.get(a.nombre.toLowerCase());
+      const idxB = orderIndex.get(b.nombre.toLowerCase());
+      if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
+      if (idxA !== undefined) return -1;
+      if (idxB !== undefined) return 1;
+      return 0;
+    });
+  }, [flatServices, shortcutOrder]);
+
+  const visibleShortcuts = orderedServices.slice(0, 8);
+  const hasMoreShortcuts = orderedServices.length > 8;
+
+  const moveShortcut = useCallback(
+    (serviceName: string, direction: 'left' | 'right' | 'top') => {
+      const currentNames = orderedServices.map((s) => s.nombre);
+      const idx = currentNames.findIndex(
+        (n) => n.toLowerCase() === serviceName.toLowerCase()
+      );
+      if (idx === -1) return;
+
+      const next = [...currentNames];
+      if (direction === 'top') {
+        if (idx === 0) return;
+        const [item] = next.splice(idx, 1);
+        next.unshift(item);
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      } else if (direction === 'left') {
+        if (idx === 0) return;
+        [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+        Haptics.selectionAsync().catch(() => {});
+      } else {
+        if (idx >= next.length - 1) return;
+        [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+        Haptics.selectionAsync().catch(() => {});
+      }
+      setShortcutOrder(next);
+    },
+    [orderedServices]
+  );
+
+  const toggleReorderMode = useCallback(async () => {
+    if (!reordering) {
+      Haptics.selectionAsync().catch(() => {});
+      setShortcutOrder(orderedServices.map((s) => s.nombre));
+      setReordering(true);
+      return;
+    }
+
+    const finalOrder = orderedServices.map((s) => s.nombre);
+    setReordering(false);
+    setSavingOrder(true);
+    const optimisticPrefs = {
+      shortcut_order: finalOrder,
+      pinned_shortcuts: finalOrder.slice(0, 8),
+      updated_at: new Date().toISOString(),
+    };
+    cache.setPreferences(optimisticPrefs).catch(() => {});
+    try {
+      const saved = await api.savePreferences({
+        shortcut_order: finalOrder,
+        pinned_shortcuts: finalOrder.slice(0, 8),
+      });
+      setShortcutOrder(saved.shortcut_order);
+      cache.setPreferences(saved).catch(() => {});
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+        () => {}
+      );
+    } catch {
+      // Keep local cache order even if offline
+      Haptics.selectionAsync().catch(() => {});
+    } finally {
+      setSavingOrder(false);
+    }
+  }, [reordering, orderedServices]);
 
   return (
     <View style={styles.flex}>
@@ -694,7 +794,7 @@ export function ControlScreen({
             </Animated.View>
 
             {/* Quick Shortcuts (Accesos rápidos) right on Resumen */}
-            {flatServices.length > 0 && (
+            {orderedServices.length > 0 && (
               <Animated.View
                 entering={FadeInDown.delay(45)
                   .springify()
@@ -708,65 +808,194 @@ export function ControlScreen({
                   >
                     ACCESOS RÁPIDOS
                   </Text>
-                  {hasMoreShortcuts && (
+                  <View style={styles.shortcutHeaderActions}>
                     <Pressable
-                      onPress={() => {
-                        Haptics.selectionAsync().catch(() => {});
-                        setAllShortcutsOpen(true);
-                      }}
-                      hitSlop={8}
+                      onPress={toggleReorderMode}
+                      disabled={savingOrder}
+                      hitSlop={6}
+                      style={({ pressed }) => [
+                        styles.reorderPill,
+                        reordering
+                          ? {
+                              backgroundColor: theme.accent,
+                              borderColor: theme.accent,
+                            }
+                          : {
+                              backgroundColor: theme.glassFillSubtle,
+                              borderColor: theme.glassBorder,
+                            },
+                        pressed && { opacity: 0.78, transform: [{ scale: 0.96 }] },
+                      ]}
                     >
+                      <Ionicons
+                        name={reordering ? 'checkmark' : 'swap-horizontal'}
+                        size={12}
+                        color={reordering ? theme.accentText : theme.textSecondary}
+                      />
                       <Text
-                        style={[styles.seeAllText, { color: theme.accent }]}
+                        style={[
+                          styles.reorderPillText,
+                          {
+                            color: reordering
+                              ? theme.accentText
+                              : theme.textSecondary,
+                          },
+                        ]}
                       >
-                        Ver todos ({flatServices.length})
+                        {reordering ? 'Listo' : 'Reordenar'}
                       </Text>
                     </Pressable>
-                  )}
+                    {hasMoreShortcuts && (
+                      <Pressable
+                        onPress={() => {
+                          Haptics.selectionAsync().catch(() => {});
+                          setAllShortcutsOpen(true);
+                        }}
+                        hitSlop={8}
+                      >
+                        <Text
+                          style={[styles.seeAllText, { color: theme.accent }]}
+                        >
+                          Ver todos ({orderedServices.length})
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
                 </View>
 
                 <GlassCard radius={20} contentStyle={styles.shortcutsCard}>
                   <View style={styles.shortcutsGrid}>
-                    {visibleShortcuts.map((s) => (
-                      <Pressable
-                        key={`${s.grupo}-${s.nombre}`}
-                        onPress={() => {
-                          Haptics.impactAsync(
-                            Haptics.ImpactFeedbackStyle.Light
-                          ).catch(() => {});
-                          Linking.openURL(s.url).catch(() => {});
-                        }}
-                        style={({ pressed }) => [
-                          styles.shortcutCell,
-                          pressed && {
-                            opacity: 0.72,
-                            transform: [{ scale: 0.94 }],
-                          },
-                        ]}
+                    {visibleShortcuts.map((s, idx) => (
+                      <Animated.View
+                        key={s.nombre}
+                        layout={LinearTransition.springify()
+                          .damping(18)
+                          .stiffness(180)}
+                        style={styles.shortcutCell}
                       >
-                        <View
-                          style={[
-                            styles.shortcutTile,
-                            {
-                              backgroundColor: theme.isDark
-                                ? 'rgba(20, 20, 25, 0.85)'
-                                : 'rgba(0, 0, 0, 0.04)',
-                              borderColor: theme.glassBorder,
-                            },
+                        <Pressable
+                          disabled={reordering}
+                          onPress={() => {
+                            if (!/^https?:\/\//i.test(s.url)) return;
+                            Haptics.impactAsync(
+                              Haptics.ImpactFeedbackStyle.Light
+                            ).catch(() => {});
+                            Linking.openURL(s.url).catch(() => {});
+                          }}
+                          style={({ pressed }) => [
+                            styles.shortcutPressInner,
+                            !reordering &&
+                              pressed && {
+                                opacity: 0.72,
+                                transform: [{ scale: 0.94 }],
+                              },
                           ]}
                         >
-                          <ServiceIcon name={s.nombre} size={30} />
-                        </View>
-                        <Text
-                          style={[
-                            styles.shortcutLabel,
-                            { color: theme.textSecondary },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {s.nombre}
-                        </Text>
-                      </Pressable>
+                          <View
+                            style={[
+                              styles.shortcutTile,
+                              {
+                                backgroundColor: reordering
+                                  ? theme.accentSoft
+                                  : theme.isDark
+                                    ? 'rgba(20, 20, 25, 0.85)'
+                                    : 'rgba(0, 0, 0, 0.04)',
+                                borderColor: reordering
+                                  ? theme.accent
+                                  : theme.glassBorder,
+                                borderStyle: reordering ? 'dashed' : 'solid',
+                              },
+                            ]}
+                          >
+                            <ServiceIcon name={s.nombre} size={30} />
+                          </View>
+                          <Text
+                            style={[
+                              styles.shortcutLabel,
+                              { color: theme.textSecondary },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {s.nombre}
+                          </Text>
+                        </Pressable>
+
+                        {reordering && (
+                          <View style={styles.reorderControlsRow}>
+                            <Pressable
+                              onPress={() => moveShortcut(s.nombre, 'left')}
+                              disabled={idx === 0}
+                              hitSlop={4}
+                              style={({ pressed }) => [
+                                styles.microBtn,
+                                {
+                                  backgroundColor: theme.glassFillStrong,
+                                  borderColor: theme.glassBorder,
+                                  opacity: idx === 0 ? 0.3 : pressed ? 0.7 : 1,
+                                },
+                              ]}
+                              accessibilityLabel={`Mover ${s.nombre} antes`}
+                            >
+                              <Ionicons
+                                name="arrow-back"
+                                size={11}
+                                color={theme.text}
+                              />
+                            </Pressable>
+                            <Pressable
+                              onPress={() => moveShortcut(s.nombre, 'top')}
+                              disabled={idx === 0}
+                              hitSlop={4}
+                              style={({ pressed }) => [
+                                styles.microBtn,
+                                {
+                                  backgroundColor:
+                                    idx === 0
+                                      ? theme.glassFillSubtle
+                                      : theme.accentSoft,
+                                  borderColor:
+                                    idx === 0
+                                      ? theme.glassBorder
+                                      : theme.accentBorder,
+                                  opacity: idx === 0 ? 0.35 : pressed ? 0.7 : 1,
+                                },
+                              ]}
+                              accessibilityLabel={`Fijar ${s.nombre} primero`}
+                            >
+                              <Ionicons
+                                name="star"
+                                size={10}
+                                color={theme.accent}
+                              />
+                            </Pressable>
+                            <Pressable
+                              onPress={() => moveShortcut(s.nombre, 'right')}
+                              disabled={idx === orderedServices.length - 1}
+                              hitSlop={4}
+                              style={({ pressed }) => [
+                                styles.microBtn,
+                                {
+                                  backgroundColor: theme.glassFillStrong,
+                                  borderColor: theme.glassBorder,
+                                  opacity:
+                                    idx === orderedServices.length - 1
+                                      ? 0.3
+                                      : pressed
+                                        ? 0.7
+                                        : 1,
+                                },
+                              ]}
+                              accessibilityLabel={`Mover ${s.nombre} después`}
+                            >
+                              <Ionicons
+                                name="arrow-forward"
+                                size={11}
+                                color={theme.text}
+                              />
+                            </Pressable>
+                          </View>
+                        )}
+                      </Animated.View>
                     ))}
                   </View>
                 </GlassCard>
@@ -1502,57 +1731,233 @@ export function ControlScreen({
       {/* All Shortcuts Sheet Modal */}
       <GlassSheetModal
         visible={allShortcutsOpen}
-        onClose={() => setAllShortcutsOpen(false)}
+        onClose={() => {
+          if (reordering) {
+            toggleReorderMode();
+          }
+          setAllShortcutsOpen(false);
+        }}
         title="Todos los accesos"
-        subtitle={`${flatServices.length} servicios disponibles`}
+        subtitle={
+          reordering
+            ? 'Los 8 primeros aparecen en Resumen · ★ sube al puesto 1'
+            : `${orderedServices.length} servicios disponibles`
+        }
       >
-        {services.map((group) => (
-          <View key={group.grupo} style={styles.sheetAccessGroup}>
-            <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
-              {group.grupo.toUpperCase()}
+        <View style={styles.sheetReorderBar}>
+          <Text style={[styles.sheetReorderHint, { color: theme.textSecondary }]}>
+            {reordering
+              ? 'Pulsa ← / → o ★ para ordenar'
+              : 'Personaliza los 8 accesos de Resumen'}
+          </Text>
+          <Pressable
+            onPress={toggleReorderMode}
+            disabled={savingOrder}
+            hitSlop={6}
+            style={({ pressed }) => [
+              styles.reorderPill,
+              reordering
+                ? {
+                    backgroundColor: theme.accent,
+                    borderColor: theme.accent,
+                  }
+                : {
+                    backgroundColor: theme.glassFillSubtle,
+                    borderColor: theme.glassBorder,
+                  },
+              pressed && { opacity: 0.78, transform: [{ scale: 0.96 }] },
+            ]}
+          >
+            <Ionicons
+              name={reordering ? 'checkmark' : 'swap-horizontal'}
+              size={12}
+              color={reordering ? theme.accentText : theme.textSecondary}
+            />
+            <Text
+              style={[
+                styles.reorderPillText,
+                {
+                  color: reordering ? theme.accentText : theme.textSecondary,
+                },
+              ]}
+            >
+              {reordering ? 'Listo' : 'Reordenar'}
+            </Text>
+          </Pressable>
+        </View>
+
+        {reordering ? (
+          <View style={styles.sheetAccessGroup}>
+            <Text style={[styles.groupTitle, { color: theme.accent }]}>
+              ORDEN PERSONALIZADO (TOP 8 EN RESUMEN)
             </Text>
             <View style={styles.shortcutsGrid}>
-              {group.servicios.map((s) => (
-                <Pressable
-                  key={`${group.grupo}-${s.nombre}`}
-                  onPress={() => {
-                    Haptics.impactAsync(
-                      Haptics.ImpactFeedbackStyle.Light
-                    ).catch(() => {});
-                    Linking.openURL(s.url).catch(() => {});
-                  }}
-                  style={({ pressed }) => [
-                    styles.shortcutCell,
-                    pressed && { opacity: 0.72, transform: [{ scale: 0.94 }] },
-                  ]}
+              {orderedServices.map((s, idx) => (
+                <Animated.View
+                  key={s.nombre}
+                  layout={LinearTransition.springify()
+                    .damping(18)
+                    .stiffness(180)}
+                  style={styles.shortcutCell}
                 >
-                  <View
-                    style={[
-                      styles.shortcutTile,
-                      {
-                        backgroundColor: theme.isDark
-                          ? 'rgba(20, 20, 25, 0.85)'
-                          : 'rgba(0, 0, 0, 0.04)',
-                        borderColor: theme.glassBorder,
-                      },
-                    ]}
-                  >
-                    <ServiceIcon name={s.nombre} size={30} />
+                  <View style={styles.shortcutPressInner}>
+                    <View
+                      style={[
+                        styles.shortcutTile,
+                        {
+                          backgroundColor:
+                            idx < 8 ? theme.accentSoft : theme.glassFillSubtle,
+                          borderColor:
+                            idx < 8 ? theme.accent : theme.glassBorder,
+                          borderStyle: 'dashed',
+                        },
+                      ]}
+                    >
+                      <ServiceIcon name={s.nombre} size={30} />
+                      <View
+                        style={[
+                          styles.orderBadge,
+                          {
+                            backgroundColor:
+                              idx < 8 ? theme.accent : theme.glassFillStrong,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.orderBadgeText,
+                            {
+                              color:
+                                idx < 8 ? theme.accentText : theme.textSecondary,
+                            },
+                          ]}
+                        >
+                          {idx + 1}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text
+                      style={[
+                        styles.shortcutLabel,
+                        { color: theme.textSecondary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {s.nombre}
+                    </Text>
                   </View>
-                  <Text
-                    style={[
-                      styles.shortcutLabel,
-                      { color: theme.textSecondary },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {s.nombre}
-                  </Text>
-                </Pressable>
+                  <View style={styles.reorderControlsRow}>
+                    <Pressable
+                      onPress={() => moveShortcut(s.nombre, 'left')}
+                      disabled={idx === 0}
+                      hitSlop={4}
+                      style={({ pressed }) => [
+                        styles.microBtn,
+                        {
+                          backgroundColor: theme.glassFillStrong,
+                          borderColor: theme.glassBorder,
+                          opacity: idx === 0 ? 0.3 : pressed ? 0.7 : 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons name="arrow-back" size={11} color={theme.text} />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => moveShortcut(s.nombre, 'top')}
+                      disabled={idx === 0}
+                      hitSlop={4}
+                      style={({ pressed }) => [
+                        styles.microBtn,
+                        {
+                          backgroundColor:
+                            idx === 0 ? theme.glassFillSubtle : theme.accentSoft,
+                          borderColor:
+                            idx === 0 ? theme.glassBorder : theme.accentBorder,
+                          opacity: idx === 0 ? 0.35 : pressed ? 0.7 : 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons name="star" size={10} color={theme.accent} />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => moveShortcut(s.nombre, 'right')}
+                      disabled={idx === orderedServices.length - 1}
+                      hitSlop={4}
+                      style={({ pressed }) => [
+                        styles.microBtn,
+                        {
+                          backgroundColor: theme.glassFillStrong,
+                          borderColor: theme.glassBorder,
+                          opacity:
+                            idx === orderedServices.length - 1
+                              ? 0.3
+                              : pressed
+                                ? 0.7
+                                : 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name="arrow-forward"
+                        size={11}
+                        color={theme.text}
+                      />
+                    </Pressable>
+                  </View>
+                </Animated.View>
               ))}
             </View>
           </View>
-        ))}
+        ) : (
+          services.map((group) => (
+            <View key={group.grupo} style={styles.sheetAccessGroup}>
+              <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
+                {group.grupo.toUpperCase()}
+              </Text>
+              <View style={styles.shortcutsGrid}>
+                {group.servicios.map((s) => (
+                  <Pressable
+                    key={`${group.grupo}-${s.nombre}`}
+                    onPress={() => {
+                      if (!/^https?:\/\//i.test(s.url)) return;
+                      Haptics.impactAsync(
+                        Haptics.ImpactFeedbackStyle.Light
+                      ).catch(() => {});
+                      Linking.openURL(s.url).catch(() => {});
+                    }}
+                    style={({ pressed }) => [
+                      styles.shortcutCell,
+                      pressed && { opacity: 0.72, transform: [{ scale: 0.94 }] },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.shortcutTile,
+                        {
+                          backgroundColor: theme.isDark
+                            ? 'rgba(20, 20, 25, 0.85)'
+                            : 'rgba(0, 0, 0, 0.04)',
+                          borderColor: theme.glassBorder,
+                        },
+                      ]}
+                    >
+                      <ServiceIcon name={s.nombre} size={30} />
+                    </View>
+                    <Text
+                      style={[
+                        styles.shortcutLabel,
+                        { color: theme.textSecondary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {s.nombre}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          ))
+        )}
       </GlassSheetModal>
 
       {/* Container Detail & Action Sheet */}
@@ -1900,6 +2305,34 @@ const styles = StyleSheet.create({
     borderRadius: 3.5,
   },
   // Quick Shortcuts Grid
+  shortcutHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  reorderPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  reorderPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  sheetReorderBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  sheetReorderHint: {
+    fontSize: 12,
+    flex: 1,
+  },
   shortcutsCard: {
     paddingVertical: 14,
     paddingHorizontal: 10,
@@ -1912,14 +2345,51 @@ const styles = StyleSheet.create({
   shortcutCell: {
     width: '25%',
     alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 3,
+  },
+  shortcutPressInner: {
+    alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 4,
+    width: '100%',
   },
   shortcutTile: {
     width: 48,
     height: 48,
     borderRadius: 16,
     borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  orderBadge: {
+    position: 'absolute',
+    top: -5,
+    right: -5,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  orderBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  reorderControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    marginTop: 2,
+  },
+  microBtn: {
+    width: 22,
+    height: 20,
+    borderRadius: 6,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },

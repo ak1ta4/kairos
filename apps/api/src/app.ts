@@ -7,6 +7,8 @@ import { createDatabase, seedInitialAdmin } from './db.js';
 import { createAiRoutes, type AiConfig } from './routes/ai.js';
 import { createAuthRoutes } from './routes/auth.js';
 import { createControlRoutes, type ControlConfig } from './routes/control.js';
+import { createExpensesRoutes } from './routes/expenses.js';
+import { createPreferencesRoutes } from './routes/preferences.js';
 import { createFeedRoutes, createNoteRoutes, createRemindersRoutes } from './routes/reminders.js';
 import { createSubscriptionsRoutes } from './routes/subscriptions.js';
 import { createTokensRoutes } from './routes/tokens.js';
@@ -50,6 +52,14 @@ export function createApp(options: CreateAppOptions = {}): {
 
   const app = new Hono<AppEnv>();
 
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('X-Frame-Options', 'DENY');
+    c.header('Referrer-Policy', 'no-referrer');
+    c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  });
+
   app.get('/api/health', (c) => {
     return c.json({
       ok: true,
@@ -58,14 +68,23 @@ export function createApp(options: CreateAppOptions = {}): {
     });
   });
 
+  const aiConfig: AiConfig = {
+    ...(options.control?.homelabSnapshotPath
+      ? { homelabSnapshotPath: options.control.homelabSnapshotPath }
+      : {}),
+    ...options.ai,
+  };
+
   app.route('/api/auth', createAuthRoutes(db, options.rateLimiter));
   app.route('/api/users', createUsersRoutes(db));
   app.route('/api/tokens', createTokensRoutes(db));
+  app.route('/api/preferences', createPreferencesRoutes(db));
+  app.route('/api/expenses', createExpensesRoutes(db));
   app.route('/api/reminders', createRemindersRoutes(db));
   app.route('/api/note', createNoteRoutes(db));
   app.route('/api/feed', createFeedRoutes(db));
   app.route('/api/subscriptions', createSubscriptionsRoutes(db));
-  app.route('/api/ai', createAiRoutes(db, options.ai));
+  app.route('/api/ai', createAiRoutes(db, aiConfig));
   app.route('/api/control', createControlRoutes(db, options.control));
 
   if (options.staticDir && existsSync(options.staticDir)) {

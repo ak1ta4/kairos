@@ -13,7 +13,7 @@ const API_URL = (process.env.KAIROS_API_URL || 'http://127.0.0.1:3080').replace(
 const MCP_TOKEN = (process.env.KAIROS_MCP_TOKEN || '').trim();
 
 interface ApiCallOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
 }
 
@@ -39,6 +39,7 @@ async function kairosRequest<T = unknown>(path: string, options: ApiCallOptions 
       method: options.method ?? 'GET',
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: AbortSignal.timeout(15_000),
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -117,7 +118,7 @@ function extractArray<T>(payload: unknown, key: string): T[] {
 
 const server = new McpServer({
   name: 'kairos-mcp',
-  version: '0.1.0',
+  version: '0.2.0',
 });
 
 // 1. list_subscriptions
@@ -314,6 +315,117 @@ server.tool(
       const data = await kairosRequest('/api/control/wol', {
         method: 'POST',
       });
+      return okResult(data);
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+// 8. add_quick_expense
+server.tool(
+  'add_quick_expense',
+  'Record a quick expense in Kairos using either free text (e.g. "Mercadona 23,40") or structured merchant + amount fields.',
+  {
+    text: z
+      .string()
+      .trim()
+      .min(2)
+      .max(300)
+      .optional()
+      .describe('Free-text expense (e.g. "Mercadona 23,40", "2.50€ café"). Omit if using merchant + amount.'),
+    merchant: z
+      .string()
+      .trim()
+      .min(1)
+      .max(120)
+      .optional()
+      .describe('Merchant or store name (required if text is omitted)'),
+    amount: z
+      .union([z.number().positive().max(100000), z.string().trim().min(1).max(32)])
+      .optional()
+      .describe('Expense amount as number or formatted string like "14,50 €" (required if text is omitted)'),
+    category: z
+      .string()
+      .trim()
+      .min(1)
+      .max(60)
+      .optional()
+      .describe('Optional category (auto-inferred from merchant/text if omitted)'),
+    currency: z
+      .string()
+      .trim()
+      .min(3)
+      .max(3)
+      .optional()
+      .describe('Optional 3-letter ISO currency code, e.g. EUR, USD'),
+    expense_date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be YYYY-MM-DD')
+      .optional()
+      .describe('Optional expense date in YYYY-MM-DD (defaults to today)'),
+    notes: z.string().max(500).nullable().optional().describe('Optional notes'),
+  },
+  async (input) => {
+    try {
+      const hasText = typeof input.text === 'string' && input.text.length > 0;
+      const hasStructured =
+        typeof input.merchant === 'string' && input.merchant.length > 0 && input.amount !== undefined;
+
+      if (!hasText && !hasStructured) {
+        throw new Error('Provide either "text" or both "merchant" and "amount".');
+      }
+
+      const body: Record<string, unknown> = { source: 'ai' };
+      if (input.text !== undefined) body.text = input.text;
+      if (input.merchant !== undefined) body.merchant = input.merchant;
+      if (input.amount !== undefined) body.amount = input.amount;
+      if (input.category !== undefined) body.category = input.category;
+      if (input.currency !== undefined) body.currency = input.currency.toUpperCase();
+      if (input.expense_date !== undefined) body.expense_date = input.expense_date;
+      if (input.notes !== undefined) body.notes = input.notes;
+
+      const data = await kairosRequest('/api/expenses/quick', {
+        method: 'POST',
+        body,
+      });
+      return okResult(data);
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+// 9. get_or_set_quick_note
+server.tool(
+  'get_or_set_quick_note',
+  'Read the current pinned quick note (Mado & Arch feed) when text is omitted, or update it when text is provided.',
+  {
+    text: z
+      .string()
+      .max(500)
+      .optional()
+      .describe('Quick note text (0-500 chars) to save via PUT /api/note. Omit to read via GET /api/note.'),
+    pinned: z
+      .boolean()
+      .optional()
+      .describe('Whether the quick note should be pinned to /api/feed/text (used when text is provided)'),
+  },
+  async ({ text, pinned }) => {
+    try {
+      if (text !== undefined) {
+        const body: Record<string, unknown> = { text };
+        if (pinned !== undefined) {
+          body.pinned = pinned;
+        }
+        const data = await kairosRequest('/api/note', {
+          method: 'PUT',
+          body,
+        });
+        return okResult(data);
+      }
+
+      const data = await kairosRequest('/api/note');
       return okResult(data);
     } catch (err) {
       return errorResult(err);

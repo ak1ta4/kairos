@@ -51,7 +51,48 @@ export interface Reminder {
   updated_at: string;
 }
 
-export type TokenScope = 'feed' | 'mcp' | 'wol' | 'full';
+export type TokenScope = 'feed' | 'mcp' | 'wol' | 'expense' | 'full';
+
+export interface QuickNote {
+  text: string;
+  pinned: boolean;
+  updated_at: string;
+}
+
+export interface UserPreferences {
+  shortcut_order: string[];
+  pinned_shortcuts: string[];
+  updated_at: string;
+}
+
+export type ExpenseSource = 'manual' | 'apple_pay' | 'shortcut' | 'ai';
+
+export interface QuickExpense {
+  id: number;
+  user_id: number;
+  merchant: string;
+  amount_original: number;
+  currency: string;
+  amount_eur: number;
+  category: string;
+  expense_date: string; // YYYY-MM-DD
+  source: ExpenseSource;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface AiStatusResponse {
+  available: boolean;
+  primary_configured: boolean;
+  fallback_configured: boolean;
+  active_provider: string;
+  active_model: string;
+  usage: {
+    used_today: number;
+    daily_limit: number;
+    remaining: number;
+  };
+}
 
 export interface ApiTokenPublic {
   id: number;

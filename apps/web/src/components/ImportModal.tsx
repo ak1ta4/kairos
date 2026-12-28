@@ -117,7 +117,7 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
                   onClick={() => setMode('csv')}
                   className={`pressable flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                     mode === 'csv'
-                      ? 'bg-[#007AFF] text-white'
+                      ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -129,7 +129,7 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
                   onClick={() => setMode('emails_json')}
                   className={`pressable flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                     mode === 'emails_json'
-                      ? 'bg-[#007AFF] text-white'
+                      ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -147,7 +147,7 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
                     <button
                       type="button"
                       onClick={() => setContent(SAMPLE_CSV)}
-                      className="text-xs font-medium text-[#007AFF] hover:opacity-80"
+                      className="text-xs font-medium text-[var(--accent)] hover:opacity-80"
                     >
                       Cargar ejemplo
                     </button>
@@ -188,7 +188,7 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
                           type="checkbox"
                           checked={d.selected}
                           onChange={(e) => updateDraft(d.temp_id, { selected: e.target.checked })}
-                          className="h-4 w-4 rounded accent-[#007AFF]"
+                          className="h-4 w-4 rounded accent-[var(--accent)]"
                         />
                       </td>
                       <td className="px-2 py-2.5">

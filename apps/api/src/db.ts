@@ -5,9 +5,12 @@ import { randomBytes, scryptSync } from 'node:crypto';
 import type {
   ApiTokenPublic,
   ControlAuditEntry,
+  ExpenseSource,
+  QuickExpense,
   Reminder,
   Subscription,
   TokenScope,
+  UserPreferences,
   UserPublic,
   UserRole,
 } from '@kairos/shared';
@@ -107,6 +110,79 @@ export function toControlAuditEntry(row: Record<string, unknown>): ControlAuditE
   };
 }
 
+export function toQuickExpense(row: Record<string, unknown>): QuickExpense {
+  return {
+    id: Number(row.id),
+    user_id: Number(row.user_id),
+    merchant: String(row.merchant),
+    amount_original: Number(row.amount_original),
+    currency: String(row.currency),
+    amount_eur: Number(row.amount_eur),
+    category: String(row.category),
+    expense_date: String(row.expense_date),
+    source: String(row.source) as ExpenseSource,
+    notes: row.notes == null ? null : String(row.notes),
+    created_at: String(row.created_at),
+  };
+}
+
+function parseJsonStringArray(raw: unknown): string[] {
+  if (typeof raw !== 'string') return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === 'string');
+  } catch {
+    return [];
+  }
+}
+
+export function toUserPreferences(row: Record<string, unknown> | undefined): UserPreferences {
+  if (!row) {
+    return {
+      shortcut_order: [],
+      pinned_shortcuts: [],
+      updated_at: '',
+    };
+  }
+  return {
+    shortcut_order: parseJsonStringArray(row.shortcut_order),
+    pinned_shortcuts: parseJsonStringArray(row.pinned_shortcuts),
+    updated_at: row.updated_at == null ? '' : String(row.updated_at),
+  };
+}
+
+function migrateApiTokensExpenseScope(db: DatabaseSync): void {
+  const row = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'api_tokens'")
+    .get() as { sql?: string } | undefined;
+  if (!row?.sql || row.sql.includes("'expense'")) {
+    return;
+  }
+
+  db.exec(`
+    PRAGMA foreign_keys = OFF;
+    BEGIN;
+    CREATE TABLE api_tokens_new (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      scope TEXT NOT NULL CHECK (scope IN ('feed', 'mcp', 'wol', 'expense', 'full')),
+      prefix TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      last_used_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    INSERT INTO api_tokens_new (id, user_id, name, scope, prefix, token_hash, last_used_at, created_at)
+    SELECT id, user_id, name, scope, prefix, token_hash, last_used_at, created_at FROM api_tokens;
+    DROP TABLE api_tokens;
+    ALTER TABLE api_tokens_new RENAME TO api_tokens;
+    CREATE INDEX IF NOT EXISTS idx_api_tokens_user_id ON api_tokens(user_id);
+    COMMIT;
+    PRAGMA foreign_keys = ON;
+  `);
+}
+
 export function createDatabase(dbPath?: string): DatabaseSync {
   const resolvedPath =
     dbPath ?? path.join(process.env.DATA_DIR || './data', 'kairos.sqlite');
@@ -118,6 +194,8 @@ export function createDatabase(dbPath?: string): DatabaseSync {
   const db = new DatabaseSync(resolvedPath);
   db.exec(`
     PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    PRAGMA synchronous = NORMAL;
     PRAGMA foreign_keys = ON;
 
     CREATE TABLE IF NOT EXISTS users (
@@ -181,7 +259,7 @@ export function createDatabase(dbPath?: string): DatabaseSync {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       name TEXT NOT NULL,
-      scope TEXT NOT NULL CHECK (scope IN ('feed', 'mcp', 'wol', 'full')),
+      scope TEXT NOT NULL CHECK (scope IN ('feed', 'mcp', 'wol', 'expense', 'full')),
       prefix TEXT NOT NULL,
       token_hash TEXT NOT NULL UNIQUE,
       last_used_at TEXT,
@@ -212,12 +290,39 @@ export function createDatabase(dbPath?: string): DatabaseSync {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS user_preferences (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      shortcut_order TEXT NOT NULL DEFAULT '[]',
+      pinned_shortcuts TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS expenses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      merchant TEXT NOT NULL,
+      amount_original REAL NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'EUR',
+      amount_eur REAL NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Otros',
+      expense_date TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'manual',
+      notes TEXT,
+      created_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
     CREATE INDEX IF NOT EXISTS idx_subscriptions_user_id ON subscriptions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_subscriptions_user_next_charge ON subscriptions(user_id, next_charge_date);
     CREATE INDEX IF NOT EXISTS idx_reminders_user_id ON reminders(user_id);
+    CREATE INDEX IF NOT EXISTS idx_reminders_user_done ON reminders(user_id, done);
     CREATE INDEX IF NOT EXISTS idx_api_tokens_user_id ON api_tokens(user_id);
+    CREATE INDEX IF NOT EXISTS idx_ai_usage_user_date ON ai_usage(user_id, date_ymd);
     CREATE INDEX IF NOT EXISTS idx_control_audit_created_at ON control_audit(created_at);
+    CREATE INDEX IF NOT EXISTS idx_expenses_user_date ON expenses(user_id, expense_date);
   `);
+
+  migrateApiTokensExpenseScope(db);
 
   return db;
 }

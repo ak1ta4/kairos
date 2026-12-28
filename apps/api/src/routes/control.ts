@@ -286,7 +286,7 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
 
   app.post(
     '/containers/:name/:action',
-    requireAuth(db, ['full', 'wol', 'mcp']),
+    requireAuth(db, ['full', 'mcp']),
     requireAdmin(),
     async (c) => {
       const auth = c.get('auth');
@@ -358,7 +358,7 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
 
   app.post(
     '/tintero/:action',
-    requireAuth(db, ['full', 'wol', 'mcp']),
+    requireAuth(db, ['full', 'mcp']),
     requireAdmin(),
     async (c) => {
       const auth = c.get('auth');
@@ -442,7 +442,7 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
     }
   );
 
-  app.get('/audit', requireAuth(db, ['full', 'wol']), requireAdmin(), (c) => {
+  app.get('/audit', requireAuth(db, ['full']), requireAdmin(), (c) => {
     const limitParam = Number(c.req.query('limit'));
     const limit =
       Number.isInteger(limitParam) && limitParam >= 1 && limitParam <= 200 ? limitParam : 50;

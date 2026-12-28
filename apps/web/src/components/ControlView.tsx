@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowDownUp,
+  ArrowLeft,
+  ArrowRight,
   Box,
+  Check,
   Cpu,
   ExternalLink,
   HardDrive,
@@ -16,11 +20,13 @@ import {
   Shield,
   Sparkles,
   Square,
+  Star,
   Terminal,
 } from 'lucide-react';
-import type { ControlAuditEntry } from '@kairos/shared';
+import type { ControlAuditEntry, UserPreferences } from '@kairos/shared';
 import { api, ApiError, type ControlStatusExtended } from '../lib/api';
 import { formatDateTime } from '../lib/format';
+import { ServiceIcon } from './ServiceIcon';
 
 interface ControlViewProps {
   refreshTick?: number;
@@ -37,6 +43,10 @@ interface HomelabServiceItem {
 interface HomelabServiceGroup {
   grupo: string;
   servicios: HomelabServiceItem[];
+}
+
+interface FlatService extends HomelabServiceItem {
+  grupo: string;
 }
 
 interface SnapshotDisk {
@@ -123,6 +133,17 @@ interface HomelabSnapshot {
   };
 }
 
+const SYSTEMD_LABELS: Record<string, string> = {
+  'homelab-antivirus.service': 'Antivirus nocturno',
+  'homelab-aide.service': 'Integridad AIDE',
+  'homelab-actualizador.service': 'Actualizador',
+  'homelab-panel.service': 'Panel Homelab',
+};
+
+function isSafeHttpUrl(url: string | undefined | null): boolean {
+  return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+}
+
 function clampPct(val: number): number {
   if (!Number.isFinite(val)) return 0;
   return Math.max(0, Math.min(100, val));
@@ -142,29 +163,34 @@ function formatGiB(mib?: number): string {
   return `${(mib / 1024).toFixed(1)} GiB`;
 }
 
-function ringColor(pct: number, warnAt = 75, dangerAt = 90): string {
-  if (pct >= dangerAt) return '#dc3c3d';
-  if (pct >= warnAt) return '#fbb315';
-  return 'currentColor';
-}
-
-function SectionHeading({ index, title, meta }: { index: string; title: string; meta?: string }) {
+function SectionHeading({
+  index,
+  title,
+  meta,
+  right,
+}: {
+  index: string;
+  title: string;
+  meta?: string;
+  right?: React.ReactNode;
+}) {
   return (
-    <div className="mb-3 flex items-baseline justify-between gap-3">
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-baseline gap-2.5">
-        <span className="font-mono text-xs font-medium tracking-wider text-[var(--text-tertiary)]">
+        <span className="font-mono text-xs font-medium tracking-wider text-[var(--accent)]">
           {index}
         </span>
         <span className="text-xs text-[var(--text-tertiary)]">—</span>
         <h2 className="text-sm font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
           {title}
         </h2>
+        {meta && (
+          <span className="font-mono text-[11px] text-[var(--text-tertiary)] tabular-nums">
+            · {meta}
+          </span>
+        )}
       </div>
-      {meta && (
-        <span className="font-mono text-[11px] text-[var(--text-tertiary)] tabular-nums">
-          {meta}
-        </span>
-      )}
+      {right}
     </div>
   );
 }
@@ -180,7 +206,11 @@ function ProgressBar({
 }) {
   const safe = clampPct(pct);
   const color =
-    safe >= dangerAt ? '#dc3c3d' : safe >= warnAt ? '#fbb315' : 'var(--text-primary)';
+    safe >= dangerAt
+      ? 'var(--gruv-red)'
+      : safe >= warnAt
+        ? 'var(--gruv-yellow)'
+        : 'var(--accent)';
   return (
     <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
       <div
@@ -205,13 +235,28 @@ function ApertureRings({
   online: boolean;
 }) {
   const rings = [
-    { r: 88, pct: clampPct(loadPct), stroke: ringColor(loadPct, 70, 90), width: 7 },
-    { r: 73, pct: clampPct(ramPct), stroke: ringColor(ramPct, 80, 92), width: 7 },
-    { r: 58, pct: clampPct(tempPct), stroke: ringColor(tempPct, 75, 88), width: 7 },
+    {
+      r: 88,
+      pct: clampPct(loadPct),
+      stroke: loadPct >= 90 ? 'var(--gruv-red)' : 'var(--accent)',
+      width: 6,
+    },
+    {
+      r: 74,
+      pct: clampPct(ramPct),
+      stroke: ramPct >= 92 ? 'var(--gruv-red)' : 'var(--gruv-yellow)',
+      width: 6,
+    },
+    {
+      r: 60,
+      pct: clampPct(tempPct),
+      stroke: tempPct >= 82 ? 'var(--gruv-red)' : 'var(--gruv-aqua)',
+      width: 6,
+    },
   ];
 
   return (
-    <div className="relative flex h-52 w-52 shrink-0 items-center justify-center text-[var(--text-primary)]">
+    <div className="relative flex h-48 w-48 shrink-0 items-center justify-center text-[var(--text-primary)]">
       <svg viewBox="0 0 200 200" className="h-full w-full -rotate-90">
         {rings.map((ring, idx) => {
           const c = 2 * Math.PI * ring.r;
@@ -252,7 +297,7 @@ function ApertureRings({
         <span className="mt-0.5 flex items-center gap-1 font-mono text-[9px] font-semibold tracking-[0.12em] text-[var(--text-secondary)]">
           <span
             className="h-1.5 w-1.5 rounded-full"
-            style={{ backgroundColor: online ? '#0aac23' : '#787880' }}
+            style={{ backgroundColor: online ? 'var(--gruv-green)' : '#787880' }}
           />
           {online ? 'ENCENDIDO' : 'SIN DATOS'}
         </span>
@@ -264,6 +309,13 @@ function ApertureRings({
 export function ControlView({ refreshTick = 0 }: ControlViewProps) {
   const [status, setStatus] = useState<ControlStatusExtended | null>(null);
   const [audit, setAudit] = useState<ControlAuditEntry[]>([]);
+  const [prefs, setPrefs] = useState<UserPreferences | null>(null);
+  const [shortcutOrder, setShortcutOrder] = useState<string[]>([]);
+  const [pinnedShortcuts, setPinnedShortcuts] = useState<string[]>([]);
+  const [reordering, setReordering] = useState(false);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [showAllShortcuts, setShowAllShortcuts] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [waking, setWaking] = useState(false);
   const [booting, setBooting] = useState(false);
@@ -285,9 +337,18 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
     if (!silent) setLoading(true);
     setError(null);
     try {
-      const [st, aud] = await Promise.all([api.getControlStatus(), api.getControlAudit()]);
+      const [st, aud, prefRes] = await Promise.all([
+        api.getControlStatus(),
+        api.getControlAudit(),
+        api.getPreferences().catch(() => null),
+      ]);
       setStatus(st);
       setAudit(aud);
+      if (prefRes) {
+        setPrefs(prefRes);
+        setShortcutOrder(prefRes.shortcut_order);
+        setPinnedShortcuts(prefRes.pinned_shortcuts);
+      }
       if (st.pc.online) {
         setBooting(false);
         if (pollRef.current !== null) {
@@ -310,6 +371,95 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
       }
     };
   }, [loadData, refreshTick]);
+
+  const serviceGroups = useMemo(() => {
+    if (!Array.isArray(status?.services)) return [];
+    return status.services as HomelabServiceGroup[];
+  }, [status?.services]);
+
+  const allServices = useMemo<FlatService[]>(() => {
+    const flat: FlatService[] = [];
+    for (const group of serviceGroups) {
+      for (const svc of group.servicios) {
+        flat.push({ ...svc, grupo: group.grupo });
+      }
+    }
+    return flat;
+  }, [serviceGroups]);
+
+  const orderedServices = useMemo<FlatService[]>(() => {
+    if (allServices.length === 0) return [];
+    const byName = new Map(allServices.map((s) => [s.nombre, s]));
+    const result: FlatService[] = [];
+    const seen = new Set<string>();
+
+    const effectiveOrder =
+      shortcutOrder.length > 0 ? shortcutOrder : (prefs?.shortcut_order ?? []);
+
+    for (const name of effectiveOrder) {
+      const item = byName.get(name);
+      if (item && !seen.has(name)) {
+        result.push(item);
+        seen.add(name);
+      }
+    }
+    for (const item of allServices) {
+      if (!seen.has(item.nombre)) {
+        result.push(item);
+        seen.add(item.nombre);
+      }
+    }
+    return result;
+  }, [allServices, prefs?.shortcut_order, shortcutOrder]);
+
+  function moveShortcut(name: string, direction: -1 | 1) {
+    const currentNames = orderedServices.map((s) => s.nombre);
+    const idx = currentNames.indexOf(name);
+    if (idx < 0) return;
+    const nextIdx = idx + direction;
+    if (nextIdx < 0 || nextIdx >= currentNames.length) return;
+    const next = [...currentNames];
+    const [moved] = next.splice(idx, 1);
+    next.splice(nextIdx, 0, moved);
+    setShortcutOrder(next);
+  }
+
+  function pinShortcutToTop(name: string) {
+    const currentNames = orderedServices.map((s) => s.nombre);
+    const idx = currentNames.indexOf(name);
+    if (idx < 0) return;
+    const next = [name, ...currentNames.filter((n) => n !== name)];
+    setShortcutOrder(next);
+    setPinnedShortcuts((prev) =>
+      prev.includes(name) ? prev : [name, ...prev].slice(0, 8)
+    );
+  }
+
+  async function toggleReorderMode() {
+    if (!reordering) {
+      setShowAllShortcuts(true);
+      setReordering(true);
+      return;
+    }
+    setSavingOrder(true);
+    setError(null);
+    try {
+      const orderToSave = orderedServices.map((s) => s.nombre);
+      const saved = await api.savePreferences({
+        shortcut_order: orderToSave,
+        pinned_shortcuts: pinnedShortcuts,
+      });
+      setPrefs(saved);
+      setShortcutOrder(saved.shortcut_order);
+      setPinnedShortcuts(saved.pinned_shortcuts);
+      setMessage('Orden de accesos guardado y sincronizado con iPhone.');
+      setReordering(false);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'No se pudo guardar el orden de accesos.');
+    } finally {
+      setSavingOrder(false);
+    }
+  }
 
   async function handleWakePc() {
     setWaking(true);
@@ -386,9 +536,13 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
   }
 
   const tinteroOnline = Boolean(
-    status?.tintero?.online ?? status?.tintero?.running ?? status?.tintero?.active
+    status?.tintero?.running ?? status?.tintero?.online ?? status?.tintero?.active
   );
-  const tinteroModel = status?.tintero?.model ?? status?.tintero?.active_model ?? null;
+  const tinteroModel =
+    status?.tintero?.models?.[0] ??
+    status?.tintero?.model ??
+    status?.tintero?.active_model ??
+    null;
 
   const pcState = booting
     ? 'arrancando'
@@ -399,10 +553,6 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
         : 'offline';
 
   const snap = (status?.homelab.available ? status.homelab.snapshot : null) as HomelabSnapshot | null;
-  const serviceGroups = useMemo(() => {
-    if (!Array.isArray(status?.services)) return [];
-    return status.services as HomelabServiceGroup[];
-  }, [status?.services]);
 
   const load1 = snap?.host?.load_avg?.[0] ?? 0;
   const loadPct = clampPct((load1 / 8) * 100);
@@ -447,16 +597,19 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
   const antivirus = snap?.seguridad_y_tareas?.antivirus;
   const fail2ban = snap?.seguridad_y_tareas?.fail2ban_sshd;
 
+  const visibleShortcuts =
+    showAllShortcuts || reordering ? orderedServices : orderedServices.slice(0, 8);
+
   return (
     <div className="space-y-8">
       {error && (
-        <div className="rounded-xl border border-[#dc3c3d]/40 bg-[#dc3c3d]/10 px-4 py-3 text-sm text-[#dc3c3d]">
+        <div className="rounded-xl border border-[#FB4934]/40 bg-[#FB4934]/12 px-4 py-3 text-sm text-[var(--gruv-red)]">
           {error}
         </div>
       )}
 
       {message && (
-        <div className="rounded-xl border border-[#0aac23]/40 bg-[#0aac23]/10 px-4 py-3 text-sm text-[#0aac23]">
+        <div className="rounded-xl border border-[#B8BB26]/40 bg-[#B8BB26]/12 px-4 py-3 text-sm text-[var(--gruv-green)]">
           {message}
         </div>
       )}
@@ -483,19 +636,23 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
             <div className="w-full flex-1 space-y-3">
               <div className="flex items-center justify-between border-b border-[var(--divider)] pb-2.5">
                 <div className="flex items-center gap-2">
-                  <Server className="h-4 w-4 text-[var(--text-secondary)]" />
+                  <Server className="h-4 w-4 text-[var(--accent)]" />
                   <span className="text-sm font-semibold text-[var(--text-primary)]">
                     homelab.akit4.com
                   </span>
                 </div>
-                <span className="font-mono text-xs text-[var(--text-tertiary)]">
+                <span className="inline-flex items-center gap-1.5 font-mono text-xs text-[var(--text-secondary)]">
+                  <span className="h-2 w-2 rounded-full bg-[var(--gruv-green)]" />
                   {snap?.docker ? `${snap.docker.running ?? 0}/${snap.docker.total ?? 0} ctr` : '—'}
                 </span>
               </div>
 
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-[var(--text-secondary)]">Carga CPU (1m / 5m / 15m)</span>
+                  <span className="flex items-center gap-2 text-[var(--text-secondary)]">
+                    <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+                    Carga CPU (1m / 5m / 15m)
+                  </span>
                   <span className="font-mono font-medium text-[var(--text-primary)] tabular-nums">
                     {snap?.host?.load_avg
                       ? snap.host.load_avg.map((v) => v.toFixed(2)).join(' · ')
@@ -504,14 +661,20 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                 </div>
 
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-[var(--text-secondary)]">Memoria RAM</span>
+                  <span className="flex items-center gap-2 text-[var(--text-secondary)]">
+                    <span className="h-2 w-2 rounded-full bg-[var(--gruv-yellow)]" />
+                    Memoria RAM
+                  </span>
                   <span className="font-mono font-medium text-[var(--text-primary)] tabular-nums">
                     {ramTotal > 0 ? `${ramPct.toFixed(0)}% · ${formatGiB(ramUsed)}` : '—'}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-[var(--text-secondary)]">Temperatura CPU</span>
+                  <span className="flex items-center gap-2 text-[var(--text-secondary)]">
+                    <span className="h-2 w-2 rounded-full bg-[var(--gruv-aqua)]" />
+                    Temperatura CPU
+                  </span>
                   <span className="font-mono font-medium text-[var(--text-primary)] tabular-nums">
                     {cpuTemp > 0 ? `${cpuTemp.toFixed(0)}°C` : '—'}
                   </span>
@@ -527,7 +690,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
               <div>
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="glass-inset flex h-10 w-10 items-center justify-center text-[var(--text-primary)]">
+                    <div className="glass-inset flex h-10 w-10 items-center justify-center text-[var(--accent)]">
                       <Monitor className="h-5 w-5" />
                     </div>
                     <div>
@@ -546,9 +709,9 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                       style={{
                         backgroundColor:
                           pcState === 'online'
-                            ? '#0aac23'
+                            ? 'var(--gruv-green)'
                             : pcState === 'arrancando'
-                              ? '#fbb315'
+                              ? 'var(--gruv-yellow)'
                               : '#787880',
                       }}
                     />
@@ -595,7 +758,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
             <div className="glass-panel flex flex-col justify-between p-5">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="glass-inset flex h-10 w-10 items-center justify-center text-[var(--text-primary)]">
+                  <div className="glass-inset flex h-10 w-10 items-center justify-center text-[var(--accent)]">
                     <Sparkles className="h-5 w-5" />
                   </div>
                   <div className="min-w-0">
@@ -611,7 +774,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                 <span className="glass-pill inline-flex items-center gap-1.5 px-2.5 py-1 font-mono text-[11px] font-medium text-[var(--text-primary)]">
                   <span
                     className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: tinteroOnline ? '#0aac23' : '#787880' }}
+                    style={{ backgroundColor: tinteroOnline ? 'var(--gruv-green)' : '#787880' }}
                   />
                   {tinteroOnline ? 'ACTIVO' : 'APAGADO'}
                 </span>
@@ -621,9 +784,9 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                 type="button"
                 onClick={() => void handleTintero(tinteroOnline ? 'stop' : 'start')}
                 disabled={tinteroBusy || loading}
-                className={`pressable mt-4 inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium transition-colors disabled:opacity-50 ${
+                className={`pressable mt-4 inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold transition-colors disabled:opacity-50 ${
                   tinteroOnline
-                    ? 'border border-[#dc3c3d]/40 bg-[#dc3c3d]/10 text-[#dc3c3d] hover:bg-[#dc3c3d]/20'
+                    ? 'btn-danger'
                     : 'btn-primary'
                 }`}
               >
@@ -641,52 +804,176 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
         </div>
       </section>
 
-      {/* 01 — ACCESOS */}
-      {serviceGroups.length > 0 && (
+      {/* 01 — ACCESOS RÁPIDOS (REORDERABLE + REAL PNG ICONS) */}
+      {orderedServices.length > 0 && (
         <section>
           <SectionHeading
             index="01"
-            title="Accesos"
-            meta={`${serviceGroups.reduce((acc, g) => acc + g.servicios.length, 0)} servicios`}
+            title="Accesos rápidos"
+            meta={`${orderedServices.length} servicios`}
+            right={
+              <div className="flex items-center gap-2">
+                {!reordering && orderedServices.length > 8 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllShortcuts((v) => !v)}
+                    className="btn-secondary px-3 py-1.5 text-xs"
+                  >
+                    {showAllShortcuts ? 'Ver menos' : `Ver todos (${orderedServices.length})`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={savingOrder}
+                  onClick={() => void toggleReorderMode()}
+                  className={`pressable inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                    reordering
+                      ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                      : 'border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-border)]'
+                  }`}
+                >
+                  {reordering ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" />
+                      {savingOrder ? 'Guardando…' : 'Listo'}
+                    </>
+                  ) : (
+                    <>
+                      <ArrowDownUp className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      Reordenar
+                    </>
+                  )}
+                </button>
+              </div>
+            }
           />
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {serviceGroups.map((group) => (
-              <div key={group.grupo} className="glass-card p-4">
-                <div className="mb-3 flex items-center justify-between border-b border-[var(--divider)] pb-2">
-                  <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-secondary)]">
-                    {group.grupo}
-                  </span>
-                  <span className="font-mono text-[11px] text-[var(--text-tertiary)] tabular-nums">
-                    {group.servicios.length}
-                  </span>
-                </div>
+          {reordering && (
+            <div className="mb-3 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2 text-xs text-[var(--text-primary)]">
+              Usa <span className="font-semibold text-[var(--accent)]">← / →</span> para cambiar el orden o{' '}
+              <span className="font-semibold text-[var(--accent)]">★</span> para fijar arriba. Los 8 primeros
+              aparecen en la vista principal y en tu iPhone.
+            </div>
+          )}
 
-                <div className="space-y-1.5">
-                  {group.servicios.map((svc) => (
-                    <a
-                      key={svc.nombre}
-                      href={svc.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="pressable group flex items-center justify-between gap-3 rounded-xl border border-transparent px-3 py-2 transition-colors hover:border-[var(--glass-border)] hover:bg-[var(--glass-bg-subtle)]"
-                    >
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+            {visibleShortcuts.map((svc, idx) => {
+              const safeUrl = isSafeHttpUrl(svc.url);
+              const isPinned = pinnedShortcuts.includes(svc.nombre);
+              const isFirst = idx === 0;
+              const isLast = idx === orderedServices.length - 1;
+
+              if (reordering) {
+                return (
+                  <div
+                    key={svc.nombre}
+                    className="glass-card flex flex-col justify-between gap-3 border-[var(--accent-border)] bg-[var(--accent-soft)] p-3.5"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg-strong)]">
+                        <ServiceIcon name={svc.nombre} size={28} />
+                      </div>
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-medium text-[var(--text-primary)]">
+                        <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
                           {svc.nombre}
                         </div>
-                        {svc.que && (
-                          <div className="truncate text-xs text-[var(--text-tertiary)]">
-                            {svc.que}
-                          </div>
-                        )}
+                        <div className="truncate font-mono text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">
+                          #{idx + 1} · {svc.grupo}
+                        </div>
                       </div>
-                      <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)] transition-colors group-hover:text-[var(--text-primary)]" />
-                    </a>
-                  ))}
-                </div>
-              </div>
-            ))}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1.5 border-t border-[var(--divider)] pt-2.5">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={isFirst}
+                          onClick={() => moveShortcut(svc.nombre, -1)}
+                          className="pressable inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] text-[var(--text-primary)] disabled:opacity-35"
+                          title="Mover a la izquierda"
+                          aria-label={`Mover ${svc.nombre} antes`}
+                        >
+                          <ArrowLeft className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isLast}
+                          onClick={() => moveShortcut(svc.nombre, 1)}
+                          className="pressable inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] text-[var(--text-primary)] disabled:opacity-35"
+                          title="Mover a la derecha"
+                          aria-label={`Mover ${svc.nombre} después`}
+                        >
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => pinShortcutToTop(svc.nombre)}
+                        className={`pressable inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition-colors ${
+                          isFirst
+                            ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                            : 'border border-[var(--accent-border)] bg-[var(--glass-bg-strong)] text-[var(--accent)]'
+                        }`}
+                        title="Fijar al principio"
+                      >
+                        <Star className="h-3 w-3" />
+                        Top
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              const tileInner = (
+                <>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] shadow-sm">
+                      <ServiceIcon name={svc.nombre} size={30} />
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {isPinned && (
+                        <Star className="h-3 w-3 fill-[var(--accent)] text-[var(--accent)]" />
+                      )}
+                      {safeUrl && (
+                        <ExternalLink className="h-3.5 w-3.5 text-[var(--text-tertiary)] transition-colors group-hover:text-[var(--accent)]" />
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-3 min-w-0">
+                    <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                      {svc.nombre}
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-[var(--text-tertiary)]">
+                      {svc.que || svc.grupo}
+                    </div>
+                  </div>
+                </>
+              );
+
+              if (!safeUrl) {
+                return (
+                  <div
+                    key={svc.nombre}
+                    className="glass-card flex flex-col justify-between p-4 opacity-80"
+                    title={svc.ruta || svc.url}
+                  >
+                    {tileInner}
+                  </div>
+                );
+              }
+
+              return (
+                <a
+                  key={svc.nombre}
+                  href={svc.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="glass-card pressable group flex flex-col justify-between p-4 transition-colors hover:border-[var(--accent-border)]"
+                >
+                  {tileInner}
+                </a>
+              );
+            })}
           </div>
         </section>
       )}
@@ -700,7 +987,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
             {/* Memoria RAM & Swap */}
             <div className="glass-card space-y-4 p-5">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                <MemoryStick className="h-3.5 w-3.5" />
+                <MemoryStick className="h-3.5 w-3.5 text-[var(--accent)]" />
                 Memoria
               </div>
 
@@ -728,7 +1015,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
             {/* Discos */}
             <div className="glass-card space-y-4 p-5">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                <HardDrive className="h-3.5 w-3.5" />
+                <HardDrive className="h-3.5 w-3.5 text-[var(--accent)]" />
                 Discos
               </div>
 
@@ -757,7 +1044,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
             <div className="glass-card space-y-4 p-5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                  <Cpu className="h-3.5 w-3.5" />
+                  <Cpu className="h-3.5 w-3.5 text-[var(--accent)]" />
                   GPU
                 </div>
                 {gpu && (
@@ -811,12 +1098,12 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
             <div className="glass-card p-5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                  <Shield className="h-3.5 w-3.5" />
+                  <Shield className="h-3.5 w-3.5 text-[var(--accent)]" />
                   Wazuh
                 </div>
                 <span
                   className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: wazuh?.ok ? '#0aac23' : '#dc3c3d' }}
+                  style={{ backgroundColor: wazuh?.ok ? 'var(--gruv-green)' : 'var(--gruv-red)' }}
                 />
               </div>
               <div className="mt-3 grid grid-cols-3 gap-2 text-center">
@@ -837,7 +1124,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                   <div
                     className="mt-0.5 font-mono text-sm font-semibold tabular-nums"
                     style={{
-                      color: (wazuh?.por_nivel?.graves ?? 0) > 0 ? '#dc3c3d' : '#0aac23',
+                      color: (wazuh?.por_nivel?.graves ?? 0) > 0 ? 'var(--gruv-red)' : 'var(--gruv-green)',
                     }}
                   >
                     {wazuh?.por_nivel?.graves ?? 0}
@@ -850,13 +1137,13 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
             <div className="glass-card p-5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                  <Shield className="h-3.5 w-3.5" />
+                  <Shield className="h-3.5 w-3.5 text-[var(--accent)]" />
                   Suricata
                 </div>
                 <span
                   className="h-2 w-2 rounded-full"
                   style={{
-                    backgroundColor: suricata?.contenedor === 'running' ? '#0aac23' : '#dc3c3d',
+                    backgroundColor: suricata?.contenedor === 'running' ? 'var(--gruv-green)' : 'var(--gruv-red)',
                   }}
                 />
               </div>
@@ -878,7 +1165,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                   <div
                     className="mt-0.5 font-mono text-sm font-semibold tabular-nums"
                     style={{
-                      color: (suricata?.n_graves_nuevas ?? 0) > 0 ? '#dc3c3d' : '#0aac23',
+                      color: (suricata?.n_graves_nuevas ?? 0) > 0 ? 'var(--gruv-red)' : 'var(--gruv-green)',
                     }}
                   >
                     {suricata?.n_graves_nuevas ?? 0}
@@ -891,12 +1178,12 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
             <div className="glass-card p-5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                  <Shield className="h-3.5 w-3.5" />
+                  <Shield className="h-3.5 w-3.5 text-[var(--accent)]" />
                   ClamAV
                 </div>
                 <span
                   className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: antivirus?.ok ? '#0aac23' : '#fbb315' }}
+                  style={{ backgroundColor: antivirus?.ok ? 'var(--gruv-green)' : 'var(--gruv-yellow)' }}
                 />
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2 text-center">
@@ -911,7 +1198,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                   <div
                     className="mt-0.5 font-mono text-sm font-semibold tabular-nums"
                     style={{
-                      color: (antivirus?.n_infectados ?? 0) > 0 ? '#dc3c3d' : '#0aac23',
+                      color: (antivirus?.n_infectados ?? 0) > 0 ? 'var(--gruv-red)' : 'var(--gruv-green)',
                     }}
                   >
                     {antivirus?.n_infectados ?? 0}
@@ -924,10 +1211,10 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
             <div className="glass-card p-5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                  <Shield className="h-3.5 w-3.5" />
+                  <Shield className="h-3.5 w-3.5 text-[var(--accent)]" />
                   Fail2ban
                 </div>
-                <span className="h-2 w-2 rounded-full bg-[#0aac23]" />
+                <span className="h-2 w-2 rounded-full bg-[var(--gruv-green)]" />
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2 text-center">
                 <div className="glass-inset py-2">
@@ -984,7 +1271,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                       key={tab.id}
                       type="button"
                       onClick={() => setContainerFilter(tab.id)}
-                      className={`pressable rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
+                      className={`pressable rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
                         active
                           ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
                           : 'border border-[var(--glass-border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1023,12 +1310,12 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                       const ok = isRunning && !unhealthy;
                       const isBusy = containerBusy === ctr.nombre;
                       return (
-                        <tr key={ctr.nombre} className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
+                        <tr key={ctr.nombre} className="hover:bg-black/[0.02] dark:hover:bg-white/[0.03]">
                           <td className="px-4 py-3.5">
                             <div className="flex items-center gap-3">
                               <span
                                 className="h-2.5 w-2.5 shrink-0 rounded-full"
-                                style={{ backgroundColor: ok ? '#0aac23' : '#dc3c3d' }}
+                                style={{ backgroundColor: ok ? 'var(--gruv-green)' : 'var(--gruv-red)' }}
                               />
                               <span className="font-mono text-[15px] font-medium text-[var(--text-primary)]">
                                 {ctr.nombre}
@@ -1054,7 +1341,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                                     onClick={() =>
                                       setPendingAction({ name: ctr.nombre, action: 'restart' })
                                     }
-                                    className="pressable inline-flex items-center gap-1 rounded-full border border-[var(--glass-border)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10"
+                                    className="pressable inline-flex items-center gap-1 rounded-full border border-[var(--glass-border)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
                                   >
                                     <RotateCw className={`h-3.5 w-3.5 ${isBusy ? 'animate-spin' : ''}`} />
                                     Reiniciar
@@ -1065,7 +1352,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                                     onClick={() =>
                                       setPendingAction({ name: ctr.nombre, action: 'stop' })
                                     }
-                                    className="pressable inline-flex items-center gap-1 rounded-full border border-[#dc3c3d]/35 bg-[#dc3c3d]/10 px-3 py-1.5 text-xs font-medium text-[#dc3c3d] transition-colors hover:bg-[#dc3c3d]/20 disabled:opacity-50"
+                                    className="pressable inline-flex items-center gap-1 rounded-full border border-[#FB4934]/35 bg-[#FB4934]/12 px-3 py-1.5 text-xs font-medium text-[var(--gruv-red)] transition-colors hover:bg-[#FB4934]/22 disabled:opacity-50"
                                   >
                                     <Square className="h-3.5 w-3.5" />
                                     Parar
@@ -1078,7 +1365,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                                   onClick={() =>
                                     setPendingAction({ name: ctr.nombre, action: 'start' })
                                   }
-                                  className="pressable inline-flex items-center gap-1 rounded-full border border-[#0aac23]/35 bg-[#0aac23]/10 px-3 py-1.5 text-xs font-medium text-[#0aac23] transition-colors hover:bg-[#0aac23]/20 disabled:opacity-50"
+                                  className="pressable inline-flex items-center gap-1 rounded-full border border-[#B8BB26]/35 bg-[#B8BB26]/12 px-3 py-1.5 text-xs font-medium text-[var(--gruv-green)] transition-colors hover:bg-[#B8BB26]/22 disabled:opacity-50"
                                 >
                                   <Play className="h-3.5 w-3.5" />
                                   Arrancar
@@ -1105,8 +1392,8 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
           {/* Systemd Services */}
           <div className="glass-card overflow-hidden lg:col-span-5">
             <div className="flex items-center gap-2 border-b border-[var(--divider)] px-5 py-3.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              <Terminal className="h-3.5 w-3.5" />
-              Servicios systemd
+              <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
+              Tareas automáticas
             </div>
             <div className="divide-y divide-[var(--divider)]">
               {systemdEntries.length === 0 ? (
@@ -1116,11 +1403,12 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
               ) : (
                 systemdEntries.map(([name, info]) => {
                   const ok = info.resultado === 'success' || info.estado === 'active';
+                  const friendlyName = SYSTEMD_LABELS[name] ?? name.replace(/\.service$/, '');
                   return (
                     <div key={name} className="flex items-center justify-between gap-3 px-5 py-3">
                       <div className="min-w-0">
-                        <div className="truncate font-mono text-xs font-medium text-[var(--text-primary)]">
-                          {name}
+                        <div className="truncate text-xs font-medium text-[var(--text-primary)]">
+                          {friendlyName}
                         </div>
                         {info.ultima_salida && (
                           <div className="truncate font-mono text-[11px] text-[var(--text-tertiary)]">
@@ -1129,13 +1417,13 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                         )}
                       </div>
                       <span
-                        className="shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase"
+                        className="shrink-0 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase"
                         style={{
-                          color: ok ? '#0aac23' : '#dc3c3d',
-                          backgroundColor: ok ? 'rgba(10,172,35,0.12)' : 'rgba(220,60,61,0.12)',
+                          color: ok ? 'var(--gruv-green)' : 'var(--gruv-red)',
+                          backgroundColor: ok ? 'rgba(184,187,38,0.14)' : 'rgba(251,73,52,0.14)',
                         }}
                       >
-                        {info.estado ?? info.resultado ?? '—'}
+                        {ok ? 'OK' : (info.estado ?? info.resultado ?? '—')}
                       </span>
                     </div>
                   );
@@ -1144,11 +1432,11 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
             </div>
           </div>
 
-          {/* WoL Audit Log */}
+          {/* WoL & Control Audit Log */}
           <div className="glass-card overflow-hidden lg:col-span-7">
             <div className="flex items-center gap-2 border-b border-[var(--divider)] px-5 py-3.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              <History className="h-3.5 w-3.5" />
-              Auditoría Wake-on-LAN
+              <History className="h-3.5 w-3.5 text-[var(--accent)]" />
+              Auditoría de control
             </div>
 
             <div className="overflow-x-auto">
@@ -1180,7 +1468,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                         <td className="px-4 py-3 font-mono text-xs text-[var(--text-secondary)]">
                           {entry.target}
                         </td>
-                        <td className="px-5 py-3 font-mono text-xs text-[#0aac23]">
+                        <td className="px-5 py-3 font-mono text-xs text-[var(--gruv-green)]">
                           {entry.result}
                         </td>
                       </tr>
@@ -1192,10 +1480,11 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
           </div>
         </div>
       </section>
+
       {/* Container Action Confirmation Dialog */}
       {pendingAction && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-labelledby="container-confirm-title"
@@ -1221,7 +1510,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                     : 'arrancar'}
               </span>{' '}
               el contenedor{' '}
-              <span className="font-mono font-semibold text-[var(--text-primary)]">
+              <span className="font-mono font-semibold text-[var(--accent)]">
                 {pendingAction.name}
               </span>
               ?
@@ -1230,7 +1519,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
               <button
                 type="button"
                 onClick={() => setPendingAction(null)}
-                className="pressable rounded-full border border-[var(--glass-border)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                className="btn-secondary px-4 py-2 text-xs"
               >
                 Cancelar
               </button>
@@ -1239,7 +1528,7 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                 onClick={() => void executeContainerAction(pendingAction.name, pendingAction.action)}
                 className={`pressable rounded-full px-4 py-2 text-xs font-semibold transition-colors ${
                   pendingAction.action === 'stop'
-                    ? 'bg-[#dc3c3d] text-white hover:bg-[#dc3c3d]/90'
+                    ? 'bg-[#FB4934] text-white hover:bg-[#FB4934]/90'
                     : 'bg-[var(--accent)] text-[var(--accent-ink)] hover:bg-[var(--accent-hover)]'
                 }`}
               >

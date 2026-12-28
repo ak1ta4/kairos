@@ -4,7 +4,35 @@ export const userRoleSchema = z.enum(['admin', 'user']);
 export const billingCycleSchema = z.enum(['monthly', 'yearly', 'weekly', 'custom']);
 export const subscriptionStatusSchema = z.enum(['active', 'trial', 'paused', 'cancelled']);
 export const subscriptionSourceSchema = z.enum(['manual', 'email', 'csv']);
-export const tokenScopeSchema = z.enum(['feed', 'mcp', 'wol', 'full']);
+export const tokenScopeSchema = z.enum(['feed', 'mcp', 'wol', 'expense', 'full']);
+export const expenseSourceSchema = z.enum(['manual', 'apple_pay', 'shortcut', 'ai']);
+
+export const updatePreferencesSchema = z.object({
+  shortcut_order: z.array(z.string().trim().min(1).max(80)).max(100).optional(),
+  pinned_shortcuts: z.array(z.string().trim().min(1).max(80)).max(32).optional(),
+});
+
+export const createExpenseSchema = z.object({
+  merchant: z.string().trim().min(1).max(120),
+  amount_original: z.number().positive().max(100000),
+  currency: z.string().trim().toUpperCase().min(3).max(3).default('EUR'),
+  amount_eur: z.number().positive().max(100000).optional(),
+  category: z.string().trim().min(1).max(60).default('Otros'),
+  expense_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  source: expenseSourceSchema.default('manual'),
+  notes: z.string().max(500).nullable().optional(),
+});
+
+export const quickExpenseSchema = z.object({
+  text: z.string().trim().min(2).max(300).optional(),
+  merchant: z.string().trim().min(1).max(120).optional(),
+  amount: z.union([z.number().positive(), z.string().min(1)]).optional(),
+  currency: z.string().trim().toUpperCase().min(3).max(3).optional(),
+  category: z.string().trim().max(60).optional(),
+  expense_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  source: expenseSourceSchema.optional(),
+  notes: z.string().max(500).nullable().optional(),
+});
 
 export const loginSchema = z.object({
   username: z.string().trim().min(2).max(64),

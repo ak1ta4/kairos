@@ -5,13 +5,14 @@ import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const webDistDir = path.resolve(__dirname, '../../web/dist');
+const webDistDir = process.env.WEB_DIST_DIR || path.resolve(__dirname, '../../web/dist');
+const host = process.env.HOST || '0.0.0.0';
 const port = Number(process.env.PORT || 3080);
 
 const { app } = createApp({
   staticDir: existsSync(webDistDir) ? webDistDir : undefined,
 });
 
-serve({ fetch: app.fetch, port }, (info) => {
-  console.log(`Kairos API listening on http://localhost:${info.port}`);
+serve({ fetch: app.fetch, hostname: host, port }, (info) => {
+  console.log(`Kairos API listening on http://${host}:${info.port}`);
 });

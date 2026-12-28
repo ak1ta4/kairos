@@ -7,6 +7,7 @@ import {
   LogOut,
   Plus,
   ShieldCheck,
+  Smartphone,
   Trash2,
   UserPlus,
   Users,
@@ -42,6 +43,8 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
   const [tokenScope, setTokenScope] = useState<TokenScope>('feed');
   const [createdPlainToken, setCreatedPlainToken] = useState<string | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<'url' | 'body' | null>(null);
+  const [applePayBusy, setApplePayBusy] = useState(false);
   const [tokenError, setTokenError] = useState<string | null>(null);
 
   // Admin Users
@@ -51,6 +54,9 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
   const [newUserRole, setNewUserRole] = useState<UserRole>('user');
   const [newUserAiLimit, setNewUserAiLimit] = useState('25');
   const [userError, setUserError] = useState<string | null>(null);
+
+  const quickExpenseEndpoint = `${window.location.origin}/api/expenses/quick`;
+  const applePayJsonSample = '{"merchant": "Comercio", "amount": "Importe", "source": "apple_pay"}';
 
   const loadTokensAndUsers = useCallback(async () => {
     try {
@@ -156,6 +162,23 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
     }
   }
 
+  async function handleGenerateApplePayToken() {
+    setApplePayBusy(true);
+    setTokenError(null);
+    try {
+      const res = await api.createToken({
+        name: 'Apple Pay Shortcuts',
+        scope: 'expense',
+      });
+      setCreatedPlainToken(res.token);
+      await loadTokensAndUsers();
+    } catch (err) {
+      setTokenError(err instanceof ApiError ? err.message : 'No se pudo generar el token Apple Pay.');
+    } finally {
+      setApplePayBusy(false);
+    }
+  }
+
   async function handleDeleteToken(id: number) {
     try {
       await api.deleteToken(id);
@@ -171,6 +194,16 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
       await navigator.clipboard.writeText(createdPlainToken);
       setCopiedToken(true);
       setTimeout(() => setCopiedToken(false), 2000);
+    } catch {
+      // ignore
+    }
+  }
+
+  async function copySnippet(text: string, key: 'url' | 'body') {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 2000);
     } catch {
       // ignore
     }
@@ -212,7 +245,8 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
         <div>
           <div className="text-base font-semibold text-[var(--text-primary)]">{user.username}</div>
           <div className="text-xs text-[var(--text-secondary)]">
-            Rol {user.role} · Límite IA diario: <span className="tabular-nums">{user.ai_daily_limit}</span>
+            Rol <span className="font-mono text-[var(--accent)]">{user.role}</span> · Límite IA diario:{' '}
+            <span className="tabular-nums">{user.ai_daily_limit}</span>
           </div>
         </div>
         {onLogout && (
@@ -223,12 +257,12 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
         )}
       </div>
 
-      {/* iOS-style Grouped Settings Cards */}
+      {/* Password & 2FA */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Password Change */}
         <form onSubmit={handlePasswordChange} className="glass-card space-y-4 p-5 sm:p-6">
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-            <Lock className="h-4 w-4 text-[#007AFF]" />
+            <Lock className="h-4 w-4 text-[var(--accent)]" />
             Cambiar contraseña
           </div>
 
@@ -257,8 +291,8 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
             />
           </div>
 
-          {pwError && <p className="text-xs text-rose-600 dark:text-rose-400">{pwError}</p>}
-          {pwStatus && <p className="text-xs text-emerald-700 dark:text-emerald-400">{pwStatus}</p>}
+          {pwError && <p className="text-xs text-[var(--gruv-red)]">{pwError}</p>}
+          {pwStatus && <p className="text-xs text-[var(--gruv-green)]">{pwStatus}</p>}
 
           <button type="submit" disabled={pwLoading} className="btn-primary">
             {pwLoading ? 'Guardando…' : 'Actualizar contraseña'}
@@ -269,14 +303,14 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
         <div className="glass-card space-y-4 p-5 sm:p-6">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-              <ShieldCheck className="h-4 w-4 text-[#007AFF]" />
+              <ShieldCheck className="h-4 w-4 text-[var(--accent)]" />
               Autenticación 2FA (TOTP)
             </div>
             <span
               className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                 user.totp_enabled
-                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-slate-500/15 text-[var(--text-secondary)]'
+                  ? 'bg-[#B8BB26]/15 text-[var(--gruv-green)]'
+                  : 'bg-black/5 text-[var(--text-secondary)] dark:bg-white/10'
               }`}
             >
               {user.totp_enabled ? 'Activo' : 'Inactivo'}
@@ -286,7 +320,7 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
           {!user.totp_enabled && !totpSetup && (
             <div className="space-y-3">
               <p className="text-xs text-[var(--text-secondary)]">
-                Protege tu cuenta con un código temporal de 6 dígitos (1Password, Bitwarden, Google Authenticator).
+                Protege tu cuenta con un código temporal de 6 dígitos (1Password, Vaultwarden, Google Authenticator).
               </p>
               <button
                 type="button"
@@ -303,7 +337,9 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
             <form onSubmit={handleVerifyTotp} className="space-y-3">
               <div className="glass-inset p-3 text-xs">
                 <div className="text-[var(--text-secondary)]">Clave secreta (Base32):</div>
-                <div className="mt-1 break-all font-mono font-semibold text-[#007AFF]">{totpSetup.secret}</div>
+                <div className="mt-1 break-all font-mono font-semibold text-[var(--accent)]">
+                  {totpSetup.secret}
+                </div>
                 <div className="mt-2 text-[var(--text-tertiary)]">URI otpauth:</div>
                 <div className="mt-0.5 break-all font-mono text-[11px] text-[var(--text-secondary)]">
                   {totpSetup.otpauth_uri}
@@ -346,16 +382,89 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
             </form>
           )}
 
-          {totpError && <p className="text-xs text-rose-600 dark:text-rose-400">{totpError}</p>}
-          {totpMsg && <p className="text-xs text-emerald-700 dark:text-emerald-400">{totpMsg}</p>}
+          {totpError && <p className="text-xs text-[var(--gruv-red)]">{totpError}</p>}
+          {totpMsg && <p className="text-xs text-[var(--gruv-green)]">{totpMsg}</p>}
         </div>
+      </div>
+
+      {/* Apple Pay & Back Tap iOS Shortcut Helper */}
+      <div className="glass-card space-y-4 p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+            <Smartphone className="h-4 w-4 text-[var(--accent)]" />
+            Atajos iOS · Apple Pay y Doble toque trasero
+          </div>
+          <button
+            type="button"
+            disabled={applePayBusy}
+            onClick={() => void handleGenerateApplePayToken()}
+            className="btn-primary py-2 text-xs"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            {applePayBusy ? 'Generando…' : 'Generar token Apple Pay'}
+          </button>
+        </div>
+
+        <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+          Registra tus pagos de Wallet automáticamente con un token aislado de alcance{' '}
+          <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent)]">
+            expense
+          </span>{' '}
+          (solo puede añadir gastos rápidos; no puede leer suscripciones ni controlar el homelab).
+        </p>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="glass-inset space-y-1.5 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
+                1 · Endpoint POST
+              </span>
+              <button
+                type="button"
+                onClick={() => void copySnippet(quickExpenseEndpoint, 'url')}
+                className="pressable inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+              >
+                {copiedKey === 'url' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                {copiedKey === 'url' ? 'Copiado' : 'Copiar'}
+              </button>
+            </div>
+            <div className="break-all font-mono text-xs text-[var(--text-primary)]">
+              {quickExpenseEndpoint}
+            </div>
+          </div>
+
+          <div className="glass-inset space-y-1.5 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
+                2 · Cuerpo JSON (Cabecera Authorization: Bearer TOKEN)
+              </span>
+              <button
+                type="button"
+                onClick={() => void copySnippet(applePayJsonSample, 'body')}
+                className="pressable inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+              >
+                {copiedKey === 'body' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                {copiedKey === 'body' ? 'Copiado' : 'Copiar'}
+              </button>
+            </div>
+            <div className="break-all font-mono text-xs text-[var(--text-primary)]">
+              {applePayJsonSample}
+            </div>
+          </div>
+        </div>
+
+        <ol className="list-inside list-decimal space-y-1 text-xs text-[var(--text-secondary)]">
+          <li>En iPhone abre <span className="font-medium text-[var(--text-primary)]">Atajos → Automatización → Transacción</span> (Apple Pay) y elige <span className="font-medium text-[var(--text-primary)]">Ejecutar inmediatamente</span>.</li>
+          <li>Añade la acción <span className="font-medium text-[var(--text-primary)]">Obtener contenido de URL</span> con método <span className="font-mono">POST</span>, cabecera <span className="font-mono">Authorization: Bearer &lt;token&gt;</span> y cuerpo JSON mapeando <span className="font-mono">Comercio</span> e <span className="font-mono">Importe</span>.</li>
+          <li>Para <span className="font-medium text-[var(--text-primary)]">Doble toque trasero</span>, pide texto (<span className="font-mono">&quot;Mercadona 23,40&quot;</span>) y envíalo como <span className="font-mono">{'{"text": "...", "source": "shortcut"}'}</span>.</li>
+        </ol>
       </div>
 
       {/* API Tokens */}
       <div className="glass-card space-y-5 p-5 sm:p-6">
         <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-          <KeyRound className="h-4 w-4 text-[#007AFF]" />
-          Tokens de API (Mado, MCP, Atajos iOS)
+          <KeyRound className="h-4 w-4 text-[var(--accent)]" />
+          Tokens de API (Mado, MCP, Apple Pay, Atajos iOS)
         </div>
 
         <form onSubmit={handleCreateToken} className="flex flex-col gap-2.5 sm:flex-row">
@@ -364,15 +473,16 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
             required
             value={tokenName}
             onChange={(e) => setTokenName(e.target.value)}
-            placeholder="Nombre del token (ej. Mado Notch, Orca MCP, Siri WoL)"
+            placeholder="Nombre del token (ej. Mado Notch, Apple Pay, Orca MCP)"
             className="input-field flex-1"
           />
           <select
             value={tokenScope}
             onChange={(e) => setTokenScope(e.target.value as TokenScope)}
-            className="input-field sm:w-44"
+            className="input-field sm:w-52"
           >
             <option value="feed">feed (Texto único)</option>
+            <option value="expense">expense (Gastos / Apple Pay)</option>
             <option value="mcp">mcp (Bot Orca)</option>
             {user.role === 'admin' && <option value="wol">wol (Wake-on-LAN)</option>}
             <option value="full">full (Completo)</option>
@@ -384,15 +494,15 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
         </form>
 
         {createdPlainToken && (
-          <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/12 p-4">
+          <div className="rounded-2xl border border-[#B8BB26]/40 bg-[#B8BB26]/12 p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+              <span className="text-xs font-semibold text-[var(--gruv-green)]">
                 Copia este token ahora — no volverá a mostrarse:
               </span>
               <button
                 type="button"
                 onClick={() => void copyPlainToken()}
-                className="pressable inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-200"
+                className="pressable inline-flex items-center gap-1 rounded-full bg-[#B8BB26]/20 px-3 py-1 text-xs font-semibold text-[var(--gruv-green)]"
               >
                 {copiedToken ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                 {copiedToken ? 'Copiado' : 'Copiar'}
@@ -404,7 +514,7 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
           </div>
         )}
 
-        {tokenError && <p className="text-xs text-rose-600 dark:text-rose-400">{tokenError}</p>}
+        {tokenError && <p className="text-xs text-[var(--gruv-red)]">{tokenError}</p>}
 
         <div className="divide-y divide-[var(--divider)]">
           {tokens.length === 0 ? (
@@ -415,7 +525,7 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-medium text-[var(--text-primary)]">{t.name}</span>
-                    <span className="rounded-full bg-[#007AFF]/15 px-2 py-0.5 font-mono text-[11px] font-medium text-[#007AFF] dark:text-sky-300">
+                    <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--accent)]">
                       {t.scope}
                     </span>
                   </div>
@@ -427,7 +537,7 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
                 <button
                   type="button"
                   onClick={() => void handleDeleteToken(t.id)}
-                  className="pressable rounded-full p-2 text-[var(--text-tertiary)] transition-colors hover:bg-rose-500/15 hover:text-rose-500"
+                  className="pressable rounded-full p-2 text-[var(--text-tertiary)] transition-colors hover:bg-[#FB4934]/15 hover:text-[var(--gruv-red)]"
                   title="Revocar token"
                 >
                   <Trash2 className="h-4 w-4" />
@@ -442,7 +552,7 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
       {user.role === 'admin' && (
         <div className="glass-card space-y-5 p-5 sm:p-6">
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-            <Users className="h-4 w-4 text-[#007AFF]" />
+            <Users className="h-4 w-4 text-[var(--accent)]" />
             Gestión de usuarios
           </div>
 
@@ -489,7 +599,7 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
             </button>
           </form>
 
-          {userError && <p className="text-xs text-rose-600 dark:text-rose-400">{userError}</p>}
+          {userError && <p className="text-xs text-[var(--gruv-red)]">{userError}</p>}
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -506,7 +616,7 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
                 {users.map((u) => (
                   <tr key={u.id}>
                     <td className="py-3 pr-4 font-medium text-[var(--text-primary)]">{u.username}</td>
-                    <td className="px-3 py-3 text-xs text-[#007AFF] dark:text-sky-300">{u.role}</td>
+                    <td className="px-3 py-3 font-mono text-xs text-[var(--accent)]">{u.role}</td>
                     <td className="px-3 py-3 font-mono text-xs text-[var(--text-secondary)] tabular-nums">
                       {u.ai_daily_limit}/día
                     </td>
@@ -514,8 +624,8 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
                           u.active
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                            : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            ? 'bg-[#B8BB26]/15 text-[var(--gruv-green)]'
+                            : 'bg-[#FB4934]/15 text-[var(--gruv-red)]'
                         }`}
                       >
                         {u.active ? 'Activo' : 'Desactivado'}

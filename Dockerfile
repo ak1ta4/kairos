@@ -40,6 +40,8 @@ RUN groupadd --gid 1001 kairos \
 COPY package.json package-lock.json* ./
 COPY packages/shared/package.json packages/shared/
 COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+COPY apps/mcp/package.json apps/mcp/
 
 RUN npm ci --omit=dev --workspace=@kairos/shared --workspace=@kairos/api \
  || npm install --omit=dev --workspace=@kairos/shared --workspace=@kairos/api

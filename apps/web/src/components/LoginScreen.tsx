@@ -61,7 +61,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
       <div className="w-full max-w-[400px]">
         <div className="mb-7 text-center">
-          <div className="glass-pill mx-auto mb-4 flex h-14 w-14 items-center justify-center text-[#007AFF]">
+          <div className="glass-pill mx-auto mb-4 flex h-14 w-14 items-center justify-center border-[var(--accent-border)] text-[var(--accent)]">
             <Orbit className="h-7 w-7" />
           </div>
           <h1 className="text-3xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
@@ -123,7 +123,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
             <button
               type="button"
               onClick={() => setShowTotp((v) => !v)}
-              className="flex items-center gap-1.5 text-xs font-medium text-[#007AFF] transition-opacity hover:opacity-80"
+              className="flex items-center gap-1.5 text-xs font-medium text-[var(--accent)] transition-opacity hover:opacity-80"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
               {showTotp ? 'Ocultar código 2FA (TOTP)' : 'Tengo verificación en 2 pasos (TOTP)'}

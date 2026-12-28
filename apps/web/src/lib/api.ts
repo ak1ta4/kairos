@@ -1,11 +1,15 @@
 import type {
   AiAskResponse,
+  AiStatusResponse,
   ApiTokenPublic,
   BillingCycle,
   ControlAuditEntry,
   ControlStatusResponse,
+  ExpenseSource,
   FeedResponse,
   ImportDraftItem,
+  QuickExpense,
+  QuickNote,
   Reminder,
   Subscription,
   SubscriptionCalendarResponse,
@@ -13,6 +17,7 @@ import type {
   SubscriptionStatus,
   SubscriptionSummaryResponse,
   TokenScope,
+  UserPreferences,
   UserPublic,
   UserRole,
 } from '@kairos/shared';
@@ -127,18 +132,31 @@ export interface WolResponse {
   target?: string;
 }
 
-export interface QuickNote {
-  text: string;
-  pinned: boolean;
-  updated_at?: string | null;
+export interface ExpensesListResponse {
+  month: string;
+  total_eur: number;
+  expenses: QuickExpense[];
+}
+
+export interface QuickExpenseInput {
+  text?: string;
+  merchant?: string;
+  amount?: number | string;
+  currency?: string;
+  category?: string;
+  expense_date?: string;
+  source?: ExpenseSource;
+  notes?: string | null;
 }
 
 export interface TinteroStatus {
   online?: boolean;
   running?: boolean;
   active?: boolean;
+  models?: string[];
   model?: string | null;
   active_model?: string | null;
+  agent_configured?: boolean;
   url?: string;
   port?: number;
   checked_at?: string;
@@ -316,7 +334,7 @@ export const api = {
     return {
       text: typeof note?.text === 'string' ? note.text : '',
       pinned: Boolean(note?.pinned),
-      updated_at: note?.updated_at ?? null,
+      updated_at: note?.updated_at ?? '',
     };
   },
 
@@ -336,7 +354,81 @@ export const api = {
     };
   },
 
+  // User Preferences (Shortcut Order / Pinned)
+  async getPreferences(): Promise<UserPreferences> {
+    const data = await request<{ preferences?: UserPreferences } | UserPreferences>('/api/preferences');
+    const prefs =
+      data && typeof data === 'object' && 'preferences' in data && data.preferences
+        ? data.preferences
+        : (data as Partial<UserPreferences>);
+    return {
+      shortcut_order: Array.isArray(prefs?.shortcut_order) ? prefs.shortcut_order : [],
+      pinned_shortcuts: Array.isArray(prefs?.pinned_shortcuts) ? prefs.pinned_shortcuts : [],
+      updated_at: typeof prefs?.updated_at === 'string' ? prefs.updated_at : '',
+    };
+  },
+
+  async savePreferences(
+    input: Partial<Pick<UserPreferences, 'shortcut_order' | 'pinned_shortcuts'>>
+  ): Promise<UserPreferences> {
+    const data = await request<{ preferences?: UserPreferences } | UserPreferences>('/api/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+    const prefs =
+      data && typeof data === 'object' && 'preferences' in data && data.preferences
+        ? data.preferences
+        : (data as Partial<UserPreferences>);
+    return {
+      shortcut_order: Array.isArray(prefs?.shortcut_order)
+        ? prefs.shortcut_order
+        : (input.shortcut_order ?? []),
+      pinned_shortcuts: Array.isArray(prefs?.pinned_shortcuts)
+        ? prefs.pinned_shortcuts
+        : (input.pinned_shortcuts ?? []),
+      updated_at: typeof prefs?.updated_at === 'string' ? prefs.updated_at : new Date().toISOString(),
+    };
+  },
+
+  // Quick Expenses
+  async listExpenses(month?: string): Promise<ExpensesListResponse> {
+    const qs = month ? `?month=${encodeURIComponent(month)}` : '';
+    const data = await request<Partial<ExpensesListResponse> | QuickExpense[]>(`/api/expenses${qs}`);
+    if (Array.isArray(data)) {
+      const total = data.reduce((acc, item) => acc + (Number(item.amount_eur) || 0), 0);
+      return { month: month ?? '', total_eur: total, expenses: data };
+    }
+    const list = Array.isArray(data?.expenses) ? data.expenses : [];
+    const total =
+      typeof data?.total_eur === 'number'
+        ? data.total_eur
+        : list.reduce((acc, item) => acc + (Number(item.amount_eur) || 0), 0);
+    return {
+      month: typeof data?.month === 'string' ? data.month : (month ?? ''),
+      total_eur: total,
+      expenses: list,
+    };
+  },
+
+  async createQuickExpense(input: QuickExpenseInput): Promise<QuickExpense> {
+    const data = await request<{ expense?: QuickExpense } | QuickExpense>('/api/expenses/quick', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return data && typeof data === 'object' && 'expense' in data && data.expense
+      ? data.expense
+      : (data as QuickExpense);
+  },
+
+  async deleteExpense(id: number): Promise<void> {
+    await request(`/api/expenses/${id}`, { method: 'DELETE' });
+  },
+
   // AI Assistant
+  async getAiStatus(): Promise<AiStatusResponse> {
+    return request<AiStatusResponse>('/api/ai/status');
+  },
+
   async askAi(question: string): Promise<AiAskResponse> {
     return request<AiAskResponse>('/api/ai/ask', {
       method: 'POST',

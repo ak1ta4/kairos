@@ -102,11 +102,23 @@ export function createAuthRoutes(db: DatabaseSync, rateLimiter = new LoginRateLi
 
     const newHash = hashPassword(parsed.data.new_password);
     db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(newHash, auth.user.id);
+    // Invalidate all other active sessions on password change
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(
+      auth.user.id,
+      auth.tokenHash
+    );
     return c.json({ ok: true });
   });
 
   app.post('/totp/setup', requireAuth(db, ['full']), (c) => {
     const auth = c.get('auth');
+    const existing = db
+      .prepare('SELECT totp_enabled FROM users WHERE id = ?')
+      .get(auth.user.id) as { totp_enabled: number } | undefined;
+    if (existing?.totp_enabled) {
+      return c.json({ error: 'TOTP is already enabled; disable it before setting up again' }, 409);
+    }
+
     const secret = generateTotpSecret();
     db.prepare('UPDATE users SET totp_secret = ?, totp_enabled = 0 WHERE id = ?').run(
       secret,
@@ -118,6 +130,14 @@ export function createAuthRoutes(db: DatabaseSync, rateLimiter = new LoginRateLi
 
   app.post('/totp/verify', requireAuth(db, ['full']), async (c) => {
     const auth = c.get('auth');
+    const ip = getClientIp(c);
+    const rateKey = `totp:${auth.user.username}`;
+    const limit = rateLimiter.check(ip, rateKey);
+    if (!limit.allowed) {
+      c.header('Retry-After', String(limit.retryAfterSec));
+      return c.json({ error: 'Too many TOTP attempts', retry_after_sec: limit.retryAfterSec }, 429);
+    }
+
     const body = await c.req.json().catch(() => null);
     const parsed = totpCodeSchema.safeParse(body);
     if (!parsed.success) {
@@ -132,15 +152,25 @@ export function createAuthRoutes(db: DatabaseSync, rateLimiter = new LoginRateLi
     }
 
     if (!verifyTotpCode(userRow.totp_secret, parsed.data.code)) {
+      rateLimiter.recordFailure(ip, rateKey);
       return c.json({ error: 'Invalid TOTP code' }, 400);
     }
 
+    rateLimiter.recordSuccess(ip, rateKey);
     db.prepare('UPDATE users SET totp_enabled = 1 WHERE id = ?').run(auth.user.id);
     return c.json({ ok: true, totp_enabled: true });
   });
 
   app.post('/totp/disable', requireAuth(db, ['full']), async (c) => {
     const auth = c.get('auth');
+    const ip = getClientIp(c);
+    const rateKey = `totp:${auth.user.username}`;
+    const limit = rateLimiter.check(ip, rateKey);
+    if (!limit.allowed) {
+      c.header('Retry-After', String(limit.retryAfterSec));
+      return c.json({ error: 'Too many TOTP attempts', retry_after_sec: limit.retryAfterSec }, 429);
+    }
+
     const body = await c.req.json().catch(() => null);
     const parsed = totpCodeSchema.safeParse(body);
     if (!parsed.success) {
@@ -155,9 +185,11 @@ export function createAuthRoutes(db: DatabaseSync, rateLimiter = new LoginRateLi
     }
 
     if (!verifyTotpCode(userRow.totp_secret, parsed.data.code)) {
+      rateLimiter.recordFailure(ip, rateKey);
       return c.json({ error: 'Invalid TOTP code' }, 400);
     }
 
+    rateLimiter.recordSuccess(ip, rateKey);
     db.prepare('UPDATE users SET totp_enabled = 0, totp_secret = NULL WHERE id = ?').run(
       auth.user.id
     );

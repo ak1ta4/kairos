@@ -1,18 +1,27 @@
 import * as SecureStore from 'expo-secure-store';
+import { cache } from './cache';
 import type {
   AiAskResponse,
+  AiStatusResponse,
+  ApiTokenPublic,
   BillingCycle,
   ContainerAction,
   ControlActionResponse,
   ControlAuditEntry,
   ControlStatusResponse,
+  CreateTokenResponse,
+  ExpenseListResponse,
+  ExpenseSource,
   FeedResponse,
+  QuickExpense,
   QuickNote,
   Reminder,
   Subscription,
   SubscriptionCalendarResponse,
   SubscriptionSummaryResponse,
   TinteroAction,
+  TokenScope,
+  UserPreferences,
   UserPublic,
 } from '../types';
 
@@ -83,10 +92,29 @@ async function request<T>(
     ...((options.headers as Record<string, string>) || {}),
   };
 
-  const response = await fetch(`${baseUrl}${path}`, {
-    ...options,
-    headers,
-  });
+  const isSlowEndpoint =
+    path.startsWith('/api/ai/ask') ||
+    path.startsWith('/api/control/containers/') ||
+    path.startsWith('/api/control/tintero/');
+  const timeoutMs = isSlowEndpoint ? 35_000 : 10_000;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${path}`, {
+      ...options,
+      headers,
+      signal: options.signal ?? controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new ApiError('Tiempo de espera agotado al conectar con el servidor.', 408);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 
   if (!response.ok) {
     let message = `HTTP ${response.status}`;
@@ -140,6 +168,22 @@ export interface WolResponse {
   sent_at?: string;
 }
 
+export interface QuickExpenseInput {
+  text?: string;
+  merchant?: string;
+  amount?: number | string;
+  currency?: string;
+  category?: string;
+  expense_date?: string;
+  source?: ExpenseSource;
+  notes?: string | null;
+}
+
+export interface SavePreferencesInput {
+  shortcut_order?: string[];
+  pinned_shortcuts?: string[];
+}
+
 export const api = {
   async login(
     serverUrl: string,
@@ -170,7 +214,7 @@ export const api = {
     } catch {
       // clear local token even if server is unreachable
     } finally {
-      await setStoredToken(null);
+      await Promise.all([setStoredToken(null), cache.clearAll()]);
     }
   },
 
@@ -271,6 +315,91 @@ export const api = {
     return request<AiAskResponse>('/api/ai/ask', {
       method: 'POST',
       body: JSON.stringify({ question }),
+    });
+  },
+
+  async getAiStatus(): Promise<AiStatusResponse> {
+    return request<AiStatusResponse>('/api/ai/status');
+  },
+
+  async getPreferences(): Promise<UserPreferences> {
+    const data = await request<
+      { preferences?: UserPreferences } & Partial<UserPreferences>
+    >('/api/preferences');
+    if (data.preferences) return data.preferences;
+    return {
+      shortcut_order: Array.isArray(data.shortcut_order) ? data.shortcut_order : [],
+      pinned_shortcuts: Array.isArray(data.pinned_shortcuts) ? data.pinned_shortcuts : [],
+      updated_at: data.updated_at ?? new Date().toISOString(),
+    };
+  },
+
+  async savePreferences(prefs: SavePreferencesInput): Promise<UserPreferences> {
+    const data = await request<
+      { preferences?: UserPreferences } & Partial<UserPreferences>
+    >('/api/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(prefs),
+    });
+    if (data.preferences) return data.preferences;
+    return {
+      shortcut_order: Array.isArray(data.shortcut_order)
+        ? data.shortcut_order
+        : prefs.shortcut_order ?? [],
+      pinned_shortcuts: Array.isArray(data.pinned_shortcuts)
+        ? data.pinned_shortcuts
+        : prefs.pinned_shortcuts ?? [],
+      updated_at: data.updated_at ?? new Date().toISOString(),
+    };
+  },
+
+  async listExpenses(month?: string): Promise<ExpenseListResponse> {
+    const qs = month ? `?month=${encodeURIComponent(month)}` : '';
+    const data = await request<
+      Partial<ExpenseListResponse> & { items?: QuickExpense[] }
+    >(`/api/expenses${qs}`);
+    const expenses = Array.isArray(data.expenses)
+      ? data.expenses
+      : Array.isArray(data.items)
+        ? data.items
+        : [];
+    const total =
+      typeof data.total_eur === 'number'
+        ? data.total_eur
+        : expenses.reduce((sum, e) => sum + (e.amount_eur || 0), 0);
+    return {
+      month: data.month ?? month ?? new Date().toISOString().slice(0, 7),
+      total_eur: total,
+      expenses,
+    };
+  },
+
+  async createQuickExpense(payload: QuickExpenseInput): Promise<QuickExpense> {
+    const data = await request<{ expense?: QuickExpense } & Partial<QuickExpense>>(
+      '/api/expenses/quick',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+    return data.expense ?? (data as QuickExpense);
+  },
+
+  async deleteExpense(id: number): Promise<void> {
+    await request<void>(`/api/expenses/${id}`, { method: 'DELETE' });
+  },
+
+  async listTokens(): Promise<ApiTokenPublic[]> {
+    const data = await request<{ tokens?: ApiTokenPublic[] } | ApiTokenPublic[]>(
+      '/api/tokens'
+    );
+    return Array.isArray(data) ? data : data.tokens ?? [];
+  },
+
+  async createToken(name: string, scope: TokenScope): Promise<CreateTokenResponse> {
+    return request<CreateTokenResponse>('/api/tokens', {
+      method: 'POST',
+      body: JSON.stringify({ name, scope }),
     });
   },
 

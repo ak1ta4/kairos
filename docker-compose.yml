@@ -8,7 +8,7 @@ services:
     restart: unless-stopped
     # Host networking is required so UDP Wake-on-LAN (WoL) broadcast magic packets
     # sent from /api/control/wol reach the physical LAN (e.g. 192.168.1.255:9)
-    # instead of being isolated inside a Docker bridge network.
+    # and local Ollama (127.0.0.1:11434) is reachable directly without bridge NAT.
     network_mode: host
     env_file:
       - .env
@@ -18,8 +18,14 @@ services:
       PORT: 3080
       DATA_DIR: /data
       HOMELAB_SNAPSHOT_PATH: /var/lib/homelab-estado/snapshot.json
+      HOMELAB_SERVICES_PATH: /etc/kairos/servicios.json
+      HOMELAB_DOMAIN: ${HOMELAB_DOMAIN:-akit4.com}
+      AI_FALLBACK_BASE_URL: ${AI_FALLBACK_BASE_URL:-http://127.0.0.1:11434/v1}
+      AI_FALLBACK_MODEL: ${AI_FALLBACK_MODEL:-qwen3:4b}
+      AI_OLLAMA_KEEP_ALIVE: ${AI_OLLAMA_KEEP_ALIVE:-1m}
     volumes:
       - /srv/datos/kairos:/data
       - /var/lib/homelab-estado/snapshot.json:/var/lib/homelab-estado/snapshot.json:ro
+      - /home/orca/proyectos/homelab-debian-server/stacks/panel/servicios.json:/etc/kairos/servicios.json:ro
     security_opt:
       - no-new-privileges:true

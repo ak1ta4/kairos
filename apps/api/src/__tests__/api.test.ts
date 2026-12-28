@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 import { createApp } from '../app.js';
+import { LoginRateLimiter } from '../auth.js';
+import { createDatabase } from '../db.js';
 import { generateTotpCode } from '../totp.js';
 
 async function jsonRequest(
@@ -237,6 +243,7 @@ describe('Kairos API', () => {
       seedAdmin: { username: 'admin', password: 'AdminPassword123!' },
       ai: {
         baseUrl: 'https://primary.example/v1',
+        apiKey: 'test-primary-key',
         fallbackBaseUrl: 'http://127.0.0.1:11434/v1',
         fetchImpl: mockFetch,
       },
@@ -468,6 +475,557 @@ describe('Kairos API', () => {
       assert.equal(sub304.res.status, 304);
     } finally {
       db.close();
+    }
+  });
+
+  it('supports GET/PUT /api/preferences with user isolation and deduplication', async () => {
+    const { app, db } = createApp({
+      dbPath: ':memory:',
+      seedAdmin: { username: 'admin', password: 'AdminPassword123!' },
+    });
+
+    try {
+      const adminLogin = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: { username: 'admin', password: 'AdminPassword123!' },
+      });
+      const adminToken = (adminLogin.data as { token: string }).token;
+
+      await jsonRequest(app, '/api/users', {
+        method: 'POST',
+        token: adminToken,
+        body: { username: 'carol', password: 'CarolPassword123!', role: 'user' },
+      });
+      const carolLogin = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: { username: 'carol', password: 'CarolPassword123!' },
+      });
+      const carolToken = (carolLogin.data as { token: string }).token;
+
+      // Default empty preferences
+      const initial = await jsonRequest(app, '/api/preferences', { token: adminToken });
+      assert.equal(initial.res.status, 200);
+      assert.deepEqual((initial.data as { shortcut_order: string[] }).shortcut_order, []);
+      assert.deepEqual((initial.data as { pinned_shortcuts: string[] }).pinned_shortcuts, []);
+
+      // Update order + pinned (with duplicates)
+      const put1 = await jsonRequest(app, '/api/preferences', {
+        method: 'PUT',
+        token: adminToken,
+        body: {
+          shortcut_order: ['jellyfin', 'immich', 'jellyfin', 'vaultwarden'],
+          pinned_shortcuts: ['immich', 'immich'],
+        },
+      });
+      assert.equal(put1.res.status, 200);
+      const pref1 = put1.data as {
+        shortcut_order: string[];
+        pinned_shortcuts: string[];
+        updated_at: string;
+      };
+      assert.deepEqual(pref1.shortcut_order, ['jellyfin', 'immich', 'vaultwarden']);
+      assert.deepEqual(pref1.pinned_shortcuts, ['immich']);
+      assert.ok(pref1.updated_at);
+
+      // Partial PUT preserves untouched field
+      const put2 = await jsonRequest(app, '/api/preferences', {
+        method: 'PUT',
+        token: adminToken,
+        body: { pinned_shortcuts: ['vaultwarden'] },
+      });
+      assert.equal(put2.res.status, 200);
+      assert.deepEqual((put2.data as { shortcut_order: string[] }).shortcut_order, [
+        'jellyfin',
+        'immich',
+        'vaultwarden',
+      ]);
+      assert.deepEqual((put2.data as { pinned_shortcuts: string[] }).pinned_shortcuts, [
+        'vaultwarden',
+      ]);
+
+      // Carol has her own isolated preferences
+      const carolPref = await jsonRequest(app, '/api/preferences', { token: carolToken });
+      assert.equal(carolPref.res.status, 200);
+      assert.deepEqual((carolPref.data as { shortcut_order: string[] }).shortcut_order, []);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('supports quick expenses (Apple Pay structured + Spanish free text), ETag 304, and expense token scope isolation', async () => {
+    const { app, db } = createApp({
+      dbPath: ':memory:',
+      seedAdmin: { username: 'admin', password: 'AdminPassword123!' },
+    });
+
+    try {
+      const adminLogin = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: { username: 'admin', password: 'AdminPassword123!' },
+      });
+      const adminToken = (adminLogin.data as { token: string }).token;
+
+      // Create an 'expense'-scoped token
+      const expTokenRes = await jsonRequest(app, '/api/tokens', {
+        method: 'POST',
+        token: adminToken,
+        body: { name: 'Apple Pay Wallet', scope: 'expense' },
+      });
+      assert.equal(expTokenRes.res.status, 201);
+      const expenseToken = (expTokenRes.data as { token: string }).token;
+
+      // Expense token is strictly isolated from other endpoints
+      assert.equal(
+        (await jsonRequest(app, '/api/subscriptions', { token: expenseToken })).res.status,
+        403
+      );
+      assert.equal(
+        (await jsonRequest(app, '/api/control/status', { token: expenseToken })).res.status,
+        403
+      );
+      assert.equal(
+        (await jsonRequest(app, '/api/expenses', { token: expenseToken })).res.status,
+        403
+      );
+      assert.equal(
+        (await jsonRequest(app, '/api/preferences', { token: expenseToken })).res.status,
+        403
+      );
+
+      // 1. Structured Apple Pay Wallet Shortcut payload with Spanish comma decimal and € symbol
+      const applePay = await jsonRequest(app, '/api/expenses/quick', {
+        method: 'POST',
+        token: expenseToken,
+        body: {
+          merchant: 'Mercadona',
+          amount: '14,50 €',
+          expense_date: '2026-05-10',
+        },
+      });
+      assert.equal(applePay.res.status, 201);
+      const exp1 = (applePay.data as {
+        expense: {
+          id: number;
+          merchant: string;
+          amount_original: number;
+          currency: string;
+          amount_eur: number;
+          category: string;
+          source: string;
+        };
+      }).expense;
+      assert.equal(exp1.merchant, 'Mercadona');
+      assert.equal(exp1.amount_original, 14.5);
+      assert.equal(exp1.currency, 'EUR');
+      assert.equal(exp1.amount_eur, 14.5);
+      assert.equal(exp1.category, 'Supermercado');
+      assert.equal(exp1.source, 'apple_pay');
+
+      // 2. Spanish free text: "Mercadona 23,40"
+      const freeText1 = await jsonRequest(app, '/api/expenses/quick', {
+        method: 'POST',
+        token: expenseToken,
+        body: {
+          text: 'Mercadona 23,40',
+          expense_date: '2026-05-11',
+        },
+      });
+      assert.equal(freeText1.res.status, 201);
+      const exp2 = (freeText1.data as {
+        expense: { merchant: string; amount_eur: number; category: string };
+      }).expense;
+      assert.equal(exp2.merchant, 'Mercadona');
+      assert.equal(exp2.amount_eur, 23.4);
+      assert.equal(exp2.category, 'Supermercado');
+
+      // 3. Spanish free text: "2.50€ café"
+      const freeText2 = await jsonRequest(app, '/api/expenses/quick', {
+        method: 'POST',
+        token: adminToken,
+        body: {
+          text: '2.50€ café',
+          expense_date: '2026-05-12',
+        },
+      });
+      assert.equal(freeText2.res.status, 201);
+      const exp3 = (freeText2.data as {
+        expense: { merchant: string; amount_eur: number; category: string };
+      }).expense;
+      assert.equal(exp3.merchant, 'Café');
+      assert.equal(exp3.amount_eur, 2.5);
+      assert.equal(exp3.category, 'Café');
+
+      // 4. Spanish free text with explicit category: "Uber 11.20 transporte"
+      const freeText3 = await jsonRequest(app, '/api/expenses/quick', {
+        method: 'POST',
+        token: adminToken,
+        body: {
+          text: 'Uber 11.20 transporte',
+          expense_date: '2026-05-13',
+        },
+      });
+      assert.equal(freeText3.res.status, 201);
+      const exp4 = (freeText3.data as {
+        expense: { merchant: string; amount_eur: number; category: string };
+      }).expense;
+      assert.equal(exp4.merchant, 'Uber');
+      assert.equal(exp4.amount_eur, 11.2);
+      assert.equal(exp4.category, 'Transporte');
+
+      // 5. Invalid free text without positive amount -> 400
+      const invalidText = await jsonRequest(app, '/api/expenses/quick', {
+        method: 'POST',
+        token: expenseToken,
+        body: { text: 'Solo texto sin importe' },
+      });
+      assert.equal(invalidText.res.status, 400);
+
+      const negativeText = await jsonRequest(app, '/api/expenses/quick', {
+        method: 'POST',
+        token: expenseToken,
+        body: { text: 'Café -5€' },
+      });
+      assert.equal(negativeText.res.status, 400);
+
+      // GET /api/expenses?month=2026-05 with ETag / 304
+      const list = await jsonRequest(app, '/api/expenses?month=2026-05', { token: adminToken });
+      assert.equal(list.res.status, 200);
+      const listData = list.data as { month: string; total_eur: number; expenses: unknown[] };
+      assert.equal(listData.month, '2026-05');
+      assert.equal(listData.expenses.length, 4);
+      assert.equal(listData.total_eur, 51.6);
+
+      const etag = list.res.headers.get('etag');
+      assert.ok(etag?.startsWith('W/"'));
+      const notModified = await jsonRequest(app, '/api/expenses?month=2026-05', {
+        token: adminToken,
+        headers: { 'If-None-Match': etag! },
+      });
+      assert.equal(notModified.res.status, 304);
+
+      // Invalid month returns 400
+      const badMonth = await jsonRequest(app, '/api/expenses?month=2026-13', { token: adminToken });
+      assert.equal(badMonth.res.status, 400);
+
+      // Delete expense
+      const del = await jsonRequest(app, `/api/expenses/${exp1.id}`, {
+        method: 'DELETE',
+        token: adminToken,
+      });
+      assert.equal(del.res.status, 200);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('exposes /api/ai/status, skips empty-key primary to Ollama fallback, strips <think> tags, and scopes homelab context to admin', async () => {
+    const tmpDir = mkdtempSync(path.join(tmpdir(), 'kairos-snap-'));
+    const snapPath = path.join(tmpDir, 'snapshot.json');
+    writeFileSync(
+      snapPath,
+      JSON.stringify({
+        host: { load_avg: [1.1, 1.2, 1.3] },
+        memoria: { ram_total_mib: 16000, ram_usada_mib: 8000 },
+        discos: [{ punto: '/', pct: 55 }],
+        gpu: { temp_c: 41, uso_pct: 5 },
+        docker: { running: 28, total: 30, unhealthy: 0 },
+      })
+    );
+
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const parsedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      calls.push({ url, body: parsedBody });
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content:
+                  '<think>Calculando gastos y revisando contexto...</think>\nLlevas 14,50 € en gastos este mes.',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const { app, db } = createApp({
+      dbPath: ':memory:',
+      seedAdmin: { username: 'admin', password: 'AdminPassword123!' },
+      ai: {
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+        apiKey: '',
+        model: 'gemini-2.5-flash',
+        provider: 'gemini-free',
+        fallbackBaseUrl: 'http://127.0.0.1:11434/v1',
+        fallbackModel: 'qwen3:4b',
+        fallbackProvider: 'ollama-local',
+        ollamaKeepAlive: '1m',
+        homelabSnapshotPath: snapPath,
+        fetchImpl: mockFetch,
+      },
+    });
+
+    try {
+      const adminLogin = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: { username: 'admin', password: 'AdminPassword123!' },
+      });
+      const adminToken = (adminLogin.data as { token: string }).token;
+
+      await jsonRequest(app, '/api/users', {
+        method: 'POST',
+        token: adminToken,
+        body: { username: 'dave', password: 'DavePassword123!', role: 'user' },
+      });
+      const daveLogin = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: { username: 'dave', password: 'DavePassword123!' },
+      });
+      const daveToken = (daveLogin.data as { token: string }).token;
+
+      // /api/ai/status reports fallback active because external primary has empty API key
+      const status = await jsonRequest(app, '/api/ai/status', { token: adminToken });
+      assert.equal(status.res.status, 200);
+      const statusData = status.data as {
+        available: boolean;
+        primary_configured: boolean;
+        fallback_configured: boolean;
+        active_provider: string;
+        active_model: string;
+        usage: { used_today: number; daily_limit: number; remaining: number };
+      };
+      assert.equal(statusData.available, true);
+      assert.equal(statusData.primary_configured, false);
+      assert.equal(statusData.fallback_configured, true);
+      assert.equal(statusData.active_provider, 'ollama-local');
+      assert.equal(statusData.active_model, 'qwen3:4b');
+
+      // Admin ask skips external primary completely and calls Ollama directly
+      const askAdmin = await jsonRequest(app, '/api/ai/ask', {
+        method: 'POST',
+        token: adminToken,
+        body: { question: '¿Cómo va el servidor y mis gastos?' },
+      });
+      assert.equal(askAdmin.res.status, 200);
+      const askData = askAdmin.data as {
+        answer: string;
+        provider: string;
+        model: string;
+        used_fallback: boolean;
+      };
+      assert.equal(calls.length, 1);
+      assert.ok(calls[0].url.includes('127.0.0.1:11434'));
+      assert.equal(calls[0].body.keep_alive, '1m');
+      assert.equal(calls[0].body.think, false);
+      assert.equal(askData.used_fallback, true);
+      assert.equal(askData.provider, 'ollama-local');
+      assert.equal(askData.model, 'qwen3:4b');
+      assert.equal(askData.answer, 'Llevas 14,50 € en gastos este mes.');
+      assert.ok(!askData.answer.includes('<think>'));
+
+      const adminSysPrompt = (
+        calls[0].body.messages as Array<{ role: string; content: string }>
+      )[0].content;
+      assert.ok(adminSysPrompt.includes('/no_think'));
+      assert.ok(adminSysPrompt.includes('Docker: 28/30'));
+
+      // Non-admin ask must NOT receive homelab telemetry in context
+      const askUser = await jsonRequest(app, '/api/ai/ask', {
+        method: 'POST',
+        token: daveToken,
+        body: { question: '¿Qué tengo pendiente?' },
+      });
+      assert.equal(askUser.res.status, 200);
+      const userSysPrompt = (
+        calls[1].body.messages as Array<{ role: string; content: string }>
+      )[0].content;
+      assert.ok(!userSysPrompt.includes('Docker: 28/30'));
+    } finally {
+      db.close();
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces security headers, audit hardening (TOTP setup 409, wol scope restriction, password session revocation, rate limiter cap, legacy DB migration)', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevCookieSecure = process.env.COOKIE_SECURE;
+    process.env.NODE_ENV = 'production';
+    process.env.COOKIE_SECURE = 'false';
+
+    const { app, db } = createApp({
+      dbPath: ':memory:',
+      seedAdmin: { username: 'admin', password: 'AdminPassword123!' },
+    });
+
+    try {
+      // Security headers present
+      const health = await jsonRequest(app, '/api/health');
+      assert.equal(health.res.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(health.res.headers.get('x-frame-options'), 'DENY');
+      assert.equal(health.res.headers.get('referrer-policy'), 'no-referrer');
+      assert.equal(
+        health.res.headers.get('permissions-policy'),
+        'camera=(), microphone=(), geolocation=()'
+      );
+
+      // Login with COOKIE_SECURE=false in NODE_ENV=production omits Secure flag
+      const login1 = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: { username: 'admin', password: 'AdminPassword123!' },
+      });
+      assert.equal(login1.res.status, 200);
+      const cookieHeader = login1.res.headers.get('set-cookie') ?? '';
+      assert.ok(cookieHeader.includes('kairos_session='));
+      assert.ok(!cookieHeader.includes('Secure'));
+      const token1 = (login1.data as { token: string }).token;
+
+      // Second session
+      const login2 = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: { username: 'admin', password: 'AdminPassword123!' },
+      });
+      const token2 = (login2.data as { token: string }).token;
+
+      // Password change revokes other sessions (token2) while keeping current session (token1)
+      const pwChange = await jsonRequest(app, '/api/auth/password', {
+        method: 'POST',
+        token: token1,
+        body: { current_password: 'AdminPassword123!', new_password: 'NewAdminPassword456!' },
+      });
+      assert.equal(pwChange.res.status, 200);
+      assert.equal((await jsonRequest(app, '/api/auth/me', { token: token1 })).res.status, 200);
+      assert.equal((await jsonRequest(app, '/api/auth/me', { token: token2 })).res.status, 401);
+
+      // TOTP setup returns 409 once TOTP is already enabled
+      const setup = await jsonRequest(app, '/api/auth/totp/setup', {
+        method: 'POST',
+        token: token1,
+      });
+      const { secret } = setup.data as { secret: string };
+      const verify = await jsonRequest(app, '/api/auth/totp/verify', {
+        method: 'POST',
+        token: token1,
+        body: { code: generateTotpCode(secret) },
+      });
+      assert.equal(verify.res.status, 200);
+
+      const setupAgain = await jsonRequest(app, '/api/auth/totp/setup', {
+        method: 'POST',
+        token: token1,
+      });
+      assert.equal(setupAgain.res.status, 409);
+
+      // wol-scoped token cannot hit container/tintero/audit endpoints
+      const wolTokenRes = await jsonRequest(app, '/api/tokens', {
+        method: 'POST',
+        token: token1,
+        body: { name: 'iPhone WoL', scope: 'wol' },
+      });
+      const wolToken = (wolTokenRes.data as { token: string }).token;
+      assert.equal(
+        (
+          await jsonRequest(app, '/api/control/containers/nginx/restart', {
+            method: 'POST',
+            token: wolToken,
+          })
+        ).res.status,
+        403
+      );
+      assert.equal(
+        (
+          await jsonRequest(app, '/api/control/tintero/start', {
+            method: 'POST',
+            token: wolToken,
+          })
+        ).res.status,
+        403
+      );
+      assert.equal(
+        (await jsonRequest(app, '/api/control/audit', { token: wolToken })).res.status,
+        403
+      );
+
+      // Strict month validation on subscriptions calendar & summary
+      assert.equal(
+        (await jsonRequest(app, '/api/subscriptions/calendar?month=2026-13', { token: token1 }))
+          .res.status,
+        400
+      );
+      assert.equal(
+        (await jsonRequest(app, '/api/subscriptions/summary?month=2026-00', { token: token1 }))
+          .res.status,
+        400
+      );
+
+      // LoginRateLimiter bounds memory and blocks spoofed-IP brute force per username
+      const limiter = new LoginRateLimiter({ maxEntries: 50 });
+      const t0 = Date.now();
+      for (let i = 0; i < 80; i++) {
+        limiter.recordFailure(`10.0.0.${i}`, `user${i}`, t0);
+      }
+      assert.ok(limiter.size <= 50);
+
+      for (let i = 0; i < 6; i++) {
+        limiter.recordFailure(`192.168.1.${i}`, 'victim', t0);
+      }
+      assert.equal(limiter.check('192.168.99.99', 'victim', t0).allowed, false);
+
+      // Legacy DB migration adds 'expense' scope to existing api_tokens table
+      const tmpDir = mkdtempSync(path.join(tmpdir(), 'kairos-mig-'));
+      const legacyDbPath = path.join(tmpDir, 'legacy.sqlite');
+      try {
+        const rawDb = new DatabaseSync(legacyDbPath);
+        rawDb.exec(`
+          CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'admin',
+            ai_daily_limit INTEGER NOT NULL DEFAULT 25,
+            totp_secret TEXT,
+            totp_enabled INTEGER NOT NULL DEFAULT 0,
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+          );
+          CREATE TABLE api_tokens (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            scope TEXT NOT NULL CHECK (scope IN ('feed', 'mcp', 'wol', 'full')),
+            prefix TEXT NOT NULL,
+            token_hash TEXT NOT NULL UNIQUE,
+            last_used_at TEXT,
+            created_at TEXT NOT NULL
+          );
+          INSERT INTO users (id, username, password_hash, role, created_at) VALUES (1, 'admin', 'x:y', 'admin', '2026-01-01');
+        `);
+        rawDb.close();
+
+        const migrated = createDatabase(legacyDbPath);
+        migrated
+          .prepare(
+            `INSERT INTO api_tokens (user_id, name, scope, prefix, token_hash, created_at)
+             VALUES (1, 'Apple Pay', 'expense', 'krs_expense_12', 'hash123', '2026-05-01')`
+          )
+          .run();
+        const row = migrated
+          .prepare("SELECT scope FROM api_tokens WHERE token_hash = 'hash123'")
+          .get() as { scope: string };
+        assert.equal(row.scope, 'expense');
+        migrated.close();
+      } finally {
+        rmSync(tmpDir, { recursive: true, force: true });
+      }
+    } finally {
+      db.close();
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevCookieSecure === undefined) delete process.env.COOKIE_SECURE;
+      else process.env.COOKIE_SECURE = prevCookieSecure;
     }
   });
 });

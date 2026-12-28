@@ -30,14 +30,13 @@ function currentMonthYm(now = new Date()): string {
   return `${y}-${m}`;
 }
 
+const MONTH_YM_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
 function parseMonthParam(monthParam?: string): { ym: string; year: number; month: number } | null {
-  const ym = monthParam || currentMonthYm();
-  const match = /^(\d{4})-(\d{2})$/.exec(ym);
-  if (!match) return null;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  if (month < 1 || month > 12) return null;
-  return { ym, year, month };
+  const ym = monthParam === undefined || monthParam === '' ? currentMonthYm() : monthParam;
+  if (!MONTH_YM_RE.test(ym)) return null;
+  const [yearStr, monthStr] = ym.split('-');
+  return { ym, year: Number(yearStr), month: Number(monthStr) };
 }
 
 function normalizeDateYmd(raw?: string): string {

@@ -45,19 +45,31 @@ export function generateOpaqueToken(prefix = 'krs'): string {
   return `${prefix}_${randomBytes(32).toString('hex')}`;
 }
 
+function isCookieSecure(): boolean {
+  const raw = process.env.COOKIE_SECURE;
+  if (raw !== undefined && raw !== '') {
+    return raw.toLowerCase() === 'true' || raw === '1';
+  }
+  return process.env.NODE_ENV === 'production';
+}
+
 export function setSessionCookie(c: Context, token: string): void {
-  const isProd = process.env.NODE_ENV === 'production';
   setCookie(c, SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'Lax',
-    secure: isProd,
+    secure: isCookieSecure(),
     path: '/',
     maxAge: Math.floor(SESSION_TTL_MS / 1000),
   });
 }
 
 export function clearSessionCookie(c: Context): void {
-  deleteCookie(c, SESSION_COOKIE_NAME, { path: '/' });
+  deleteCookie(c, SESSION_COOKIE_NAME, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'Lax',
+    secure: isCookieSecure(),
+  });
 }
 
 interface RateLimitEntry {
@@ -68,13 +80,47 @@ interface RateLimitEntry {
 
 export class LoginRateLimiter {
   private entries = new Map<string, RateLimitEntry>();
+  private readonly maxEntries: number;
+  private readonly windowMs: number;
+  private lastCleanupAt = 0;
+
+  constructor(options: { maxEntries?: number; windowMs?: number } = {}) {
+    this.maxEntries = options.maxEntries ?? 5000;
+    this.windowMs = options.windowMs ?? 15 * 60_000;
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
 
   private key(ip: string, username: string): string {
     return `${ip}::${username.toLowerCase()}`;
   }
 
-  check(ip: string, username: string, now = Date.now()): { allowed: boolean; retryAfterSec: number } {
-    const k = this.key(ip, username);
+  private userKey(username: string): string {
+    return `user::${username.toLowerCase()}`;
+  }
+
+  private prune(now: number, force = false): void {
+    if (!force && this.entries.size < this.maxEntries && now - this.lastCleanupAt < 60_000) {
+      return;
+    }
+    this.lastCleanupAt = now;
+
+    for (const [k, entry] of this.entries) {
+      if (entry.blockedUntil <= now && now - entry.lastAttempt >= this.windowMs) {
+        this.entries.delete(k);
+      }
+    }
+
+    while (this.entries.size >= this.maxEntries) {
+      const oldestKey = this.entries.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.entries.delete(oldestKey);
+    }
+  }
+
+  private checkKey(k: string, now: number): { allowed: boolean; retryAfterSec: number } {
     const entry = this.entries.get(k);
     if (!entry) return { allowed: true, retryAfterSec: 0 };
     if (entry.blockedUntil > now) {
@@ -83,32 +129,67 @@ export class LoginRateLimiter {
         retryAfterSec: Math.ceil((entry.blockedUntil - now) / 1000),
       };
     }
+    if (now - entry.lastAttempt >= this.windowMs) {
+      this.entries.delete(k);
+    }
     return { allowed: true, retryAfterSec: 0 };
   }
 
-  recordFailure(ip: string, username: string, now = Date.now()): void {
-    const k = this.key(ip, username);
+  private recordKeyFailure(k: string, threshold: number, now: number): void {
     const prev = this.entries.get(k);
-    const failures = prev && now - prev.lastAttempt < 15 * 60_000 ? prev.failures + 1 : 1;
-    // Progressive backoff after 3 failures: 2s, 4s, 8s, 16s... capped at 300s
+    const failures = prev && now - prev.lastAttempt < this.windowMs ? prev.failures + 1 : 1;
     let blockedUntil = 0;
-    if (failures >= 3) {
-      const delaySec = Math.min(300, Math.pow(2, failures - 2));
+    if (failures >= threshold) {
+      const delaySec = Math.min(300, Math.pow(2, failures - threshold + 1));
       blockedUntil = now + delaySec * 1000;
+    }
+    if (prev) {
+      this.entries.delete(k);
+    } else if (this.entries.size >= this.maxEntries) {
+      this.prune(now, true);
     }
     this.entries.set(k, { failures, blockedUntil, lastAttempt: now });
   }
 
+  check(ip: string, username: string, now = Date.now()): { allowed: boolean; retryAfterSec: number } {
+    this.prune(now);
+    const byIp = this.checkKey(this.key(ip, username), now);
+    const byUser = this.checkKey(this.userKey(username), now);
+    if (!byIp.allowed || !byUser.allowed) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(byIp.retryAfterSec, byUser.retryAfterSec),
+      };
+    }
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  recordFailure(ip: string, username: string, now = Date.now()): void {
+    // Progressive backoff: 3 failures per IP+username, 6 failures per username across any IP
+    this.recordKeyFailure(this.key(ip, username), 3, now);
+    this.recordKeyFailure(this.userKey(username), 6, now);
+  }
+
   recordSuccess(ip: string, username: string): void {
     this.entries.delete(this.key(ip, username));
+    this.entries.delete(this.userKey(username));
   }
 }
 
 export function getClientIp(c: Context): string {
-  const xff = c.req.header('x-forwarded-for');
-  if (xff) return xff.split(',')[0]?.trim() || 'unknown';
+  const cfIp = c.req.header('cf-connecting-ip');
+  if (cfIp && cfIp.trim()) return cfIp.trim();
   const xri = c.req.header('x-real-ip');
-  if (xri) return xri.trim();
+  if (xri && xri.trim()) return xri.trim();
+  const xff = c.req.header('x-forwarded-for');
+  if (xff) {
+    const parts = xff
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    const rightmost = parts[parts.length - 1];
+    if (rightmost) return rightmost;
+  }
   return 'local';
 }
 

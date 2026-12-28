@@ -25,10 +25,11 @@ import {
   GlassSegmentedControl,
   GlassSheetModal,
 } from '../components/Glass';
-import { BrandIcon } from '../components/BrandIcon';
+import { BrandIcon, resolveBrandMeta } from '../components/BrandIcon';
 import type {
   BillingCycle,
   CalendarDayBucket,
+  QuickExpense,
   Subscription,
   SubscriptionCalendarResponse,
 } from '../types';
@@ -38,6 +39,51 @@ interface SubscriptionsScreenProps {
   topInset?: number;
   bottomInset?: number;
 }
+
+type AddModalTab = 'expense' | 'subscription';
+
+interface SubscriptionPreset {
+  name: string;
+  domain: string;
+  color: string;
+  price: string;
+  category: string;
+}
+
+const SUBSCRIPTION_PRESETS: SubscriptionPreset[] = [
+  { name: 'Netflix', domain: 'netflix.com', color: '#E50914', price: '12,99', category: 'Media' },
+  { name: 'Spotify', domain: 'spotify.com', color: '#1DB954', price: '10,99', category: 'Música' },
+  { name: 'iCloud+', domain: 'icloud.com', color: '#0A84FF', price: '2,99', category: 'Cloud' },
+  { name: 'YouTube', domain: 'youtube.com', color: '#FF0000', price: '13,99', category: 'Media' },
+  { name: 'ChatGPT', domain: 'openai.com', color: '#10A37F', price: '22,00', category: 'IA' },
+  { name: 'Claude', domain: 'claude.ai', color: '#D97757', price: '20,00', category: 'IA' },
+  { name: 'Amazon Prime', domain: 'primevideo.com', color: '#00A8E1', price: '4,99', category: 'Media' },
+  { name: 'Disney+', domain: 'disneyplus.com', color: '#113CCF', price: '8,99', category: 'Media' },
+  { name: 'Gym', domain: '', color: '#FE8019', price: '29,99', category: 'Salud' },
+];
+
+interface ExpenseQuickChip {
+  label: string;
+  category: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  presetMerchant?: string;
+  presetAmount?: string;
+}
+
+const EXPENSE_QUICK_CHIPS: ExpenseQuickChip[] = [
+  {
+    label: 'Café 2€',
+    category: 'Café',
+    icon: 'cafe-outline',
+    presetMerchant: 'Café',
+    presetAmount: '2,00',
+  },
+  { label: 'Supermercado', category: 'Supermercado', icon: 'cart-outline' },
+  { label: 'Comida', category: 'Comida', icon: 'restaurant-outline' },
+  { label: 'Transporte', category: 'Transporte', icon: 'train-outline' },
+  { label: 'Ocio', category: 'Ocio', icon: 'ticket-outline' },
+  { label: 'Compras', category: 'Compras', icon: 'bag-handle-outline' },
+];
 
 const WEEKDAYS_ES = ['L', 'M', 'X', 'J', 'V', 'S', 'D'] as const;
 
@@ -77,6 +123,13 @@ function formatMonth(date: Date): string {
   return `${y}-${m}`;
 }
 
+function formatYMD(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 function parseYM(ym: string): { year: number; monthIndex: number } {
   const [y, m] = ym.split('-').map(Number);
   return { year: y || new Date().getFullYear(), monthIndex: (m || 1) - 1 };
@@ -95,6 +148,13 @@ function monthOnlyEs(ym: string): string {
 function shortDayMonthEs(ym: string, day: number): string {
   const { monthIndex } = parseYM(ym);
   return `${day} ${MONTHS_ES_SHORT[monthIndex] ?? ''}`;
+}
+
+function shortDateStrEs(ymd: string): string {
+  const parts = ymd.split('-').map(Number);
+  if (parts.length !== 3) return ymd;
+  const [, m, d] = parts;
+  return `${d} ${MONTHS_ES_SHORT[(m || 1) - 1] ?? ''}`;
 }
 
 function shiftMonth(ym: string, delta: number): string {
@@ -152,7 +212,6 @@ function SpiralBindingHeader({ isDark }: { isDark: boolean }) {
           const cx = startX + idx * step;
           return (
             <G key={idx}>
-              {/* Punch hole on the card */}
               <Circle
                 cx={cx}
                 cy={27}
@@ -168,7 +227,6 @@ function SpiralBindingHeader({ isDark }: { isDark: boolean }) {
                 stroke={isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.18)'}
                 strokeWidth={0.8}
               />
-              {/* Metallic silver loop */}
               <Rect
                 x={cx - 3.6}
                 y={2}
@@ -179,7 +237,6 @@ function SpiralBindingHeader({ isDark }: { isDark: boolean }) {
                 stroke={isDark ? 'rgba(255,255,255,0.35)' : 'rgba(71,85,105,0.42)'}
                 strokeWidth={0.7}
               />
-              {/* Specular highlight line on loop */}
               <Rect
                 x={cx - 1.4}
                 y={4.5}
@@ -209,6 +266,8 @@ export function SubscriptionsScreen({
   const [month, setMonth] = useState(() => currentMonthStr);
   const [calendar, setCalendar] = useState<SubscriptionCalendarResponse | null>(null);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [expenses, setExpenses] = useState<QuickExpense[]>([]);
+  const [expensesTotal, setExpensesTotal] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [offline, setOffline] = useState(false);
@@ -216,19 +275,29 @@ export function SubscriptionsScreen({
 
   const [selectedDay, setSelectedDay] = useState<CalendarDayBucket | null>(null);
   const [formOpen, setFormOpen] = useState(false);
+  const [modalTab, setModalTab] = useState<AddModalTab>('expense');
   const [editingSubId, setEditingSubId] = useState<number | null>(null);
 
-  // Create / Edit form state
+  // Create / Edit Subscription form state
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [cycle, setCycle] = useState<BillingCycle>('monthly');
   const [billingDay, setBillingDay] = useState(String(today.getDate()));
   const [category, setCategory] = useState('');
   const [domain, setDomain] = useState('');
+  const [brandColor, setBrandColor] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  // Quick 180ms page-flip animation
+  // Quick Expense form state
+  const [quickText, setQuickText] = useState('');
+  const [expMerchant, setExpMerchant] = useState('');
+  const [expAmount, setExpAmount] = useState('');
+  const [expCategory, setExpCategory] = useState('Otros');
+  const [expDate, setExpDate] = useState(() => formatYMD(today));
+  const [expError, setExpError] = useState<string | null>(null);
+
+  // Quick 200ms page-flip animation
   const pageAnim = useRef(new Animated.Value(1)).current;
   const pageSlide = useRef(new Animated.Value(0)).current;
 
@@ -256,18 +325,35 @@ export function SubscriptionsScreen({
     [pageAnim, pageSlide]
   );
 
-  const openCreateModal = useCallback(
-    (prefillDay?: number) => {
+  const openQuickAddModal = useCallback(
+    (initialTab: AddModalTab = 'expense', prefillDay?: number) => {
+      const { year, monthIndex } = parseYM(month);
+      const maxDay = new Date(year, monthIndex + 1, 0).getDate();
+      const targetDay = Math.min(prefillDay ?? today.getDate(), maxDay);
+      const ymd = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(
+        targetDay
+      ).padStart(2, '0')}`;
+
       setEditingSubId(null);
+      setModalTab(initialTab);
+      // Reset subscription fields
       setName('');
       setAmount('');
       setCycle('monthly');
       setBillingDay(String(prefillDay ?? today.getDate()));
       setCategory('');
       setDomain('');
+      setBrandColor(undefined);
+      // Reset quick expense fields
+      setQuickText('');
+      setExpMerchant('');
+      setExpAmount('');
+      setExpCategory('Otros');
+      setExpDate(prefillDay ? ymd : formatYMD(today));
+      setExpError(null);
       setFormOpen(true);
     },
-    [today]
+    [month, today]
   );
 
   const openEditModal = useCallback(
@@ -275,12 +361,14 @@ export function SubscriptionsScreen({
       const full = subscriptions.find((s) => s.id === itemId);
       if (full) {
         setEditingSubId(full.id);
+        setModalTab('subscription');
         setName(full.name);
         setAmount(String(full.amount_original).replace('.', ','));
         setCycle(full.billing_cycle);
         setBillingDay(String(full.billing_day));
         setCategory(full.category ?? '');
         setDomain(full.domain ?? '');
+        setBrandColor(full.color ?? undefined);
         setSelectedDay(null);
         setFormOpen(true);
       }
@@ -292,9 +380,9 @@ export function SubscriptionsScreen({
   useEffect(() => {
     if (quickAddSignal > lastQuickAddRef.current) {
       lastQuickAddRef.current = quickAddSignal;
-      openCreateModal();
+      openQuickAddModal('expense');
     }
-  }, [quickAddSignal, openCreateModal]);
+  }, [quickAddSignal, openQuickAddModal]);
 
   const loadData = useCallback(async (targetMonth: string, isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -302,9 +390,10 @@ export function SubscriptionsScreen({
     setError(null);
     let hasCached = false;
     if (!isRefresh) {
-      const [cachedCal, cachedSubs] = await Promise.all([
+      const [cachedCal, cachedSubs, cachedExps] = await Promise.all([
         cache.getCalendar(targetMonth),
         cache.getSubscriptions(),
+        cache.getExpenses(targetMonth),
       ]);
       if (cachedCal) {
         setCalendar(cachedCal);
@@ -314,15 +403,25 @@ export function SubscriptionsScreen({
         setSubscriptions(cachedSubs);
         hasCached = true;
       }
+      if (cachedExps) {
+        setExpenses(cachedExps.expenses);
+        setExpensesTotal(cachedExps.total_eur);
+      }
       if (hasCached) setLoading(false);
     }
     try {
-      const [cal, subs] = await Promise.all([
+      const [cal, subs, expRes] = await Promise.all([
         api.getCalendar(targetMonth),
         api.getSubscriptions(),
+        api.listExpenses(targetMonth).catch(() => null),
       ]);
       setCalendar(cal);
       setSubscriptions(subs);
+      if (expRes) {
+        setExpenses(expRes.expenses);
+        setExpensesTotal(expRes.total_eur);
+        cache.setExpenses(targetMonth, expRes).catch(() => {});
+      }
       setOffline(false);
       cache.setCalendar(targetMonth, cal).catch(() => {});
       cache.setSubscriptions(subs).catch(() => {});
@@ -343,6 +442,20 @@ export function SubscriptionsScreen({
 
   const isCurrentMonth = month === currentMonthStr;
   const todayDayNum = today.getDate();
+
+  // Map quick expenses by day number within the currently selected month
+  const expensesByDay = useMemo(() => {
+    const map = new Map<number, QuickExpense[]>();
+    for (const exp of expenses) {
+      if (!exp.expense_date.startsWith(month)) continue;
+      const dayNum = Number(exp.expense_date.slice(8, 10));
+      if (!dayNum || Number.isNaN(dayNum)) continue;
+      const arr = map.get(dayNum) ?? [];
+      arr.push(exp);
+      map.set(dayNum, arr);
+    }
+    return map;
+  }, [expenses, month]);
 
   // Build Monday-first 7-column calendar rows
   const calendarRows = useMemo(() => {
@@ -406,7 +519,105 @@ export function SubscriptionsScreen({
   const showAvgPill =
     monthlyAvg > 0 && Math.abs(monthlyAvg - heroAmount) > 0.01;
 
-  async function handleSave() {
+  const selectedDayExpenses = useMemo(
+    () => (selectedDay ? expensesByDay.get(selectedDay.day) ?? [] : []),
+    [selectedDay, expensesByDay]
+  );
+
+  const selectedDayTotalEur = useMemo(() => {
+    if (!selectedDay) return 0;
+    const expSum = selectedDayExpenses.reduce((acc, e) => acc + e.amount_eur, 0);
+    return selectedDay.total_eur + expSum;
+  }, [selectedDay, selectedDayExpenses]);
+
+  const applyPreset = (preset: SubscriptionPreset) => {
+    Haptics.selectionAsync().catch(() => {});
+    setName(preset.name);
+    setDomain(preset.domain);
+    setBrandColor(preset.color);
+    setAmount(preset.price);
+    setCategory(preset.category);
+  };
+
+  const applyExpenseChip = (chip: ExpenseQuickChip) => {
+    Haptics.selectionAsync().catch(() => {});
+    setExpCategory(chip.category);
+    setExpError(null);
+    if (chip.presetMerchant && chip.presetAmount) {
+      setExpMerchant(chip.presetMerchant);
+      setExpAmount(chip.presetAmount);
+      setQuickText(`${chip.presetMerchant} ${chip.presetAmount}`);
+    }
+  };
+
+  async function handleSaveQuickText() {
+    const trimmed = quickText.trim();
+    if (!trimmed || saving) return;
+    setSaving(true);
+    setExpError(null);
+    try {
+      await api.createQuickExpense({
+        text: trimmed,
+        category: expCategory !== 'Otros' ? expCategory : undefined,
+        expense_date: expDate,
+        source: 'manual',
+      });
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setFormOpen(false);
+      await loadData(month, true);
+    } catch (err) {
+      setExpError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo reconocer el importe. Ejemplo: "Mercadona 23,40".'
+      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveStructuredExpense() {
+    if (saving) return;
+    setExpError(null);
+
+    // If user typed in natural text box and left structured empty, submit natural text!
+    if (!expMerchant.trim() && !expAmount.trim() && quickText.trim()) {
+      await handleSaveQuickText();
+      return;
+    }
+
+    const parsedAmount = Number(expAmount.replace(',', '.').replace(/[^\d.]/g, ''));
+    if (!expMerchant.trim() || Number.isNaN(parsedAmount) || parsedAmount <= 0) {
+      setExpError('Indica un comercio y un importe válido (ej. 14,50).');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await api.createQuickExpense({
+        merchant: expMerchant.trim(),
+        amount: parsedAmount,
+        currency: 'EUR',
+        category: expCategory || 'Otros',
+        expense_date: expDate,
+        source: 'manual',
+      });
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setFormOpen(false);
+      await loadData(month, true);
+    } catch (err) {
+      setExpError(
+        err instanceof Error ? err.message : 'Error al guardar el gasto rápido.'
+      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveSubscription() {
     const parsedAmount = Number(amount.replace(',', '.'));
     const parsedDay = Math.min(31, Math.max(1, Number(billingDay) || 1));
     if (!name.trim() || Number.isNaN(parsedAmount) || parsedAmount <= 0) {
@@ -422,6 +633,8 @@ export function SubscriptionsScreen({
         clampedDay
       ).padStart(2, '0')}`;
 
+      const resolved = resolveBrandMeta(name.trim(), domain.trim() || null, brandColor);
+
       const payload = {
         name: name.trim(),
         amount_original: parsedAmount,
@@ -430,7 +643,8 @@ export function SubscriptionsScreen({
         billing_day: parsedDay,
         next_charge_date: nextDate,
         category: category.trim() || undefined,
-        domain: domain.trim() || undefined,
+        domain: domain.trim() || resolved.domain || undefined,
+        color: brandColor || resolved.color || undefined,
       };
 
       if (editingSubId !== null) {
@@ -449,7 +663,7 @@ export function SubscriptionsScreen({
     }
   }
 
-  function confirmDelete(subId: number, subName: string) {
+  function confirmDeleteSubscription(subId: number, subName: string) {
     Alert.alert(
       'Eliminar suscripción',
       `¿Seguro que quieres eliminar "${subName}"?`,
@@ -475,6 +689,46 @@ export function SubscriptionsScreen({
               );
             } finally {
               setDeleting(false);
+            }
+          },
+        },
+      ]
+    );
+  }
+
+  function confirmDeleteExpense(exp: QuickExpense) {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    Alert.alert(
+      'Eliminar gasto rápido',
+      `¿Eliminar "${exp.merchant}" (${formatEurEs(exp.amount_eur)})?`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Eliminar',
+          style: 'destructive',
+          onPress: async () => {
+            const backup = expenses;
+            const next = expenses.filter((e) => e.id !== exp.id);
+            setExpenses(next);
+            setExpensesTotal(next.reduce((sum, e) => sum + e.amount_eur, 0));
+            try {
+              await api.deleteExpense(exp.id);
+              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+                () => {}
+              );
+              cache
+                .setExpenses(month, {
+                  month,
+                  total_eur: next.reduce((sum, e) => sum + e.amount_eur, 0),
+                  expenses: next,
+                })
+                .catch(() => {});
+            } catch {
+              setExpenses(backup);
+              setExpensesTotal(backup.reduce((sum, e) => sum + e.amount_eur, 0));
+              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
+                () => {}
+              );
             }
           },
         },
@@ -538,23 +792,40 @@ export function SubscriptionsScreen({
               ? 'Restante este mes'
               : `A pagar en ${monthOnlyEs(month)}`}
           </Text>
-          {showAvgPill ? (
-            <View
-              style={[
-                styles.avgPill,
-                {
-                  backgroundColor: theme.isDark
-                    ? 'rgba(255, 255, 255, 0.08)'
-                    : 'rgba(255, 255, 255, 0.62)',
-                  borderColor: theme.glassBorderSubtle,
-                },
-              ]}
-            >
-              <Text style={[styles.avgPillText, { color: theme.textSecondary }]}>
-                Media: {formatEurEs(monthlyAvg)}/mes
-              </Text>
-            </View>
-          ) : null}
+          <View style={styles.heroPillsRow}>
+            {showAvgPill ? (
+              <View
+                style={[
+                  styles.avgPill,
+                  {
+                    backgroundColor: theme.isDark
+                      ? 'rgba(255, 255, 255, 0.08)'
+                      : 'rgba(255, 255, 255, 0.72)',
+                    borderColor: theme.glassBorderSubtle,
+                  },
+                ]}
+              >
+                <Text style={[styles.avgPillText, { color: theme.textSecondary }]}>
+                  Media: {formatEurEs(monthlyAvg)}/mes
+                </Text>
+              </View>
+            ) : null}
+            {expensesTotal > 0 ? (
+              <View
+                style={[
+                  styles.avgPill,
+                  {
+                    backgroundColor: theme.accentSoft,
+                    borderColor: theme.accentBorder,
+                  },
+                ]}
+              >
+                <Text style={[styles.avgPillText, { color: theme.accent }]}>
+                  Gastos: {formatEurEs(expensesTotal)}
+                </Text>
+              </View>
+            ) : null}
+          </View>
         </View>
 
         {error ? (
@@ -567,10 +838,8 @@ export function SubscriptionsScreen({
 
         {/* 2. Spiral-Bound Desk Calendar Card */}
         <View style={styles.deskCalendarOuter}>
-          {/* 9 Metallic Silver Spiral Rings along top edge */}
           <SpiralBindingHeader isDark={theme.isDark} />
 
-          {/* Main Calendar Card */}
           <View
             style={[
               styles.calendarCard,
@@ -638,7 +907,7 @@ export function SubscriptionsScreen({
               </View>
             </View>
 
-            {/* Weekday headers (Monday-first Spanish) */}
+            {/* Weekday headers */}
             <View style={styles.weekdayRow}>
               {WEEKDAYS_ES.map((wd) => (
                 <Text
@@ -680,16 +949,18 @@ export function SubscriptionsScreen({
                       const isToday =
                         isCurrentMonth && bucket.day === todayDayNum;
                       const count = bucket.items.length;
+                      const dayExps = expensesByDay.get(bucket.day) ?? [];
+                      const hasExpenses = dayExps.length > 0;
 
                       return (
                         <Pressable
                           key={`day-${bucket.day}`}
                           onPress={() => {
                             Haptics.selectionAsync().catch(() => {});
-                            if (count > 0) {
+                            if (count > 0 || hasExpenses) {
                               setSelectedDay(bucket);
                             } else {
-                              openCreateModal(bucket.day);
+                              openQuickAddModal('expense', bucket.day);
                             }
                           }}
                           style={({ pressed }) => [
@@ -698,27 +969,37 @@ export function SubscriptionsScreen({
                           ]}
                         >
                           {count === 0 ? (
-                            <View
-                              style={[
-                                styles.dayNumWrap,
-                                isToday && {
-                                  backgroundColor: todayCircleBg,
-                                },
-                              ]}
-                            >
-                              <Text
+                            <View style={styles.emptyDayInner}>
+                              <View
                                 style={[
-                                  styles.dayNumText,
-                                  {
-                                    color: isToday
-                                      ? todayCircleText
-                                      : cardTextPrimary,
-                                    fontWeight: isToday ? '700' : '500',
+                                  styles.dayNumWrap,
+                                  isToday && {
+                                    backgroundColor: todayCircleBg,
                                   },
                                 ]}
                               >
-                                {bucket.day}
-                              </Text>
+                                <Text
+                                  style={[
+                                    styles.dayNumText,
+                                    {
+                                      color: isToday
+                                        ? todayCircleText
+                                        : cardTextPrimary,
+                                      fontWeight: isToday ? '700' : '500',
+                                    },
+                                  ]}
+                                >
+                                  {bucket.day}
+                                </Text>
+                              </View>
+                              {hasExpenses && (
+                                <View
+                                  style={[
+                                    styles.expenseDot,
+                                    { backgroundColor: theme.accent },
+                                  ]}
+                                />
+                              )}
                             </View>
                           ) : count === 1 ? (
                             <View style={styles.singleSubCell}>
@@ -763,6 +1044,17 @@ export function SubscriptionsScreen({
                                   {bucket.day}
                                 </Text>
                               </View>
+                              {hasExpenses && (
+                                <View
+                                  style={[
+                                    styles.expenseCornerDot,
+                                    {
+                                      backgroundColor: theme.accent,
+                                      borderColor: cardSurfaceBg,
+                                    },
+                                  ]}
+                                />
+                              )}
                             </View>
                           ) : (
                             <View style={styles.multiSubCell}>
@@ -786,19 +1078,29 @@ export function SubscriptionsScreen({
                                   ]}
                                 />
                               </View>
-                              <Text
-                                style={[
-                                  styles.multiDayNum,
-                                  {
-                                    color: isToday
-                                      ? theme.accent
-                                      : cardTextMuted,
-                                    fontWeight: isToday ? '700' : '600',
-                                  },
-                                ]}
-                              >
-                                {bucket.day}
-                              </Text>
+                              <View style={styles.multiDayFooter}>
+                                <Text
+                                  style={[
+                                    styles.multiDayNum,
+                                    {
+                                      color: isToday
+                                        ? theme.accent
+                                        : cardTextMuted,
+                                      fontWeight: isToday ? '700' : '600',
+                                    },
+                                  ]}
+                                >
+                                  {bucket.day}
+                                </Text>
+                                {hasExpenses && (
+                                  <View
+                                    style={[
+                                      styles.expenseDotInline,
+                                      { backgroundColor: theme.accent },
+                                    ]}
+                                  />
+                                )}
+                              </View>
                             </View>
                           )}
                         </Pressable>
@@ -810,7 +1112,7 @@ export function SubscriptionsScreen({
             )}
           </View>
 
-          {/* Stacked Paper Pad Effect (2 subtle offset layers underneath) */}
+          {/* Stacked Paper Pad Effect */}
           <View
             style={[
               styles.stackLayer1,
@@ -840,7 +1142,7 @@ export function SubscriptionsScreen({
             <Pressable
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                openCreateModal();
+                openQuickAddModal('subscription');
               }}
               hitSlop={8}
               style={({ pressed }) => [
@@ -854,7 +1156,7 @@ export function SubscriptionsScreen({
                 },
               ]}
             >
-              <Ionicons name="add" size={15} color={theme.text} />
+              <Ionicons name="add" size={15} color={theme.accent} />
               <Text style={[styles.addChipText, { color: theme.text }]}>
                 Añadir
               </Text>
@@ -866,9 +1168,7 @@ export function SubscriptionsScreen({
               style={[
                 styles.emptyUpcomingPill,
                 {
-                  backgroundColor: theme.isDark
-                    ? 'rgba(28, 34, 52, 0.62)'
-                    : 'rgba(255, 255, 255, 0.78)',
+                  backgroundColor: theme.glassFill,
                   borderColor: cardBorderColor,
                 },
               ]}
@@ -943,88 +1243,299 @@ export function SubscriptionsScreen({
             </View>
           )}
         </View>
+
+        {/* 4. "Gastos rápidos del mes" Section */}
+        <View style={styles.upcomingSection}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.expenseHeaderLeft}>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                Gastos rápidos del mes
+              </Text>
+              <View
+                style={[
+                  styles.expenseTotalBadge,
+                  {
+                    backgroundColor: theme.accentSoft,
+                    borderColor: theme.accentBorder,
+                  },
+                ]}
+              >
+                <Text
+                  style={[styles.expenseTotalText, { color: theme.accent }]}
+                >
+                  {formatEurEs(expensesTotal)}
+                </Text>
+              </View>
+            </View>
+            <Pressable
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                openQuickAddModal('expense');
+              }}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.addChip,
+                {
+                  backgroundColor: theme.accent,
+                  borderColor: theme.accent,
+                  opacity: pressed ? 0.8 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="flash" size={13} color={theme.accentText} />
+              <Text style={[styles.addChipText, { color: theme.accentText }]}>
+                Gasto
+              </Text>
+            </Pressable>
+          </View>
+
+          {expenses.length === 0 ? (
+            <Pressable
+              onPress={() => openQuickAddModal('expense')}
+              style={({ pressed }) => [
+                styles.emptyUpcomingPill,
+                {
+                  backgroundColor: theme.glassFill,
+                  borderColor: cardBorderColor,
+                  opacity: pressed ? 0.78 : 1,
+                },
+              ]}
+            >
+              <Text
+                style={[styles.emptyUpcomingText, { color: theme.textSecondary }]}
+              >
+                Sin gastos rápidos en {monthOnlyEs(month)} · Toca para añadir
+              </Text>
+            </Pressable>
+          ) : (
+            <View
+              style={[
+                styles.upcomingCard,
+                {
+                  backgroundColor: cardSurfaceBg,
+                  borderColor: cardBorderColor,
+                  shadowColor: theme.isDark ? '#00040D' : '#0F172A',
+                },
+              ]}
+            >
+              {expenses.slice(0, 15).map((exp, idx, list) => {
+                const isLast = idx === list.length - 1;
+                return (
+                  <View
+                    key={exp.id}
+                    style={[
+                      styles.upcomingRow,
+                      !isLast && {
+                        borderBottomWidth: StyleSheet.hairlineWidth,
+                        borderBottomColor: theme.separator,
+                      },
+                    ]}
+                  >
+                    <BrandIcon
+                      name={exp.merchant || exp.category}
+                      size={36}
+                      borderRadius={10}
+                    />
+                    <View style={styles.upcomingInfo}>
+                      <View style={styles.expenseNameRow}>
+                        <Text
+                          style={[styles.upcomingName, { color: cardTextPrimary }]}
+                          numberOfLines={1}
+                        >
+                          {exp.merchant}
+                        </Text>
+                        {exp.source === 'apple_pay' && (
+                          <View
+                            style={[
+                              styles.sourceTag,
+                              { backgroundColor: theme.glassFillSubtle },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.sourceTagText,
+                                { color: theme.textSecondary },
+                              ]}
+                            >
+                              Pay
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text
+                        style={[styles.upcomingDate, { color: cardTextMuted }]}
+                        numberOfLines={1}
+                      >
+                        {exp.category} · {shortDateStrEs(exp.expense_date)}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[styles.upcomingAmount, { color: cardTextPrimary }]}
+                    >
+                      {formatEurEs(exp.amount_eur)}
+                    </Text>
+                    <Pressable
+                      onPress={() => confirmDeleteExpense(exp)}
+                      hitSlop={8}
+                      style={({ pressed }) => [
+                        styles.deleteIconBtn,
+                        pressed && { opacity: 0.6 },
+                      ]}
+                      accessibilityLabel={`Eliminar gasto ${exp.merchant}`}
+                    >
+                      <Ionicons
+                        name="trash-outline"
+                        size={17}
+                        color={theme.textTertiary}
+                      />
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </View>
       </ScrollView>
 
-      {/* Day Breakdown Sheet */}
+      {/* Day Breakdown Sheet (Subscriptions + Quick Expenses) */}
       <GlassSheetModal
         visible={selectedDay !== null}
         onClose={() => setSelectedDay(null)}
         title={
-          selectedDay
-            ? `${selectedDay.day} de ${monthOnlyEs(month)}`
-            : ''
+          selectedDay ? `${selectedDay.day} de ${monthOnlyEs(month)}` : ''
         }
         subtitle={
-          selectedDay
-            ? `Total ${formatEurEs(selectedDay.total_eur)}`
-            : undefined
+          selectedDay ? `Total ${formatEurEs(selectedDayTotalEur)}` : undefined
         }
       >
-        {selectedDay?.items.map((item) => (
-          <View
-            key={item.id}
-            style={[
-              styles.dayItemRow,
-              { borderBottomColor: theme.separator },
-            ]}
-          >
-            <BrandIcon
-              name={item.name}
-              domain={item.domain}
-              color={item.color}
-              size={36}
-              borderRadius={10}
-            />
-            <Pressable
-              style={{ flex: 1 }}
-              onPress={() => openEditModal(item.id)}
-            >
-              <Text style={[styles.dayItemName, { color: theme.text }]}>
-                {item.name}
-              </Text>
-              <Text style={[styles.dayItemMeta, { color: theme.textSecondary }]}>
-                {cycleLabelEs(item.billing_cycle)}
-              </Text>
-            </Pressable>
-            <Text style={[styles.dayItemAmount, { color: theme.text }]}>
-              {formatEurEs(item.amount_eur)}
+        {selectedDay && selectedDay.items.length > 0 && (
+          <View style={styles.sheetGroup}>
+            <Text style={[styles.sheetGroupLabel, { color: theme.textTertiary }]}>
+              SUSCRIPCIONES
             </Text>
-            <Pressable
-              onPress={() => openEditModal(item.id)}
-              hitSlop={8}
-              style={styles.sheetActionBtn}
-              accessibilityLabel={`Editar ${item.name}`}
-            >
-              <Ionicons name="pencil-outline" size={18} color={theme.textSecondary} />
-            </Pressable>
-            <Pressable
-              onPress={() => confirmDelete(item.id, item.name)}
-              hitSlop={8}
-              style={styles.sheetActionBtn}
-              accessibilityLabel={`Eliminar ${item.name}`}
-            >
-              <Ionicons name="trash-outline" size={18} color={theme.danger} />
-            </Pressable>
+            {selectedDay.items.map((item) => (
+              <View
+                key={`sub-${item.id}`}
+                style={[
+                  styles.dayItemRow,
+                  { borderBottomColor: theme.separator },
+                ]}
+              >
+                <BrandIcon
+                  name={item.name}
+                  domain={item.domain}
+                  color={item.color}
+                  size={36}
+                  borderRadius={10}
+                />
+                <Pressable
+                  style={{ flex: 1 }}
+                  onPress={() => openEditModal(item.id)}
+                >
+                  <Text style={[styles.dayItemName, { color: theme.text }]}>
+                    {item.name}
+                  </Text>
+                  <Text style={[styles.dayItemMeta, { color: theme.textSecondary }]}>
+                    {cycleLabelEs(item.billing_cycle)}
+                  </Text>
+                </Pressable>
+                <Text style={[styles.dayItemAmount, { color: theme.text }]}>
+                  {formatEurEs(item.amount_eur)}
+                </Text>
+                <Pressable
+                  onPress={() => openEditModal(item.id)}
+                  hitSlop={8}
+                  style={styles.sheetActionBtn}
+                  accessibilityLabel={`Editar ${item.name}`}
+                >
+                  <Ionicons name="pencil-outline" size={18} color={theme.textSecondary} />
+                </Pressable>
+                <Pressable
+                  onPress={() => confirmDeleteSubscription(item.id, item.name)}
+                  hitSlop={8}
+                  style={styles.sheetActionBtn}
+                  accessibilityLabel={`Eliminar ${item.name}`}
+                >
+                  <Ionicons name="trash-outline" size={18} color={theme.danger} />
+                </Pressable>
+              </View>
+            ))}
           </View>
-        ))}
+        )}
+
+        {selectedDayExpenses.length > 0 && (
+          <View style={styles.sheetGroup}>
+            <Text style={[styles.sheetGroupLabel, { color: theme.accent }]}>
+              GASTOS RÁPIDOS
+            </Text>
+            {selectedDayExpenses.map((exp) => (
+              <View
+                key={`exp-${exp.id}`}
+                style={[
+                  styles.dayItemRow,
+                  { borderBottomColor: theme.separator },
+                ]}
+              >
+                <BrandIcon
+                  name={exp.merchant || exp.category}
+                  size={36}
+                  borderRadius={10}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.dayItemName, { color: theme.text }]}>
+                    {exp.merchant}
+                  </Text>
+                  <Text style={[styles.dayItemMeta, { color: theme.textSecondary }]}>
+                    {exp.category}
+                  </Text>
+                </View>
+                <Text style={[styles.dayItemAmount, { color: theme.text }]}>
+                  {formatEurEs(exp.amount_eur)}
+                </Text>
+                <Pressable
+                  onPress={() => confirmDeleteExpense(exp)}
+                  hitSlop={8}
+                  style={styles.sheetActionBtn}
+                  accessibilityLabel={`Eliminar ${exp.merchant}`}
+                >
+                  <Ionicons name="trash-outline" size={18} color={theme.danger} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        )}
 
         {selectedDay ? (
-          <View style={{ marginTop: 8 }}>
+          <View style={styles.daySheetButtons}>
             <GlassButton
-              label={`Añadir otro cargo el día ${selectedDay.day}`}
-              variant="glass"
-              icon="add"
+              label="Gasto rápido"
+              variant="primary"
+              icon="flash"
+              compact
+              style={{ flex: 1 }}
               onPress={() => {
                 const day = selectedDay.day;
                 setSelectedDay(null);
-                openCreateModal(day);
+                openQuickAddModal('expense', day);
+              }}
+            />
+            <GlassButton
+              label="Suscripción"
+              variant="glass"
+              icon="add"
+              compact
+              style={{ flex: 1 }}
+              onPress={() => {
+                const day = selectedDay.day;
+                setSelectedDay(null);
+                openQuickAddModal('subscription', day);
               }}
             />
           </View>
         ) : null}
       </GlassSheetModal>
 
-      {/* Create / Edit Subscription Sheet */}
+      {/* Unified Quick-Add / Edit Sheet */}
       <GlassSheetModal
         visible={formOpen}
         onClose={() => {
@@ -1032,154 +1543,426 @@ export function SubscriptionsScreen({
           setEditingSubId(null);
         }}
         title={
-          editingSubId !== null ? 'Editar suscripción' : 'Nueva suscripción'
+          editingSubId !== null
+            ? 'Editar suscripción'
+            : modalTab === 'expense'
+              ? 'Gasto rápido'
+              : 'Nueva suscripción'
         }
         subtitle={
           editingSubId !== null
             ? 'Actualiza los datos de este cobro recurrente'
-            : 'Añade un cobro recurrente a tu calendario'
+            : modalTab === 'expense'
+              ? 'Escribe "Mercadona 23,40" o usa un acceso rápido'
+              : 'Elige un preset o personaliza tu cobro recurrente'
         }
       >
-        <View style={styles.formField}>
-          <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
-            Nombre
-          </Text>
-          <TextInput
-            value={name}
-            onChangeText={setName}
-            placeholder="Netflix, Spotify, iCloud+..."
-            placeholderTextColor={theme.textTertiary}
-            style={[
-              styles.formInput,
-              {
-                color: theme.text,
-                backgroundColor: theme.inputFill,
-                borderColor: theme.glassBorderSubtle,
-              },
+        {editingSubId === null && (
+          <GlassSegmentedControl<AddModalTab>
+            value={modalTab}
+            onChange={(t) => {
+              setModalTab(t);
+              setExpError(null);
+            }}
+            options={[
+              { key: 'expense', label: 'Gasto rápido' },
+              { key: 'subscription', label: 'Suscripción' },
             ]}
           />
-        </View>
+        )}
 
-        <View style={styles.formRow}>
-          <View style={[styles.formField, { flex: 1 }]}>
-            <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
-              Importe (€)
-            </Text>
-            <TextInput
-              value={amount}
-              onChangeText={setAmount}
-              placeholder="9,99"
-              placeholderTextColor={theme.textTertiary}
-              keyboardType="decimal-pad"
+        {modalTab === 'expense' && editingSubId === null ? (
+          <>
+            {/* Natural text 1-tap box */}
+            <View style={styles.formField}>
+              <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+                Entrada instantánea
+              </Text>
+              <View style={styles.quickTextRow}>
+                <TextInput
+                  value={quickText}
+                  onChangeText={(t) => {
+                    setQuickText(t);
+                    if (expError) setExpError(null);
+                  }}
+                  placeholder='Ej. "Mercadona 23,40" o "Café 2,10"'
+                  placeholderTextColor={theme.textTertiary}
+                  returnKeyType="done"
+                  onSubmitEditing={handleSaveQuickText}
+                  style={[
+                    styles.formInput,
+                    styles.quickTextInput,
+                    {
+                      color: theme.text,
+                      backgroundColor: theme.inputFill,
+                      borderColor: theme.accentBorder,
+                    },
+                  ]}
+                />
+                <Pressable
+                  onPress={handleSaveQuickText}
+                  disabled={saving || !quickText.trim()}
+                  style={({ pressed }) => [
+                    styles.quickSaveBtn,
+                    {
+                      backgroundColor: theme.accent,
+                      opacity: !quickText.trim() || saving ? 0.4 : pressed ? 0.8 : 1,
+                      transform: [{ scale: pressed ? 0.95 : 1 }],
+                    },
+                  ]}
+                  accessibilityLabel="Guardar gasto instantáneo"
+                >
+                  <Ionicons name="checkmark" size={20} color={theme.accentText} />
+                </Pressable>
+              </View>
+            </View>
+
+            {/* 1-tap Category / Preset Quick Chips */}
+            <View style={styles.formField}>
+              <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+                Accesos y categorías
+              </Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.presetStrip}
+              >
+                {EXPENSE_QUICK_CHIPS.map((chip) => {
+                  const selected = expCategory === chip.category;
+                  return (
+                    <Pressable
+                      key={chip.label}
+                      onPress={() => applyExpenseChip(chip)}
+                      style={({ pressed }) => [
+                        styles.expChip,
+                        {
+                          backgroundColor: selected
+                            ? theme.accentSoft
+                            : theme.glassFillSubtle,
+                          borderColor: selected
+                            ? theme.accent
+                            : theme.glassBorder,
+                          opacity: pressed ? 0.78 : 1,
+                          transform: [{ scale: pressed ? 0.96 : 1 }],
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name={chip.icon}
+                        size={14}
+                        color={selected ? theme.accent : theme.textSecondary}
+                      />
+                      <Text
+                        style={[
+                          styles.expChipText,
+                          {
+                            color: selected ? theme.accent : theme.text,
+                          },
+                        ]}
+                      >
+                        {chip.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+
+            {/* Structured Merchant + Amount */}
+            <View style={styles.formRow}>
+              <View style={[styles.formField, { flex: 1.4 }]}>
+                <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+                  Comercio
+                </Text>
+                <TextInput
+                  value={expMerchant}
+                  onChangeText={(t) => {
+                    setExpMerchant(t);
+                    if (expError) setExpError(null);
+                  }}
+                  placeholder="Mercadona, Café..."
+                  placeholderTextColor={theme.textTertiary}
+                  style={[
+                    styles.formInput,
+                    {
+                      color: theme.text,
+                      backgroundColor: theme.inputFill,
+                      borderColor: theme.glassBorderSubtle,
+                    },
+                  ]}
+                />
+              </View>
+              <View style={[styles.formField, { flex: 1 }]}>
+                <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+                  Importe (€)
+                </Text>
+                <TextInput
+                  value={expAmount}
+                  onChangeText={(t) => {
+                    setExpAmount(t);
+                    if (expError) setExpError(null);
+                  }}
+                  placeholder="14,50"
+                  placeholderTextColor={theme.textTertiary}
+                  keyboardType="decimal-pad"
+                  style={[
+                    styles.formInput,
+                    {
+                      color: theme.text,
+                      backgroundColor: theme.inputFill,
+                      borderColor: theme.glassBorderSubtle,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+
+            {expError ? (
+              <Text style={[styles.inlineErrorText, { color: theme.danger }]}>
+                {expError}
+              </Text>
+            ) : null}
+
+            <GlassButton
+              label={saving ? 'Guardando...' : 'Registrar gasto'}
+              variant="primary"
+              icon="flash"
+              disabled={saving}
+              onPress={handleSaveStructuredExpense}
+            />
+          </>
+        ) : (
+          <>
+            {/* Live BrandIcon Preview + 1-Tap Popular Presets */}
+            <View
               style={[
-                styles.formInput,
+                styles.brandPreviewBar,
                 {
-                  color: theme.text,
-                  backgroundColor: theme.inputFill,
-                  borderColor: theme.glassBorderSubtle,
+                  backgroundColor: theme.glassFillSubtle,
+                  borderColor: theme.glassBorder,
                 },
               ]}
-            />
-          </View>
-          <View style={[styles.formField, { width: 96 }]}>
-            <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
-              Día
-            </Text>
-            <TextInput
-              value={billingDay}
-              onChangeText={setBillingDay}
-              placeholder="15"
-              placeholderTextColor={theme.textTertiary}
-              keyboardType="number-pad"
-              maxLength={2}
-              style={[
-                styles.formInput,
-                {
-                  color: theme.text,
-                  backgroundColor: theme.inputFill,
-                  borderColor: theme.glassBorderSubtle,
-                },
+            >
+              <BrandIcon
+                name={name || 'Kairos'}
+                domain={domain || null}
+                color={brandColor || null}
+                size={40}
+                borderRadius={11}
+              />
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[styles.brandPreviewName, { color: theme.text }]}
+                  numberOfLines={1}
+                >
+                  {name.trim() || 'Vista previa del servicio'}
+                </Text>
+                <Text
+                  style={[styles.brandPreviewMeta, { color: theme.textSecondary }]}
+                  numberOfLines={1}
+                >
+                  {amount.trim()
+                    ? `${amount.trim()} € · ${cycleLabelEs(cycle)}`
+                    : 'Elige un servicio popular abajo o escribe'}
+                </Text>
+              </View>
+            </View>
+
+            {editingSubId === null && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.presetStrip}
+              >
+                {SUBSCRIPTION_PRESETS.map((preset) => {
+                  const active =
+                    name.trim().toLowerCase() === preset.name.toLowerCase();
+                  return (
+                    <Pressable
+                      key={preset.name}
+                      onPress={() => applyPreset(preset)}
+                      style={({ pressed }) => [
+                        styles.presetPill,
+                        {
+                          backgroundColor: active
+                            ? theme.accentSoft
+                            : theme.glassFillSubtle,
+                          borderColor: active
+                            ? theme.accent
+                            : theme.glassBorder,
+                          opacity: pressed ? 0.78 : 1,
+                          transform: [{ scale: pressed ? 0.96 : 1 }],
+                        },
+                      ]}
+                    >
+                      <BrandIcon
+                        name={preset.name}
+                        domain={preset.domain}
+                        color={preset.color}
+                        size={22}
+                        borderRadius={6}
+                      />
+                      <Text
+                        style={[
+                          styles.presetPillText,
+                          { color: active ? theme.accent : theme.text },
+                        ]}
+                      >
+                        {preset.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+
+            <View style={styles.formField}>
+              <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+                Nombre
+              </Text>
+              <TextInput
+                value={name}
+                onChangeText={(val) => {
+                  setName(val);
+                  setBrandColor(undefined);
+                }}
+                placeholder="Netflix, Spotify, iCloud+..."
+                placeholderTextColor={theme.textTertiary}
+                style={[
+                  styles.formInput,
+                  {
+                    color: theme.text,
+                    backgroundColor: theme.inputFill,
+                    borderColor: theme.glassBorderSubtle,
+                  },
+                ]}
+              />
+            </View>
+
+            <View style={styles.formRow}>
+              <View style={[styles.formField, { flex: 1 }]}>
+                <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+                  Importe (€)
+                </Text>
+                <TextInput
+                  value={amount}
+                  onChangeText={setAmount}
+                  placeholder="9,99"
+                  placeholderTextColor={theme.textTertiary}
+                  keyboardType="decimal-pad"
+                  style={[
+                    styles.formInput,
+                    {
+                      color: theme.text,
+                      backgroundColor: theme.inputFill,
+                      borderColor: theme.glassBorderSubtle,
+                    },
+                  ]}
+                />
+              </View>
+              <View style={[styles.formField, { width: 96 }]}>
+                <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+                  Día
+                </Text>
+                <TextInput
+                  value={billingDay}
+                  onChangeText={setBillingDay}
+                  placeholder="15"
+                  placeholderTextColor={theme.textTertiary}
+                  keyboardType="number-pad"
+                  maxLength={2}
+                  style={[
+                    styles.formInput,
+                    {
+                      color: theme.text,
+                      backgroundColor: theme.inputFill,
+                      borderColor: theme.glassBorderSubtle,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+
+            <GlassSegmentedControl
+              value={cycle}
+              onChange={setCycle}
+              options={[
+                { key: 'monthly', label: 'Mensual' },
+                { key: 'yearly', label: 'Anual' },
+                { key: 'weekly', label: 'Semanal' },
               ]}
             />
-          </View>
-        </View>
 
-        <GlassSegmentedControl
-          value={cycle}
-          onChange={setCycle}
-          options={[
-            { key: 'monthly', label: 'Mensual' },
-            { key: 'yearly', label: 'Anual' },
-            { key: 'weekly', label: 'Semanal' },
-          ]}
-        />
+            <View style={styles.formRow}>
+              <View style={[styles.formField, { flex: 1 }]}>
+                <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+                  Dominio (opcional)
+                </Text>
+                <TextInput
+                  value={domain}
+                  onChangeText={setDomain}
+                  placeholder="netflix.com"
+                  placeholderTextColor={theme.textTertiary}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[
+                    styles.formInput,
+                    {
+                      color: theme.text,
+                      backgroundColor: theme.inputFill,
+                      borderColor: theme.glassBorderSubtle,
+                    },
+                  ]}
+                />
+              </View>
+              <View style={[styles.formField, { flex: 1 }]}>
+                <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+                  Categoría
+                </Text>
+                <TextInput
+                  value={category}
+                  onChangeText={setCategory}
+                  placeholder="Media, Cloud..."
+                  placeholderTextColor={theme.textTertiary}
+                  style={[
+                    styles.formInput,
+                    {
+                      color: theme.text,
+                      backgroundColor: theme.inputFill,
+                      borderColor: theme.glassBorderSubtle,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
 
-        <View style={styles.formRow}>
-          <View style={[styles.formField, { flex: 1 }]}>
-            <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
-              Dominio (icono)
-            </Text>
-            <TextInput
-              value={domain}
-              onChangeText={setDomain}
-              placeholder="netflix.com"
-              placeholderTextColor={theme.textTertiary}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={[
-                styles.formInput,
-                {
-                  color: theme.text,
-                  backgroundColor: theme.inputFill,
-                  borderColor: theme.glassBorderSubtle,
-                },
-              ]}
+            <GlassButton
+              label={
+                saving
+                  ? 'Guardando...'
+                  : editingSubId !== null
+                    ? 'Guardar cambios'
+                    : 'Guardar suscripción'
+              }
+              variant="primary"
+              icon="checkmark"
+              disabled={saving || deleting}
+              onPress={handleSaveSubscription}
             />
-          </View>
-          <View style={[styles.formField, { flex: 1 }]}>
-            <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
-              Categoría
-            </Text>
-            <TextInput
-              value={category}
-              onChangeText={setCategory}
-              placeholder="Media, Cloud..."
-              placeholderTextColor={theme.textTertiary}
-              style={[
-                styles.formInput,
-                {
-                  color: theme.text,
-                  backgroundColor: theme.inputFill,
-                  borderColor: theme.glassBorderSubtle,
-                },
-              ]}
-            />
-          </View>
-        </View>
 
-        <GlassButton
-          label={
-            saving
-              ? 'Guardando...'
-              : editingSubId !== null
-                ? 'Guardar cambios'
-                : 'Guardar suscripción'
-          }
-          variant="primary"
-          icon="checkmark"
-          disabled={saving || deleting}
-          onPress={handleSave}
-        />
-
-        {editingSubId !== null ? (
-          <GlassButton
-            label={deleting ? 'Eliminando...' : 'Eliminar suscripción'}
-            variant="danger"
-            icon="trash-outline"
-            disabled={saving || deleting}
-            onPress={() => confirmDelete(editingSubId, name || 'esta suscripción')}
-          />
-        ) : null}
+            {editingSubId !== null ? (
+              <GlassButton
+                label={deleting ? 'Eliminando...' : 'Eliminar suscripción'}
+                variant="danger"
+                icon="trash-outline"
+                disabled={saving || deleting}
+                onPress={() =>
+                  confirmDeleteSubscription(editingSubId, name || 'esta suscripción')
+                }
+              />
+            ) : null}
+          </>
+        )}
       </GlassSheetModal>
     </View>
   );
@@ -1213,8 +1996,14 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     letterSpacing: -0.2,
   },
-  avgPill: {
+  heroPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
     marginTop: 6,
+  },
+  avgPill: {
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 999,
@@ -1302,6 +2091,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  emptyDayInner: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   dayNumWrap: {
     width: 34,
     height: 34,
@@ -1312,6 +2105,26 @@ const styles = StyleSheet.create({
   dayNumText: {
     fontSize: 15,
     fontVariant: ['tabular-nums'],
+  },
+  expenseDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    marginTop: 1,
+  },
+  expenseCornerDot: {
+    position: 'absolute',
+    left: -2,
+    top: -2,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1.5,
+  },
+  expenseDotInline: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
   },
   singleSubCell: {
     width: 36,
@@ -1349,6 +2162,11 @@ const styles = StyleSheet.create({
     marginLeft: -8,
     borderWidth: 1.5,
   },
+  multiDayFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
   multiDayNum: {
     fontSize: 10,
     fontVariant: ['tabular-nums'],
@@ -1374,7 +2192,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 0,
     zIndex: 1,
   },
-  // 3. Próximos Section
+  // 3. Próximos & Quick Expenses Sections
   upcomingSection: {
     gap: 10,
     marginTop: 2,
@@ -1384,6 +2202,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 4,
+    gap: 8,
+  },
+  expenseHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+  },
+  expenseTotalBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  expenseTotalText: {
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   sectionTitle: {
     fontSize: 18,
@@ -1393,8 +2229,8 @@ const styles = StyleSheet.create({
   addChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 10,
+    gap: 4,
+    paddingHorizontal: 11,
     paddingVertical: 5,
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
@@ -1413,6 +2249,7 @@ const styles = StyleSheet.create({
   emptyUpcomingText: {
     fontSize: 14,
     fontWeight: '500',
+    textAlign: 'center',
   },
   upcomingCard: {
     borderRadius: 22,
@@ -1434,25 +2271,52 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
   },
+  expenseNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sourceTag: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 6,
+  },
+  sourceTagText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
   upcomingName: {
     fontSize: 15,
     fontWeight: '600',
     letterSpacing: -0.2,
+    flexShrink: 1,
   },
   upcomingDate: {
     fontSize: 13,
     fontWeight: '500',
   },
   upcomingAmount: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+  },
+  deleteIconBtn: {
+    padding: 4,
   },
   errorText: {
     fontSize: 14,
     fontWeight: '500',
   },
   // Sheets & Forms
+  sheetGroup: {
+    gap: 4,
+  },
+  sheetGroupLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    marginBottom: 2,
+  },
   dayItemRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1469,12 +2333,80 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   dayItemAmount: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   sheetActionBtn: {
     padding: 4,
+  },
+  daySheetButtons: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 6,
+  },
+  quickTextRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  quickTextInput: {
+    flex: 1,
+  },
+  quickSaveBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  presetStrip: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  expChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  expChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  brandPreviewBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  brandPreviewName: {
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  brandPreviewMeta: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  presetPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingLeft: 7,
+    paddingRight: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  presetPillText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   formField: {
     gap: 6,
@@ -1494,6 +2426,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 14,
     fontSize: 16,
+  },
+  inlineErrorText: {
+    fontSize: 13,
+    fontWeight: '500',
   },
   offlineBadge: {
     flexDirection: 'row',

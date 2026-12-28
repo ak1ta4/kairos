@@ -1,38 +1,39 @@
-# Kairos *(nombre provisional)*
+# Kairos
 
-Hub web, móvil e integraciones self-hosted en el homelab que unifica en un único monorepo TypeScript:
+Hub personal self-hosted en el homelab (web, iPhone nativo sin Mac, MCP para Orca e integraciones de escritorio) que unifica en un único monorepo TypeScript:
 
-1. **Recordatorios y feed de texto único:** recordatorios con prioridad y endpoint `/api/feed/text` consumible desde el notch de **Mado**, **Arch Linux**, **Wallpaper Engine** y móvil.
-2. **Suscripciones y pagos mensuales en EUR:** calendario visual en espiral con logos por fecha, total mensual/anual en EUR, próximos cobros, recordatorios automáticos y alta inicial asistida desde CSV/correo (con revisión manual).
-3. **Consultas IA integradas (0 € en API):** `/api/ai/ask` con cliente OpenAI-compatible y fallback automático en `429`/error (Gemini AI Studio free tier / OpenCode Go → Ollama local 3B–4B con `keep_alive=1m`), con tope diario por usuario.
-4. **Módulo de Control PC / Homelab (solo `admin`):** Wake-on-LAN (WoL) UDP desde el homelab hacia la LAN, estado del PC principal y lectura del snapshot del homelab (`/var/lib/homelab-estado/snapshot.json`).
-5. **Servidor MCP fino para Orca (`apps/mcp`):** 7 herramientas ligadas exclusivamente al `user_id` del dueño vía `KAIROS_MCP_TOKEN`.
-6. **App móvil iOS nativa sin Mac (`apps/mobile`):** cliente Expo / React Native compilable en la nube (GitHub Actions `macos-latest` / EAS Build) para instalar con **SideStore** a 0 €, más web app responsiva para PC y para la otra persona.
+1. **Control de PC y Homelab (solo `admin`):** telemetría en vivo desde `/var/lib/homelab-estado/snapshot.json` (anillos CPU/RAM/Temp, discos, GPU, seguridad Wazuh/Suricata/ClamAV/Fail2ban), accesos rápidos con iconos PNG reordenables y sincronizados (`/api/preferences`), **Wake-on-LAN (WoL)** UDP en LAN, acciones de contenedores Docker vía `homelab-panel-ayudante` y control de **Motor Tintero** sin SSH (`infra/tintero-agent`).
+2. **Suscripciones y gastos rápidos en EUR:** calendario de escritorio con espiral metálica, +35 iconos de marca curados, presets en 1 toque, importación CSV/correo y registro instantáneo de **gastos rápidos** (`"Mercadona 23,40"`, chips rápidos, **Apple Pay** y **Doble toque trasero** vía `POST /api/expenses/quick`).
+3. **Recordatorios, nota fijada y feed de texto único:** nota editable fijada (`GET/PUT /api/note`) + recordatorios con prioridad + próximos cobros consolidados en `/api/feed/text` con **`ETag` / `304 Not Modified`** para **Mado** (Windows 11), **Quickshell** (Arch Linux), **Wallpaper Engine** y móvil.
+4. **Asistente IA a 0 € en API:** `/api/ai/ask` y `GET /api/ai/status` OpenAI-compatible con salto automático y fallback en vivo hacia **Ollama local (`ia-local` · `qwen3:4b`, `keep_alive=1m`)**, tope diario por usuario y contexto compacto (< 2,5 KB).
+5. **Servidor MCP fino para Orca (`apps/mcp`):** **9 herramientas** (`list_subscriptions`, `get_monthly_summary_eur`, `get_upcoming_charges`, `add_or_update_subscription`, `list_reminders`, `create_reminder`, `wake_pc`, `add_quick_expense`, `get_or_set_quick_note`) ligadas estrictamente al `user_id` del dueño vía `KAIROS_MCP_TOKEN`.
+6. **App iOS nativa sin Mac (`apps/mobile`):** Expo / React Native + Reanimated 120 Hz con identidad **Gray Atmospheric Gradient + Gruvbox Orange (`#FE8019`)**, caché offline local, notificaciones locales y compilación `.ipa` en la nube para **SideStore** (0 €), en paridad total con la web app (`apps/web`).
 
 ## Stack del monorepo
 
 | Paquete / App | Tecnología | Rol |
 | --- | --- | --- |
-| `packages/shared` (`@kairos/shared`) | TypeScript + Zod | Tipos, esquemas de validación y helpers compartidos |
-| `apps/api` (`@kairos/api`) | Node 24 + Hono + `node:sqlite` | API REST, auth (`scrypt` + TOTP), SQLite en `/srv/datos/kairos`, WoL, IA y servicio de estáticos web |
-| `apps/web` (`@kairos/web`) | React + Vite + TypeScript | Web app con calendario en espiral, recordatorios, importador, chat IA y panel `admin` |
-| `apps/mobile` | Expo (React Native + TypeScript) | Cliente iOS nativo sin Mac (SideStore) + notificaciones locales |
-| `apps/mcp` (`@kairos/mcp`) | `@modelcontextprotocol/sdk` (stdio) | Servidor MCP fino para conectar Kairos a un bot de Orca |
+| `packages/shared` (`@kairos/shared`) | TypeScript + Zod | Tipos, esquemas de validación, cálculos EUR y generador de feed |
+| `apps/api` (`@kairos/api`) | Node 24 + Hono + `node:sqlite` | API REST, auth (`scrypt` + TOTP), SQLite WAL en `/srv/datos/kairos`, gastos rápidos, WoL, ayudante Docker, Tintero, IA y estáticos web |
+| `apps/web` (`@kairos/web`) | React + Vite + Tailwind + TypeScript | Web app con tema Gray + Gruvbox Orange, Homelab, calendario en espiral, gastos rápidos, avisos, IA y ajustes |
+| `apps/mobile` | Expo (React Native + Reanimated) | Cliente iOS nativo sin Mac (SideStore), paginador 120 Hz, caché offline y notificaciones locales |
+| `apps/mcp` (`@kairos/mcp`) | `@modelcontextprotocol/sdk` (stdio) | Servidor MCP de 9 herramientas para conectar Kairos a un bot de Orca |
+| `infra/tintero-agent` | Node 24 (0 deps) + systemd user | Agente HTTP con Bearer token para controlar `tintero.service` sin SSH |
 
-## Seguridad y despliegue en homelab
+## Seguridad y despliegue 24/7 en homelab
 
-- **Contenedor único endurecido (`Dockerfile` + `docker-compose.yml`):** Node 24 slim multi-stage, usuario no-root `kairos` (`uid 1001`), `no-new-privileges:true`, `network_mode: host` (para paquetes mágicos UDP de WoL en LAN) y healthcheck en `/api/health`.
-- **Persistencia:** base de datos SQLite y estado en `/srv/datos/kairos` (montado en `/data`).
+- **Contenedor único endurecido (`Dockerfile` + `docker-compose.yml`):** Node 24 slim multi-stage, usuario no-root `kairos` (`uid 1001`), `no-new-privileges:true`, `network_mode: host` (WoL UDP en LAN + Ollama local) y healthcheck en `/api/health`.
+- **Persistencia:** SQLite WAL en `/srv/datos/kairos` (montado en `/data`), más montajes `:ro` para `snapshot.json` y `servicios.json`.
 - **Capas de seguridad:**
-  - Contraseñas con `scrypt` + **TOTP (2FA)** opcional/recomendado para `admin` + aislamiento estricto por `user_id`.
-  - **Caddy (`infra/Caddyfile.example`):** cabeceras HTTPS estrictas y regla `@public_blocked` que devuelve `403` a cualquier tráfico de Internet público hacia `/api/control/*` y `/api/mcp/*` (solo LAN y Tailscale).
-  - **Cloudflare Tunnel (`infra/cloudflare-tunnel.md`):** opción de exposición externa con **0 puertos abiertos** en el router + reglas WAF opcionales por país.
+  - Contraseñas con `scrypt` + **TOTP (2FA)** + aislamiento estricto por `user_id` + tokens con scopes de mínimo privilegio (`feed`, `expense`, `wol`, `mcp`, `full`).
+  - **Caddy (`infra/Caddyfile.example`):** cabeceras HTTPS estrictas y regla `@public_blocked` devolviendo `403` a tráfico público hacia `/api/control/*` y `/api/mcp/*` (solo LAN y Tailscale).
+  - **Cloudflare Tunnel (`infra/cloudflare-tunnel.md`):** acceso externo (web y Apple Pay) con **0 puertos abiertos** en el router + WAF.
 
 ## Inicio rápido
 
 ```bash
 cp .env.example .env
-# Editar .env (ADMIN_PASSWORD, AI_*, WOL_TARGET_MAC, etc.)
+# Editar .env (ADMIN_PASSWORD, COOKIE_SECURE, AI_*, WOL_TARGET_MAC, TINTERO_*, etc.)
 
 # Desarrollo local
 npm install
@@ -40,14 +41,17 @@ npm run build
 npm run dev:api
 npm run dev:web
 
-# Producción en homelab (Docker)
+# Producción 24/7 en homelab (Docker)
 docker compose up -d --build
 ```
 
 ## Documentación e infraestructura
 
-- [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md): arquitectura completa, modelo de datos, API REST, seguridad y hoja de ruta (incluyendo futuras ideas como dual-boot one-shot Arch → Windows).
+- [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md): arquitectura completa, modelo de datos, identidad visual, API, seguridad y mejoras recomendadas al plan.
+- [`docs/AUDITORIA.md`](docs/AUDITORIA.md): auditoría completa de seguridad, calidad de código, rendimiento y fiabilidad (hallazgos, mitigaciones verificadas y próximos pasos).
+- [`infra/ios-shortcut-apple-pay.md`](infra/ios-shortcut-apple-pay.md): guía en 5 pasos para registrar gastos con **Apple Pay (`Transacción de Wallet`)** y **Doble toque trasero (`Back Tap`)** usando un token `expense`.
+- [`infra/ios-shortcut-wol.md`](infra/ios-shortcut-wol.md): guía del Atajo de iOS para Wake-on-LAN desde pantalla de bloqueo y Siri.
 - [`infra/Caddyfile.example`](infra/Caddyfile.example): reverse proxy HTTPS con bloqueo LAN/Tailscale para `/api/control/*` y `/api/mcp/*`.
 - [`infra/cloudflare-tunnel.md`](infra/cloudflare-tunnel.md): guía de Cloudflare Tunnel sin abrir puertos.
-- [`infra/ios-shortcut-wol.md`](infra/ios-shortcut-wol.md): guía del Atajo de iOS para Wake-on-LAN desde pantalla de bloqueo y Siri.
 - [`infra/orca-mcp-setup.md`](infra/orca-mcp-setup.md): configuración de `@kairos/mcp` en un bot de Orca (`orca bot tools add`).
+- [`infra/tintero-agent/README.md`](infra/tintero-agent/README.md): instalación del agente remoto sin SSH para Motor Tintero.

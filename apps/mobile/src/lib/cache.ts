@@ -1,12 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type {
+  AiStatusResponse,
   ControlAuditEntry,
   ControlStatusResponse,
+  ExpenseListResponse,
   FeedResponse,
   QuickNote,
   Reminder,
   Subscription,
   SubscriptionCalendarResponse,
+  SubscriptionSummaryResponse,
+  UserPreferences,
 } from '../types';
 
 const PREFIX = 'kairos_cache_v1:';
@@ -64,4 +68,32 @@ export const cache = {
   getControlAudit: () => readCache<ControlAuditEntry[]>('control_audit'),
   setControlAudit: (data: ControlAuditEntry[]) =>
     writeCache('control_audit', data),
+
+  getPreferences: () => readCache<UserPreferences>('preferences'),
+  setPreferences: (data: UserPreferences) => writeCache('preferences', data),
+
+  getExpenses: (month: string) =>
+    readCache<ExpenseListResponse>(`expenses:${month}`),
+  setExpenses: (month: string, data: ExpenseListResponse) =>
+    writeCache(`expenses:${month}`, data),
+
+  getSummary: (month: string) =>
+    readCache<SubscriptionSummaryResponse>(`summary:${month}`),
+  setSummary: (month: string, data: SubscriptionSummaryResponse) =>
+    writeCache(`summary:${month}`, data),
+
+  getAiStatus: () => readCache<AiStatusResponse>('ai_status'),
+  setAiStatus: (data: AiStatusResponse) => writeCache('ai_status', data),
+
+  async clearAll(): Promise<void> {
+    try {
+      const keys = await AsyncStorage.getAllKeys();
+      const kairosKeys = keys.filter((k) => k.startsWith(PREFIX));
+      if (kairosKeys.length > 0) {
+        await AsyncStorage.multiRemove(kairosKeys);
+      }
+    } catch {
+      // ignore storage errors on clear
+    }
+  },
 };

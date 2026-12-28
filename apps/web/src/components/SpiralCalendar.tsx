@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Edit3, Plus } from 'lucide-react';
-import type { CalendarDayBucket, SubscriptionCalendarResponse } from '@kairos/shared';
+import { ChevronLeft, ChevronRight, Edit3, Plus, Receipt, Trash2 } from 'lucide-react';
+import type { CalendarDayBucket, QuickExpense, SubscriptionCalendarResponse } from '@kairos/shared';
 import {
   cycleLabel,
   formatCurrency,
@@ -18,10 +18,13 @@ import { BrandIcon } from './BrandIcon';
 interface SpiralCalendarProps {
   calendar: SubscriptionCalendarResponse;
   selectedDay: number;
+  expensesByDate?: Record<string, QuickExpense[]>;
   onSelectDay: (day: number) => void;
   onChangeMonth: (delta: number) => void;
   onEditSubscription: (subId: number) => void;
   onAddForDate: (dateYmd: string) => void;
+  onAddExpenseForDate?: (dateYmd: string) => void;
+  onDeleteExpense?: (expenseId: number) => void;
 }
 
 const WEEKDAYS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
@@ -57,11 +60,11 @@ function SpiralRings({ isDark }: { isDark: boolean }) {
             cx="11"
             cy="28"
             r="5.2"
-            fill={isDark ? '#060c1a' : '#cbd5e1'}
+            fill={isDark ? '#141418' : '#cbd5e1'}
             stroke={isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.16)'}
             strokeWidth="1"
           />
-          <circle cx="11" cy="28" r="3.8" fill={isDark ? '#020612' : '#94a3b8'} opacity="0.65" />
+          <circle cx="11" cy="28" r="3.8" fill={isDark ? '#0B0B0E' : '#94a3b8'} opacity="0.65" />
           {/* Metallic silver binding ring */}
           <rect
             x="7.2"
@@ -93,10 +96,13 @@ function SpiralRings({ isDark }: { isDark: boolean }) {
 export function SpiralCalendar({
   calendar,
   selectedDay,
+  expensesByDate = {},
   onSelectDay,
   onChangeMonth,
   onEditSubscription,
   onAddForDate,
+  onAddExpenseForDate,
+  onDeleteExpense,
 }: SpiralCalendarProps) {
   const { theme } = useTheme();
   const isDark = theme === 'dark';
@@ -122,13 +128,14 @@ export function SpiralCalendar({
           date: dateStr,
           total_eur: 0,
           items: [],
-        },
+        }
       );
     }
 
     const upcoming: Array<{
       id: number;
       name: string;
+      domain: string | null;
       date: string;
       amount_eur: number;
       color: string | null;
@@ -145,6 +152,7 @@ export function SpiralCalendar({
         upcoming.push({
           id: item.id,
           name: item.name,
+          domain: item.domain,
           date: b.date,
           amount_eur: item.amount_eur,
           color: item.color,
@@ -161,6 +169,9 @@ export function SpiralCalendar({
   }, [calendar, currentMonthYm, todayYmd]);
 
   const selectedBucket = dayBuckets.find((b) => b.day === selectedDay) ?? dayBuckets[0];
+  const selectedExpenses = selectedBucket ? (expensesByDate[selectedBucket.date] ?? []) : [];
+  const selectedExpensesTotal = selectedExpenses.reduce((acc, e) => acc + e.amount_eur, 0);
+  const selectedDayTotalEur = (selectedBucket?.total_eur ?? 0) + selectedExpensesTotal;
   const monthLower = formatMonthNameLower(calendar.month);
 
   return (
@@ -182,7 +193,7 @@ export function SpiralCalendar({
                 <button
                   type="button"
                   onClick={() => onChangeMonth(-1)}
-                  className="pressable flex h-8 w-8 items-center justify-center rounded-full border border-[var(--glass-border-subtle)] bg-[var(--glass-bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
+                  className="pressable flex h-8 w-8 items-center justify-center rounded-full border border-[var(--glass-border-subtle)] bg-[var(--glass-bg-subtle)] text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
                   aria-label="Mes anterior"
                 >
                   <ChevronLeft className="h-4 w-4" />
@@ -190,7 +201,7 @@ export function SpiralCalendar({
                 <button
                   type="button"
                   onClick={() => onChangeMonth(1)}
-                  className="pressable flex h-8 w-8 items-center justify-center rounded-full border border-[var(--glass-border-subtle)] bg-[var(--glass-bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
+                  className="pressable flex h-8 w-8 items-center justify-center rounded-full border border-[var(--glass-border-subtle)] bg-[var(--glass-bg-subtle)] text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
                   aria-label="Mes siguiente"
                 >
                   <ChevronRight className="h-4 w-4" />
@@ -221,17 +232,19 @@ export function SpiralCalendar({
                 const isSelected = bucket.day === selectedDay;
                 const count = bucket.items.length;
                 const hasSubs = count > 0;
+                const dayExpenses = expensesByDate[bucket.date] ?? [];
+                const hasExpenses = dayExpenses.length > 0;
 
                 return (
                   <button
                     key={bucket.day}
                     type="button"
                     onClick={() => onSelectDay(bucket.day)}
-                    aria-label={`Día ${bucket.day}${hasSubs ? `, ${count} suscripciones` : ''}`}
+                    aria-label={`Día ${bucket.day}${hasSubs ? `, ${count} suscripciones` : ''}${hasExpenses ? `, ${dayExpenses.length} gastos rápidos` : ''}`}
                     aria-pressed={isSelected}
                     className={`pressable relative flex h-12 flex-col items-center justify-center rounded-2xl transition-colors sm:h-14 ${
                       isSelected
-                        ? 'bg-[#007AFF]/12 ring-2 ring-[#007AFF] dark:bg-[#0A84FF]/18'
+                        ? 'bg-[var(--accent-soft)] ring-2 ring-[var(--accent)]'
                         : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
                     }`}
                   >
@@ -241,6 +254,7 @@ export function SpiralCalendar({
                           <BrandIcon
                             name={bucket.items[0].name}
                             id={bucket.items[0].id}
+                            domain={bucket.items[0].domain}
                             color={bucket.items[0].color}
                             size="md"
                           />
@@ -251,12 +265,13 @@ export function SpiralCalendar({
                                 key={item.id}
                                 name={item.name}
                                 id={item.id}
+                                domain={item.domain}
                                 color={item.color}
                                 size="sm"
                                 className={
                                   idx > 0
-                                    ? '-ml-2.5 ring-2 ring-white dark:ring-[#121e38]'
-                                    : 'ring-2 ring-white dark:ring-[#121e38]'
+                                    ? '-ml-2.5 ring-2 ring-white dark:ring-[#1E1E24]'
+                                    : 'ring-2 ring-white dark:ring-[#1E1E24]'
                                 }
                               />
                             ))}
@@ -266,8 +281,8 @@ export function SpiralCalendar({
                         <span
                           className={`absolute -bottom-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none tabular-nums shadow-sm ${
                             isToday
-                              ? 'bg-[#111827] text-white dark:bg-white dark:text-[#0b1426]'
-                              : 'bg-white text-[#0b1426] ring-1 ring-black/10 dark:bg-[#1e2d4a] dark:text-[#f5f8ff] dark:ring-white/15'
+                              ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                              : 'bg-white text-[#111114] ring-1 ring-black/10 dark:bg-[#2A2A32] dark:text-[#ECECEE] dark:ring-white/15'
                           }`}
                         >
                           {bucket.day}
@@ -277,14 +292,22 @@ export function SpiralCalendar({
                       <span
                         className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold tabular-nums transition-colors ${
                           isToday
-                            ? 'bg-[#111827] text-white shadow-sm dark:bg-white dark:text-[#0b1426]'
+                            ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm'
                             : isSelected
-                              ? 'text-[#007AFF] dark:text-[#38bdf8]'
+                              ? 'text-[var(--accent)]'
                               : 'text-[var(--text-primary)]'
                         }`}
                       >
                         {bucket.day}
                       </span>
+                    )}
+
+                    {/* Subtle Gruvbox orange dot for days with quick expenses */}
+                    {hasExpenses && (
+                      <span
+                        className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_6px_rgba(254,128,25,0.7)]"
+                        title={`${dayExpenses.length} gasto${dayExpenses.length > 1 ? 's' : ''} rápido${dayExpenses.length > 1 ? 's' : ''}`}
+                      />
                     )}
                   </button>
                 );
@@ -307,7 +330,7 @@ export function SpiralCalendar({
         <section className="glass-card p-5 sm:p-6">
           <div className="mb-3.5 flex items-center justify-between">
             <h3 className="text-base font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
-              Próximos
+              Próximos cobros
             </h3>
             {upcomingItems.length > 0 && (
               <span className="text-xs font-medium text-[var(--text-tertiary)] tabular-nums">
@@ -330,7 +353,13 @@ export function SpiralCalendar({
                   className="flex w-full items-center justify-between gap-3 py-3 text-left transition-colors first:pt-1 last:pb-1 hover:opacity-85"
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    <BrandIcon name={item.name} id={item.id} color={item.color} size="md" />
+                    <BrandIcon
+                      name={item.name}
+                      id={item.id}
+                      domain={item.domain}
+                      color={item.color}
+                      size="md"
+                    />
                     <div className="min-w-0">
                       <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
                         {item.name}
@@ -358,7 +387,7 @@ export function SpiralCalendar({
               <h3 className="text-xl font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
                 Día {selectedBucket?.day ?? selectedDay}
                 {selectedBucket?.date === todayYmd && (
-                  <span className="ml-2 rounded-full bg-[#111827] px-2.5 py-0.5 text-xs font-semibold text-white dark:bg-white dark:text-[#0b1426]">
+                  <span className="ml-2 rounded-full bg-[var(--accent)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent-ink)]">
                     Hoy
                   </span>
                 )}
@@ -369,75 +398,145 @@ export function SpiralCalendar({
             </div>
             <div className="text-right">
               <div className="text-xs text-[var(--text-secondary)]">Total del día</div>
-              <div className="text-lg font-semibold text-[#007AFF] tabular-nums">
-                {formatEur(selectedBucket?.total_eur ?? 0)}
+              <div className="text-lg font-semibold text-[var(--accent)] tabular-nums">
+                {formatEur(selectedDayTotalEur)}
               </div>
             </div>
           </div>
 
           <div className="mt-4 space-y-2.5">
-            {selectedBucket && selectedBucket.items.length > 0 ? (
-              selectedBucket.items.map((item) => (
-                <div
-                  key={item.id}
-                  className="glass-inset flex items-center justify-between gap-3 p-3.5"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <BrandIcon name={item.name} id={item.id} color={item.color} size="md" />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate font-semibold text-[var(--text-primary)]">
-                          {item.name}
-                        </span>
-                        {item.status === 'trial' && (
-                          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-                            {statusLabel(item.status)}
+            {selectedBucket && selectedBucket.items.length > 0 && (
+              <>
+                {selectedBucket.items.map((item) => (
+                  <div
+                    key={`sub-${item.id}`}
+                    className="glass-inset flex items-center justify-between gap-3 p-3.5"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <BrandIcon
+                        name={item.name}
+                        id={item.id}
+                        domain={item.domain}
+                        color={item.color}
+                        size="md"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate font-semibold text-[var(--text-primary)]">
+                            {item.name}
                           </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-[var(--text-secondary)]">
-                        {cycleLabel(item.billing_cycle)}
-                        {item.currency !== 'EUR' &&
-                          ` · ${formatCurrency(item.amount_original, item.currency)}`}
+                          {item.status === 'trial' && (
+                            <span className="rounded-full bg-[#FABD2F]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--gruv-yellow)]">
+                              {statusLabel(item.status)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[var(--text-secondary)]">
+                          {cycleLabel(item.billing_cycle)}
+                          {item.currency !== 'EUR' &&
+                            ` · ${formatCurrency(item.amount_original, item.currency)}`}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="font-semibold text-[var(--text-primary)] tabular-nums">
-                      {formatEur(item.amount_eur)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onEditSubscription(item.id)}
-                      className="pressable rounded-full p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
-                      title="Editar suscripción"
-                      aria-label={`Editar ${item.name}`}
-                    >
-                      <Edit3 className="h-4 w-4" />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="font-semibold text-[var(--text-primary)] tabular-nums">
+                        {formatEur(item.amount_eur)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onEditSubscription(item.id)}
+                        className="pressable rounded-full p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
+                        title="Editar suscripción"
+                        aria-label={`Editar ${item.name}`}
+                      >
+                        <Edit3 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
+                ))}
+              </>
+            )}
+
+            {selectedExpenses.length > 0 && (
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                  <Receipt className="h-3.5 w-3.5" />
+                  Gastos rápidos ({selectedExpenses.length})
                 </div>
-              ))
-            ) : (
+                {selectedExpenses.map((exp) => (
+                  <div
+                    key={`exp-${exp.id}`}
+                    className="glass-inset flex items-center justify-between gap-3 border-[var(--accent-border)] p-3"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <BrandIcon name={exp.merchant} id={exp.id} size="sm" />
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                          {exp.merchant}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                          <span>{exp.category}</span>
+                          {exp.source === 'apple_pay' && (
+                            <span className="rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
+                              Apple Pay
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+                        {formatEur(exp.amount_eur)}
+                      </span>
+                      {onDeleteExpense && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteExpense(exp.id)}
+                          className="pressable rounded-full p-1.5 text-[var(--text-tertiary)] transition-colors hover:bg-[#FB4934]/15 hover:text-[var(--gruv-red)]"
+                          title="Eliminar gasto"
+                          aria-label={`Eliminar gasto ${exp.merchant}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {(!selectedBucket || selectedBucket.items.length === 0) && selectedExpenses.length === 0 && (
               <div className="glass-inset flex flex-col items-center justify-center py-10 text-center">
-                <p className="text-sm font-medium text-[var(--text-primary)]">Sin cobros este día</p>
+                <p className="text-sm font-medium text-[var(--text-primary)]">Sin cobros ni gastos este día</p>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Selecciona otro día en el calendario o añade una suscripción.
+                  Selecciona otro día en el calendario o registra un movimiento.
                 </p>
               </div>
             )}
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onAddForDate(selectedBucket?.date ?? getTodayYmd())}
-          className="btn-secondary mt-5 w-full"
-        >
-          <Plus className="h-4 w-4" />
-          Añadir cobro para este día
-        </button>
+        <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+          <button
+            type="button"
+            onClick={() => onAddForDate(selectedBucket?.date ?? getTodayYmd())}
+            className="btn-secondary flex-1 text-xs"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Suscripción
+          </button>
+          {onAddExpenseForDate && (
+            <button
+              type="button"
+              onClick={() => onAddExpenseForDate(selectedBucket?.date ?? getTodayYmd())}
+              className="btn-primary flex-1 text-xs"
+            >
+              <Receipt className="h-3.5 w-3.5" />
+              Gasto rápido
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
