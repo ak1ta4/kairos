@@ -7,7 +7,7 @@ Hub web/móvil self-hosted en el homelab (detrás de Caddy) que unifica en un ú
 3. **Consultas IA integradas (0 € en API):** chat en la web app con cliente genérico OpenAI-compatible y fallback automático (`429`/error), sin saturar la RTX 3050 de 4 GB.
 4. **Módulo de Control PC / Homelab (solo `admin`, inspirado en `TimBlazic/PluggedIn`):** Wake-on-LAN (WoL) lanzado desde el homelab hacia la LAN, estado vivo y controles rápidos del PC principal y del servidor.
 5. **Integración con Orca vía MCP:** servidor MCP fino con token ligado exclusivamente al `user_id` del dueño para un bot nuevo en Orca.
-6. **Experiencia iPhone sin Mac:** **PWA instalable + Atajos de iOS** desde la Fase 1–2, y **cliente iOS nativo opcional** compilado en la nube (**GitHub Actions `macos-latest`** / **Expo EAS Build**) e instalado con **SideStore** (0 €, sin Mac) en Fase 4.
+6. **App móvil iOS nativa sin Mac (objetivo principal en iPhone):** cliente nativo (**Expo/React Native** o SwiftUI) compilado en la nube (**GitHub Actions `macos-latest`** / **Expo EAS Build**) e instalado con **SideStore** (0 €, sin Mac), más interfaz web en navegador para PC y para la otra persona.
 
 ## Documentación
 

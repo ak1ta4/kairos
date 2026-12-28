@@ -46,18 +46,11 @@ Unificar en un **único backend ligero self-hosted en el homelab** (detrás de C
 
 ---
 
-## 3. Estrategia iPhone sin Mac (2 capas complementarias)
+## 3. Estrategia iPhone sin Mac (App nativa con SideStore como prioridad)
 
-### Capa 1 — PWA instalable + Atajos de iOS (Fases 1–2, 0 €, sin Mac, para ambos usuarios)
-- **PWA (Progressive Web App)** servida por HTTPS en Caddy:
-  - Instalable desde Safari (`Añadir a pantalla de inicio`): abre a **pantalla completa sin barra de Safari**, con icono y splash propios.
-  - **Notificaciones Push reales en iOS** (Web Push soportado en iOS 16.4+ para PWAs instaladas).
-  - Cero caducidad de certificados, actualización instantánea al desplegar en el homelab, válida tanto para iPhone como para Android y para la otra persona.
-- **Atajos de iOS (Shortcuts) para WoL y Siri:**
-  - Atajo nativo que llama a `POST https://<dominio>/api/control/wol` con token `admin` → botón en pantalla de bloqueo/inicio y activación por voz con Siri en 2 minutos.
-
-### Capa 2 — App iOS nativa opcional sin Mac (Fase 4, solo dueño)
-- **Stack cliente:** **Expo (React Native)** (comparte TypeScript/componentes con la web y permite widgets/cliente nativo) o SwiftUI.
+### Cliente móvil principal — App iOS nativa sin Mac (SideStore, 0 €)
+- **Decisión del dueño:** priorizar **app nativa en iPhone instalada con SideStore** (en lugar de PWA).
+- **Stack cliente recomendado:** **Expo (React Native + TypeScript)** (permite compilar `.ipa` sin Mac y compartir lógica/componentes con la web de escritorio) o SwiftUI.
 - **Compilación en la nube sin Mac:**
   - **GitHub Actions (`macos-latest`)** o **Expo EAS Build** (capa gratuita) para generar el `.ipa`.
 - **Instalación en el iPhone a 0 € con SideStore:**
@@ -65,8 +58,12 @@ Unificar en un **único backend ligero self-hosted en el homelab** (detrás de C
   - **Límites asumidos de Apple ID gratuito:**
     1. Refresco obligatorio antes de **7 días**.
     2. Máximo **3 apps firmadas** simultáneas (SideStore ocupa 1 → **2 huecos** para apps propias).
-    3. **Sin APNs (Push nativo de Apple)** en cuentas gratuitas → usar **notificaciones locales** programadas en el iPhone + avisos vía Orca/PWA/Telegram/ntfy.
-    4. Exclusiva del iPhone del dueño (la otra persona sigue usando la **PWA**).
+    3. **Sin APNs (Push nativo de Apple)** en cuentas gratuitas → usar **notificaciones locales** programadas en el iPhone + avisos vía Orca/Telegram/ntfy.
+    4. Para la otra persona: si tiene iPhone puede instalar el mismo `.ipa` con su propio SideStore, o usar la **web app en navegador** (misma cuenta y aislamiento por `user_id`).
+
+### Complemento rápido — Web app + Atajos de iOS
+- **Web app en navegador (Caddy HTTPS):** sirve como interfaz de escritorio (PC/Arch) y acceso inmediato sin instalación para la otra persona.
+- **Atajos de iOS (Shortcuts) para WoL y Siri:** atajo nativo contra `POST https://<dominio>/api/control/wol` con token `admin` para botón en pantalla de bloqueo y voz con Siri.
 
 ---
 
@@ -112,21 +109,19 @@ Tools iniciales (ligeras, sin GPU ni estado):
 
 ## 7. Hoja de ruta por fases (pendiente de luz verde)
 
-1. **Fase 1 — MVP Web App + PWA + Multiusuario:**
-   - Backend + SQLite (`users`, `subscriptions`, `reminders`, `api_tokens`) con login y aislamiento por `user_id`.
-   - Frontend móvil-first instalable como **PWA** (manifest, service worker, iconos iOS).
+1. **Fase 1 — Backend + Sistema de usuarios + Base del cliente iOS nativo (SideStore) y Web:**
+   - Backend + SQLite (`users` con alta solo por `admin`, `subscriptions`, `reminders`, `api_tokens`) con login y aislamiento por `user_id`.
+   - Cliente **iOS nativo** (Expo/React Native o SwiftUI) con pipeline de build `.ipa` sin Mac (**GitHub Actions `macos-latest`** / **EAS Build**) listo para instalar por **SideStore** + interfaz web básica.
    - **Calendario visual en espiral** en EUR con logos por fecha, total mensual y próximos cobros.
    - Endpoint de **texto único** (`/api/feed/text`) para Mado, Arch y Wallpaper Engine.
 2. **Fase 2 — Capa IA (0 €) + Importación Gmail + Módulo WoL/Control:**
    - `/api/ai/ask` OpenAI-compatible con fallback automático en `429` y tope diario.
    - Asistente de importación del último año de recibos/facturas con pantalla de confirmación manual.
    - Módulo `control` solo `admin`: **WoL hacia `pc-principal`**, estado del PC/homelab y **Atajo de iOS** para Siri/pantalla de bloqueo.
-   - Web Push en PWA para avisos de cobro.
+   - Notificaciones locales programadas en iOS para avisos de cobro.
 3. **Fase 3 — Orca + MCP + Bot dedicado:**
    - Servidor MCP fino ligado al `user_id` del dueño.
    - Alta del bot nuevo en Orca conectado a ese MCP (`orca bot tools add`) + webhooks proactivos antes de renovaciones.
-4. **Fase 4 — Cliente iOS nativo sin Mac (opcional):**
-   - App Expo/SwiftUI compilada vía **GitHub Actions `macos-latest`** / **EAS Build** e instalada en el iPhone del dueño con **SideStore** (con widgets/controles rápidos y notificaciones locales).
 
 ---
 
