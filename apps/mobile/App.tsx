@@ -156,7 +156,7 @@ function KairosShell() {
   const topFadeHeight = insets.top + 68;
   const bottomChromeHeight = Math.max(insets.bottom, 10) + 78;
   const topFadeColors: readonly [string, string, string] = theme.isDark
-    ? ['#08080A', 'rgba(8,8,10,0.88)', 'rgba(8,8,10,0)']
+    ? ['#26262B', 'rgba(38,38,43,0.88)', 'rgba(38,38,43,0)']
     : ['#F5F5F7', 'rgba(245,245,247,0.88)', 'rgba(245,245,247,0)'];
 
   return (
@@ -275,7 +275,7 @@ function KairosShell() {
               pressed && { opacity: 0.72, transform: [{ scale: 0.94 }] },
             ]}
           >
-            <Ionicons name="add" size={22} color={theme.text} />
+            <Ionicons name="add" size={22} color={theme.accent} />
           </Pressable>
         </View>
       </View>

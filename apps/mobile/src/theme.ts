@@ -25,10 +25,16 @@ export interface LiquidTheme {
   sheetFill: string;
   inputFill: string;
   separator: string;
-  // Brand & semantic accents
+  // Brand & semantic accents (Gruvbox Orange)
   accent: string;
+  accentMuted: string;
   accentSoft: string;
+  accentBorder: string;
   accentText: string;
+  gruvYellow: string;
+  gruvGreen: string;
+  gruvRed: string;
+  gruvAqua: string;
   success: string;
   successSoft: string;
   warning: string;
@@ -49,28 +55,34 @@ export const darkTheme: LiquidTheme = {
   blurTint: 'systemChromeMaterialDark',
   blurIntensity: 36,
   sheetBlurIntensity: 56,
-  backdropGradient: ['#08080A', '#0A0A0D', '#0D0D10'] as const,
-  topSheen: 'rgba(255, 255, 255, 0.03)',
-  glassFill: '#131317',
-  glassFillStrong: '#1B1B20',
+  backdropGradient: ['#26262B', '#17171B', '#0E0E11'] as const,
+  topSheen: 'rgba(254, 128, 25, 0.06)',
+  glassFill: 'rgba(30, 30, 36, 0.78)',
+  glassFillStrong: 'rgba(36, 36, 44, 0.88)',
   glassFillSubtle: 'rgba(255, 255, 255, 0.05)',
   glassBorder: 'rgba(255, 255, 255, 0.10)',
   glassBorderStrong: 'rgba(255, 255, 255, 0.22)',
   glassBorderSubtle: 'rgba(255, 255, 255, 0.07)',
   glassHighlight: 'rgba(255, 255, 255, 0.07)',
   sheetBackdrop: 'rgba(0, 0, 0, 0.68)',
-  sheetFill: '#131317',
-  inputFill: '#1B1B20',
+  sheetFill: '#1A1A20',
+  inputFill: 'rgba(38, 38, 46, 0.85)',
   separator: 'rgba(255, 255, 255, 0.09)',
-  accent: '#ECECEE',
-  accentSoft: 'rgba(255, 255, 255, 0.12)',
-  accentText: '#08080A',
-  success: '#0aac23',
-  successSoft: 'rgba(10, 172, 35, 0.16)',
-  warning: '#fbb315',
-  warningSoft: 'rgba(251, 179, 21, 0.16)',
-  danger: '#dc3c3d',
-  dangerSoft: 'rgba(220, 60, 61, 0.16)',
+  accent: '#FE8019',
+  accentMuted: '#D65D0E',
+  accentSoft: 'rgba(254, 128, 25, 0.16)',
+  accentBorder: 'rgba(254, 128, 25, 0.40)',
+  accentText: '#14110F',
+  gruvYellow: '#FABD2F',
+  gruvGreen: '#B8BB26',
+  gruvRed: '#FB4934',
+  gruvAqua: '#8EC07C',
+  success: '#B8BB26',
+  successSoft: 'rgba(184, 187, 38, 0.16)',
+  warning: '#FABD2F',
+  warningSoft: 'rgba(250, 189, 47, 0.16)',
+  danger: '#FB4934',
+  dangerSoft: 'rgba(251, 73, 52, 0.16)',
   text: '#ECECEE',
   textSecondary: '#A8A8B0',
   textTertiary: '#787880',
@@ -84,7 +96,7 @@ export const lightTheme: LiquidTheme = {
   blurIntensity: 55,
   sheetBlurIntensity: 72,
   backdropGradient: ['#F5F5F7', '#F5F5F7', '#EFEFF2'] as const,
-  topSheen: 'rgba(0, 0, 0, 0.015)',
+  topSheen: 'rgba(214, 93, 14, 0.03)',
   glassFill: '#FFFFFF',
   glassFillStrong: '#FFFFFF',
   glassFillSubtle: 'rgba(0, 0, 0, 0.04)',
@@ -96,15 +108,21 @@ export const lightTheme: LiquidTheme = {
   sheetFill: '#FFFFFF',
   inputFill: '#F2F2F5',
   separator: 'rgba(0, 0, 0, 0.08)',
-  accent: '#111114',
-  accentSoft: 'rgba(0, 0, 0, 0.08)',
+  accent: '#D65D0E',
+  accentMuted: '#AF3A03',
+  accentSoft: 'rgba(214, 93, 14, 0.12)',
+  accentBorder: 'rgba(214, 93, 14, 0.35)',
   accentText: '#FFFFFF',
-  success: '#0aac23',
-  successSoft: 'rgba(10, 172, 35, 0.14)',
-  warning: '#fbb315',
-  warningSoft: 'rgba(251, 179, 21, 0.16)',
-  danger: '#dc3c3d',
-  dangerSoft: 'rgba(220, 60, 61, 0.14)',
+  gruvYellow: '#D79921',
+  gruvGreen: '#79740E',
+  gruvRed: '#CC241D',
+  gruvAqua: '#427B58',
+  success: '#79740E',
+  successSoft: 'rgba(121, 116, 14, 0.14)',
+  warning: '#D79921',
+  warningSoft: 'rgba(215, 153, 33, 0.16)',
+  danger: '#CC241D',
+  dangerSoft: 'rgba(204, 36, 29, 0.14)',
   text: '#111114',
   textSecondary: '#52525B',
   textTertiary: '#8E8E98',

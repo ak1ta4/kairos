@@ -42,10 +42,43 @@ interface TabMeasurement {
 }
 
 const SPRING_CONFIG = {
-  damping: 18,
-  stiffness: 210,
-  mass: 0.85,
+  damping: 15,
+  stiffness: 190,
+  mass: 0.8,
 };
+
+function AnimatedTabIcon({
+  name,
+  isActive,
+  color,
+}: {
+  name: keyof typeof Ionicons.glyphMap;
+  isActive: boolean;
+  color: string;
+}) {
+  const iconScale = useSharedValue(1);
+
+  useEffect(() => {
+    if (isActive) {
+      iconScale.value = withSequence(
+        withTiming(1.12, { duration: 100, easing: Easing.out(Easing.quad) }),
+        withSpring(1, { damping: 14, stiffness: 220, mass: 0.7 })
+      );
+    } else {
+      iconScale.value = withTiming(1, { duration: 100 });
+    }
+  }, [isActive, iconScale]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: iconScale.value }],
+  }));
+
+  return (
+    <Animated.View style={animStyle}>
+      <Ionicons name={name} size={20} color={color} />
+    </Animated.View>
+  );
+}
 
 export function LiquidTabBar({
   tabs,
@@ -89,13 +122,13 @@ export function LiquidTabBar({
     indicatorX.value = withSpring(m.x, SPRING_CONFIG);
     indicatorWidth.value = withSpring(m.width, SPRING_CONFIG);
     dropletScaleX.value = withSequence(
-      withTiming(1.14, {
+      withTiming(1.18, {
         duration: 110,
         easing: Easing.out(Easing.quad),
       }),
       withSpring(1, {
-        damping: 16,
-        stiffness: 240,
+        damping: 15,
+        stiffness: 220,
         mass: 0.75,
       })
     );
@@ -149,18 +182,18 @@ export function LiquidTabBar({
           },
         ]}
       >
-        {/* Single frosted liquid-glass droplet indicator */}
+        {/* Warm Gruvbox-tinted frosted liquid-glass droplet indicator */}
         <Animated.View
           pointerEvents="none"
           style={[
             styles.droplet,
             {
               backgroundColor: theme.isDark
-                ? 'rgba(255, 255, 255, 0.13)'
-                : 'rgba(255, 255, 255, 0.78)',
+                ? 'rgba(254, 128, 25, 0.14)'
+                : 'rgba(214, 93, 14, 0.12)',
               borderColor: theme.isDark
-                ? 'rgba(255, 255, 255, 0.22)'
-                : 'rgba(255, 255, 255, 0.85)',
+                ? 'rgba(254, 128, 25, 0.22)'
+                : 'rgba(214, 93, 14, 0.28)',
               shadowColor: theme.shadowColor,
               shadowOpacity: theme.isDark ? 0.28 : 0.08,
             },
@@ -187,16 +220,16 @@ export function LiquidTabBar({
                 pressed && !isActive && { opacity: 0.72 },
               ]}
             >
-              <Ionicons
+              <AnimatedTabIcon
                 name={isActive ? tab.activeIcon : tab.icon}
-                size={20}
-                color={isActive ? theme.text : theme.textSecondary}
+                isActive={isActive}
+                color={isActive ? theme.accent : theme.textSecondary}
               />
               <Text
                 style={[
                   styles.dockLabel,
                   {
-                    color: isActive ? theme.text : theme.textSecondary,
+                    color: isActive ? theme.accent : theme.textSecondary,
                     fontWeight: isActive ? '700' : '600',
                   },
                 ]}

@@ -1,28 +1,33 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import Animated, {
-  Easing,
+  FadeInDown,
+  useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
-  withTiming,
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
-import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../lib/api';
 import { cache } from '../lib/cache';
 import { useTheme } from '../theme';
 import { GlassButton, GlassCard, GlassSheetModal } from '../components/Glass';
+import { ApertureRings } from '../components/ApertureRings';
+import { AnimatedBar } from '../components/AnimatedBar';
+import { ServiceIcon } from '../components/ServiceIcon';
 import type {
   ContainerAction,
   ControlAuditEntry,
@@ -36,14 +41,13 @@ interface ControlScreenProps {
   bottomInset?: number;
 }
 
-type SubTabKey = 'resumen' | 'contenedores' | 'seguridad' | 'accesos';
+type SubTabKey = 'resumen' | 'contenedores' | 'seguridad';
 type ContainerFilter = 'all' | 'running' | 'issues';
 
 const SUB_TABS: ReadonlyArray<{ key: SubTabKey; label: string }> = [
   { key: 'resumen', label: 'Resumen' },
   { key: 'contenedores', label: 'Contenedores' },
   { key: 'seguridad', label: 'Seguridad' },
-  { key: 'accesos', label: 'Accesos' },
 ];
 
 const SYSTEMD_LABELS: Record<string, string> = {
@@ -95,12 +99,6 @@ function clampPct(val: number): number {
   return Math.max(0, Math.min(100, val));
 }
 
-function barColor(pct: number, ok: string, warn: string, danger: string): string {
-  if (pct >= 88) return danger;
-  if (pct >= 72) return warn;
-  return ok;
-}
-
 function isContainerIssue(c: HomelabContainer): boolean {
   const st = (c.estado || '').toLowerCase();
   return (
@@ -109,107 +107,6 @@ function isContainerIssue(c: HomelabContainer): boolean {
     st.includes('dead') ||
     st.includes('restarting') ||
     st.includes('stopped')
-  );
-}
-
-/** Refined compact 128x128 Aperture Rings SVG */
-function ApertureRings({
-  cpuPct,
-  ramPct,
-  tempPct,
-  uptimeLabel,
-  online,
-  isDark,
-}: {
-  cpuPct: number;
-  ramPct: number;
-  tempPct: number;
-  uptimeLabel: string;
-  online: boolean;
-  isDark: boolean;
-}) {
-  const size = 128;
-  const cx = size / 2;
-  const cy = size / 2;
-
-  const rings = [
-    { r: 58, pct: clampPct(cpuPct), color: isDark ? '#ECECEE' : '#111114' },
-    { r: 48, pct: clampPct(ramPct), color: isDark ? '#A8A8B0' : '#52525B' },
-    { r: 38, pct: clampPct(tempPct), color: isDark ? '#787880' : '#8E8E98' },
-  ];
-
-  const trackColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.07)';
-
-  return (
-    <View style={styles.apertureWrap}>
-      <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        <Defs>
-          <RadialGradient id="coreSphere" cx="50%" cy="35%" r="65%">
-            <Stop
-              offset="0%"
-              stopColor={isDark ? '#1B1B20' : '#26262C'}
-              stopOpacity="1"
-            />
-            <Stop
-              offset="100%"
-              stopColor={isDark ? '#0B0B0E' : '#111114'}
-              stopOpacity="1"
-            />
-          </RadialGradient>
-        </Defs>
-
-        {rings.map((ring, idx) => {
-          const circumference = 2 * Math.PI * ring.r;
-          const dashOffset = circumference * (1 - ring.pct / 100);
-          return (
-            <React.Fragment key={idx}>
-              <Circle
-                cx={cx}
-                cy={cy}
-                r={ring.r}
-                stroke={trackColor}
-                strokeWidth={2.5}
-                fill="none"
-              />
-              <Circle
-                cx={cx}
-                cy={cy}
-                r={ring.r}
-                stroke={ring.color}
-                strokeWidth={3}
-                strokeLinecap="round"
-                strokeDasharray={`${circumference} ${circumference}`}
-                strokeDashoffset={dashOffset}
-                fill="none"
-                rotation={-90}
-                origin={`${cx}, ${cy}`}
-              />
-            </React.Fragment>
-          );
-        })}
-
-        <Circle
-          cx={cx}
-          cy={cy}
-          r={27}
-          fill="url(#coreSphere)"
-          stroke={isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.14)'}
-          strokeWidth={1}
-        />
-      </Svg>
-
-      <View style={styles.apertureCenterText} pointerEvents="none">
-        <Text style={styles.apertureUptime} numberOfLines={1}>
-          {uptimeLabel}
-        </Text>
-        <View
-          style={[
-            styles.apertureDot,
-            { backgroundColor: online ? '#0aac23' : '#dc3c3d' },
-          ]}
-        />
-      </View>
-    </View>
   );
 }
 
@@ -223,11 +120,10 @@ function FlatMetricRow({
   label: string;
   valueText: string;
   pct: number;
-  color: string;
+  color?: string;
   isFirst?: boolean;
 }) {
   const { theme } = useTheme();
-  const safePct = clampPct(pct);
   return (
     <View
       style={[
@@ -249,23 +145,7 @@ function FlatMetricRow({
           {valueText}
         </Text>
       </View>
-      <View
-        style={[
-          styles.barTrack,
-          {
-            backgroundColor: theme.isDark
-              ? 'rgba(255,255,255,0.08)'
-              : 'rgba(0,0,0,0.07)',
-          },
-        ]}
-      >
-        <View
-          style={[
-            styles.barFill,
-            { width: `${safePct}%`, backgroundColor: color },
-          ]}
-        />
-      </View>
+      <AnimatedBar pct={pct} color={color} height={4} />
     </View>
   );
 }
@@ -275,7 +155,11 @@ export function ControlScreen({
   bottomInset = 96,
 }: ControlScreenProps) {
   const { theme } = useTheme();
-  const [subTab, setSubTab] = useState<SubTabKey>('resumen');
+  const { width: pageWidth } = useWindowDimensions();
+  const pagerRef = useRef<Animated.ScrollView>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [subTabBarWidth, setSubTabBarWidth] = useState(0);
+
   const [status, setStatus] = useState<ControlStatusResponse | null>(null);
   const [audit, setAudit] = useState<ControlAuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -285,6 +169,7 @@ export function ControlScreen({
   const [wolMsg, setWolMsg] = useState<string | null>(null);
   const [tinteroBusy, setTinteroBusy] = useState(false);
   const [tinteroMsg, setTinteroMsg] = useState<string | null>(null);
+  const [allShortcutsOpen, setAllShortcutsOpen] = useState(false);
 
   // Container search & filter + action sheet
   const [containerQuery, setContainerQuery] = useState('');
@@ -300,21 +185,47 @@ export function ControlScreen({
     text: string;
   } | null>(null);
 
-  // Smooth sub-tab fade
-  const tabOpacity = useSharedValue(1);
-  const tabAnimStyle = useAnimatedStyle(() => ({
-    opacity: tabOpacity.value,
-  }));
+  // Continuous 1:1 scroll tracking for horizontal pager
+  const scrollX = useSharedValue(0);
 
-  const selectSubTab = (next: SubTabKey) => {
-    if (next === subTab) return;
-    Haptics.selectionAsync().catch(() => {});
-    tabOpacity.value = 0.65;
-    setSubTab(next);
-    tabOpacity.value = withTiming(1, {
-      duration: 150,
-      easing: Easing.out(Easing.cubic),
-    });
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollX.value = event.contentOffset.x;
+    },
+  });
+
+  const innerBarWidth = Math.max(0, subTabBarWidth - 8);
+  const singleTabWidth = innerBarWidth / SUB_TABS.length;
+
+  const indicatorStyle = useAnimatedStyle(() => {
+    const translateX =
+      pageWidth > 0 && singleTabWidth > 0
+        ? (scrollX.value / pageWidth) * singleTabWidth
+        : 0;
+    return {
+      width: singleTabWidth,
+      transform: [{ translateX }],
+    };
+  }, [pageWidth, singleTabWidth]);
+
+  const handleSubTabPress = (index: number) => {
+    if (index !== activeIndex) {
+      Haptics.selectionAsync().catch(() => {});
+      setActiveIndex(index);
+    }
+    pagerRef.current?.scrollTo({ x: index * pageWidth, animated: true });
+  };
+
+  const handleMomentumScrollEnd = (
+    e: NativeSyntheticEvent<NativeScrollEvent>
+  ) => {
+    if (pageWidth <= 0) return;
+    const nextIdx = Math.round(e.nativeEvent.contentOffset.x / pageWidth);
+    const clamped = Math.max(0, Math.min(SUB_TABS.length - 1, nextIdx));
+    if (clamped !== activeIndex) {
+      Haptics.selectionAsync().catch(() => {});
+      setActiveIndex(clamped);
+    }
   };
 
   const loadData = useCallback(async (isRefresh = false) => {
@@ -515,26 +426,21 @@ export function ControlScreen({
     (seg?.suricata?.n_graves_nuevas ?? 0) +
     (seg?.antivirus?.n_infectados ?? 0);
 
-  const services = status?.services ?? [];
+  const services = useMemo(() => status?.services ?? [], [status?.services]);
+  const flatServices = useMemo(
+    () =>
+      services.flatMap((g) =>
+        g.servicios.map((s) => ({ ...s, grupo: g.grupo }))
+      ),
+    [services]
+  );
+  const visibleShortcuts = flatServices.slice(0, 8);
+  const hasMoreShortcuts = flatServices.length > 8;
 
   return (
     <View style={styles.flex}>
-      <ScrollView
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingTop: topInset, paddingBottom: bottomInset + 24 },
-        ]}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => loadData(true)}
-            tintColor={theme.accent}
-            progressViewOffset={topInset}
-          />
-        }
-      >
-        {/* Header */}
+      {/* Fixed Header + 1:1 Synchronized Sub-Tab Bar */}
+      <View style={[styles.fixedHeader, { paddingTop: topInset }]}>
         <View style={styles.headerBlock}>
           <View style={styles.headerTitleRow}>
             <Text style={[styles.largeTitle, { color: theme.text }]}>
@@ -573,70 +479,114 @@ export function ControlScreen({
           </Text>
         </View>
 
-        {/* Horizontal Sub-Tab Pill Bar */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.subTabRow}
-          style={styles.subTabScroll}
+        {/* 1:1 Synchronized Sub-Tab Segmented Bar */}
+        <View
+          onLayout={(e) => setSubTabBarWidth(e.nativeEvent.layout.width)}
+          style={[
+            styles.subTabTrack,
+            {
+              backgroundColor: theme.glassFill,
+              borderColor: theme.glassBorder,
+            },
+          ]}
         >
-          {SUB_TABS.map((t) => {
-            const active = subTab === t.key;
+          {singleTabWidth > 0 && (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.subTabIndicator,
+                {
+                  backgroundColor: theme.accent,
+                },
+                indicatorStyle,
+              ]}
+            />
+          )}
+          {SUB_TABS.map((t, idx) => {
+            const active = activeIndex === idx;
             return (
               <Pressable
                 key={t.key}
-                onPress={() => selectSubTab(t.key)}
-                style={[
-                  styles.subTabPill,
-                  {
-                    backgroundColor: active
-                      ? theme.accent
-                      : theme.glassFillSubtle,
-                    borderColor: active ? theme.accent : theme.glassBorder,
-                  },
-                ]}
+                onPress={() => handleSubTabPress(idx)}
+                style={styles.subTabItem}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
               >
                 <Text
                   style={[
                     styles.subTabText,
                     {
                       color: active ? theme.accentText : theme.textSecondary,
-                      fontWeight: active ? '600' : '500',
+                      fontWeight: active ? '700' : '600',
                     },
                   ]}
+                  numberOfLines={1}
                 >
                   {t.label}
                 </Text>
               </Pressable>
             );
           })}
-        </ScrollView>
+        </View>
+      </View>
 
-        {loading && !status ? (
-          <View style={styles.centerPad}>
-            <ActivityIndicator color={theme.accent} size="large" />
-          </View>
-        ) : (
-          <Animated.View style={[styles.tabBody, tabAnimStyle]}>
-            {/* ==================== SUB-TAB 1: RESUMEN ==================== */}
-            {subTab === 'resumen' && (
-              <>
-                {/* Compact 2-Column Aperture Rings Hero Card */}
-                <GlassCard radius={20} contentStyle={styles.heroCard}>
-                  <View style={styles.heroHorizontal}>
-                    <ApertureRings
-                      cpuPct={cpuLoadPct}
-                      ramPct={ramPct}
-                      tempPct={tempRingPct}
-                      uptimeLabel={formatUptimeShort(
-                        snap?.host?.uptime_segundos
-                      )}
-                      online={homelabUp}
-                      isDark={theme.isDark}
-                    />
+      {loading && !status ? (
+        <View style={styles.centerPad}>
+          <ActivityIndicator color={theme.accent} size="large" />
+        </View>
+      ) : (
+        /* Horizontal 3-Page Swipeable Pager */
+        <Animated.ScrollView
+          ref={pagerRef}
+          horizontal
+          pagingEnabled
+          showsHorizontalScrollIndicator={false}
+          scrollEventThrottle={16}
+          decelerationRate="fast"
+          onScroll={scrollHandler}
+          onMomentumScrollEnd={handleMomentumScrollEnd}
+          style={styles.flex}
+        >
+          {/* ==================== PAGE 1: RESUMEN ==================== */}
+          <ScrollView
+            style={{ width: pageWidth }}
+            contentContainerStyle={[
+              styles.pageContent,
+              { paddingBottom: bottomInset + 24 },
+            ]}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => loadData(true)}
+                tintColor={theme.accent}
+              />
+            }
+          >
+            {/* Compact 2-Column Aperture Rings Hero Card */}
+            <Animated.View
+              entering={FadeInDown.delay(0).springify().damping(18).stiffness(160)}
+            >
+              <GlassCard radius={20} contentStyle={styles.heroCard}>
+                <View style={styles.heroHorizontal}>
+                  <ApertureRings
+                    cpuPct={cpuLoadPct}
+                    ramPct={ramPct}
+                    tempPct={tempRingPct}
+                    uptimeLabel={formatUptimeShort(snap?.host?.uptime_segundos)}
+                    online={homelabUp}
+                    isDark={theme.isDark}
+                  />
 
-                    <View style={styles.heroReadout}>
-                      <View style={styles.readoutRow}>
+                  <View style={styles.heroReadout}>
+                    <View style={styles.readoutRow}>
+                      <View style={styles.readoutLabelWrap}>
+                        <View
+                          style={[
+                            styles.ringLegendDot,
+                            { backgroundColor: theme.accent },
+                          ]}
+                        />
                         <Text
                           style={[
                             styles.readoutLabel,
@@ -645,19 +595,25 @@ export function ControlScreen({
                         >
                           CPU
                         </Text>
-                        <Text
-                          style={[styles.readoutVal, { color: theme.text }]}
-                        >
-                          {snap?.host?.load_avg ? load1m.toFixed(2) : '—'}
-                        </Text>
                       </View>
-                      <View
-                        style={[
-                          styles.readoutDivider,
-                          { backgroundColor: theme.separator },
-                        ]}
-                      />
-                      <View style={styles.readoutRow}>
+                      <Text style={[styles.readoutVal, { color: theme.text }]}>
+                        {snap?.host?.load_avg ? load1m.toFixed(2) : '—'}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.readoutDivider,
+                        { backgroundColor: theme.separator },
+                      ]}
+                    />
+                    <View style={styles.readoutRow}>
+                      <View style={styles.readoutLabelWrap}>
+                        <View
+                          style={[
+                            styles.ringLegendDot,
+                            { backgroundColor: theme.gruvYellow },
+                          ]}
+                        />
                         <Text
                           style={[
                             styles.readoutLabel,
@@ -666,19 +622,25 @@ export function ControlScreen({
                         >
                           RAM
                         </Text>
-                        <Text
-                          style={[styles.readoutVal, { color: theme.text }]}
-                        >
-                          {ramTotal > 0 ? `${Math.round(ramPct)}%` : '—'}
-                        </Text>
                       </View>
-                      <View
-                        style={[
-                          styles.readoutDivider,
-                          { backgroundColor: theme.separator },
-                        ]}
-                      />
-                      <View style={styles.readoutRow}>
+                      <Text style={[styles.readoutVal, { color: theme.text }]}>
+                        {ramTotal > 0 ? `${Math.round(ramPct)}%` : '—'}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.readoutDivider,
+                        { backgroundColor: theme.separator },
+                      ]}
+                    />
+                    <View style={styles.readoutRow}>
+                      <View style={styles.readoutLabelWrap}>
+                        <View
+                          style={[
+                            styles.ringLegendDot,
+                            { backgroundColor: theme.gruvRed },
+                          ]}
+                        />
                         <Text
                           style={[
                             styles.readoutLabel,
@@ -687,839 +649,911 @@ export function ControlScreen({
                         >
                           Temp
                         </Text>
-                        <Text
-                          style={[styles.readoutVal, { color: theme.text }]}
-                        >
-                          {cpuTemp !== null ? `${Math.round(cpuTemp)}°C` : '—'}
-                        </Text>
                       </View>
-                      <View
-                        style={[
-                          styles.readoutDivider,
-                          { backgroundColor: theme.separator },
-                        ]}
-                      />
-                      <View style={styles.readoutRow}>
-                        <Text
-                          style={[
-                            styles.readoutLabel,
-                            { color: theme.textTertiary },
-                          ]}
-                        >
-                          Docker
-                        </Text>
-                        <View style={styles.dockerInline}>
-                          <View
-                            style={[
-                              styles.miniDot,
-                              {
-                                backgroundColor:
-                                  dockerIssues > 0
-                                    ? theme.warning
-                                    : '#0aac23',
-                              },
-                            ]}
-                          />
-                          <Text
-                            style={[styles.readoutVal, { color: theme.text }]}
-                          >
-                            {dockerTotal > 0
-                              ? `${dockerRunning}/${dockerTotal}`
-                              : '—'}
-                          </Text>
-                        </View>
-                      </View>
+                      <Text style={[styles.readoutVal, { color: theme.text }]}>
+                        {cpuTemp !== null ? `${Math.round(cpuTemp)}°C` : '—'}
+                      </Text>
                     </View>
-                  </View>
-                </GlassCard>
-
-                {/* Control Rápido (PC & Tintero) — ONE clean card, 2 hairline rows */}
-                <Text
-                  style={[styles.groupTitle, { color: theme.textTertiary }]}
-                >
-                  CONTROL RÁPIDO
-                </Text>
-                <GlassCard radius={20} contentStyle={styles.groupedCard}>
-                  {/* Row 1: PC Principal */}
-                  <View style={styles.controlRow}>
-                    <View style={styles.controlLeft}>
-                      <View
-                        style={[
-                          styles.statusDot,
-                          {
-                            backgroundColor: pcOnline
-                              ? '#0aac23'
-                              : theme.textTertiary,
-                          },
-                        ]}
-                      />
-                      <View style={styles.controlTextWrap}>
-                        <Text
-                          style={[styles.controlTitle, { color: theme.text }]}
-                          numberOfLines={1}
-                        >
-                          PC Principal · Arch
-                        </Text>
-                        <Text
-                          style={[
-                            styles.controlSub,
-                            { color: theme.textSecondary },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {pcOnline ? 'Online' : 'Offline'}
-                          {status?.pc.host ? ` · ${status.pc.host}` : ''}
-                        </Text>
-                      </View>
-                    </View>
-                    <Pressable
-                      disabled={waking}
-                      onPress={handleWake}
-                      style={({ pressed }) => [
-                        styles.compactPillBtn,
-                        {
-                          backgroundColor: theme.glassFillSubtle,
-                          borderColor: theme.glassBorderStrong,
-                          opacity: waking ? 0.5 : pressed ? 0.72 : 1,
-                        },
+                    <View
+                      style={[
+                        styles.readoutDivider,
+                        { backgroundColor: theme.separator },
                       ]}
-                    >
+                    />
+                    <View style={styles.readoutRow}>
                       <Text
                         style={[
-                          styles.compactPillText,
-                          { color: theme.text },
+                          styles.readoutLabel,
+                          { color: theme.textTertiary },
                         ]}
                       >
-                        {waking ? '...' : pcOnline ? 'Online' : 'Wake'}
+                        Docker
                       </Text>
-                    </Pressable>
+                      <View style={styles.dockerInline}>
+                        <View
+                          style={[
+                            styles.miniDot,
+                            {
+                              backgroundColor:
+                                dockerIssues > 0
+                                  ? theme.gruvYellow
+                                  : theme.gruvGreen,
+                            },
+                          ]}
+                        />
+                        <Text style={[styles.readoutVal, { color: theme.text }]}>
+                          {dockerTotal > 0
+                            ? `${dockerRunning}/${dockerTotal}`
+                            : '—'}
+                        </Text>
+                      </View>
+                    </View>
                   </View>
+                </View>
+              </GlassCard>
+            </Animated.View>
 
-                  {/* Row 2: Tintero */}
-                  <View
-                    style={[
-                      styles.controlRow,
-                      {
-                        borderTopWidth: StyleSheet.hairlineWidth,
-                        borderTopColor: theme.separator,
-                      },
-                    ]}
+            {/* Quick Shortcuts (Accesos rápidos) right on Resumen */}
+            {flatServices.length > 0 && (
+              <Animated.View
+                entering={FadeInDown.delay(45)
+                  .springify()
+                  .damping(18)
+                  .stiffness(160)}
+                style={styles.sectionBlock}
+              >
+                <View style={styles.sectionHeaderRow}>
+                  <Text
+                    style={[styles.groupTitle, { color: theme.textTertiary }]}
                   >
-                    <View style={styles.controlLeft}>
-                      <View
-                        style={[
-                          styles.statusDot,
-                          {
-                            backgroundColor: tinteroOnline
-                              ? '#0aac23'
-                              : theme.textTertiary,
-                          },
-                        ]}
-                      />
-                      <View style={styles.controlTextWrap}>
-                        <Text
-                          style={[styles.controlTitle, { color: theme.text }]}
-                          numberOfLines={1}
-                        >
-                          Tintero · :8085
-                        </Text>
-                        <Text
-                          style={[
-                            styles.controlSub,
-                            { color: theme.textSecondary },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {tinteroOnline ? 'Activo' : 'Apagado'}
-                          {tinteroModel ? ` · ${tinteroModel}` : ''}
-                        </Text>
-                      </View>
-                    </View>
+                    ACCESOS RÁPIDOS
+                  </Text>
+                  {hasMoreShortcuts && (
                     <Pressable
-                      disabled={tinteroBusy}
-                      onPress={() =>
-                        handleTintero(tinteroOnline ? 'stop' : 'start')
-                      }
-                      style={({ pressed }) => [
-                        styles.compactPillBtn,
-                        {
-                          backgroundColor: tinteroOnline
-                            ? 'rgba(220, 60, 61, 0.10)'
-                            : 'rgba(10, 172, 35, 0.10)',
-                          borderColor: tinteroOnline
-                            ? 'rgba(220, 60, 61, 0.40)'
-                            : 'rgba(10, 172, 35, 0.45)',
-                          opacity: tinteroBusy ? 0.5 : pressed ? 0.72 : 1,
-                        },
-                      ]}
+                      onPress={() => {
+                        Haptics.selectionAsync().catch(() => {});
+                        setAllShortcutsOpen(true);
+                      }}
+                      hitSlop={8}
                     >
                       <Text
-                        style={[
-                          styles.compactPillText,
-                          {
-                            color: tinteroOnline ? theme.danger : '#0aac23',
-                          },
-                        ]}
+                        style={[styles.seeAllText, { color: theme.accent }]}
                       >
-                        {tinteroBusy
-                          ? '...'
-                          : tinteroOnline
-                            ? 'Parar'
-                            : 'Encender'}
+                        Ver todos ({flatServices.length})
                       </Text>
-                    </Pressable>
-                  </View>
-                </GlassCard>
-
-                {wolMsg ? (
-                  <Text style={[styles.inlineNotice, { color: theme.textSecondary }]}>
-                    {wolMsg}
-                  </Text>
-                ) : null}
-                {tinteroMsg ? (
-                  <Text style={[styles.inlineNotice, { color: theme.textSecondary }]}>
-                    {tinteroMsg}
-                  </Text>
-                ) : null}
-
-                {/* Rendimiento & Discos — ONE flat hairline-separated card, NO nested boxes */}
-                <Text
-                  style={[styles.groupTitle, { color: theme.textTertiary }]}
-                >
-                  RENDIMIENTO & DISCOS
-                </Text>
-                <GlassCard radius={20} contentStyle={styles.groupedCard}>
-                  <FlatMetricRow
-                    isFirst
-                    label="RAM"
-                    valueText={
-                      ramTotal > 0
-                        ? `${mibToGb(ramUsed)} / ${mibToGb(ramTotal)} · ${Math.round(ramPct)}%`
-                        : '—'
-                    }
-                    pct={ramPct}
-                    color={barColor(
-                      ramPct,
-                      theme.text,
-                      theme.warning,
-                      theme.danger
-                    )}
-                  />
-                  {swapTotal > 0 && (
-                    <FlatMetricRow
-                      label="Swap"
-                      valueText={`${mibToGb(swapUsed)} / ${mibToGb(swapTotal)} · ${Math.round(swapPct)}%`}
-                      pct={swapPct}
-                      color={barColor(
-                        swapPct,
-                        theme.textSecondary,
-                        theme.warning,
-                        theme.danger
-                      )}
-                    />
-                  )}
-                  {(snap?.discos ?? []).map((disk) => (
-                    <FlatMetricRow
-                      key={disk.punto}
-                      label={formatDiskLabel(disk.punto)}
-                      valueText={`${disk.usado_gb.toFixed(0)} / ${disk.total_gb.toFixed(0)} GB · ${Math.round(disk.pct)}%`}
-                      pct={disk.pct}
-                      color={barColor(
-                        disk.pct,
-                        theme.text,
-                        theme.warning,
-                        theme.danger
-                      )}
-                    />
-                  ))}
-                  {gpu && (
-                    <FlatMetricRow
-                      label={formatGpuShortName(gpu.modelo)}
-                      valueText={`${gpu.temp_c ?? '—'}°C · ${gpu.vram_usada_mib ?? 0}/${gpu.vram_total_mib ?? 0} MiB`}
-                      pct={gpuVramPct}
-                      color={barColor(
-                        gpuVramPct,
-                        '#0aac23',
-                        theme.warning,
-                        theme.danger
-                      )}
-                    />
-                  )}
-                </GlassCard>
-              </>
-            )}
-
-            {/* ==================== SUB-TAB 2: CONTENEDORES ==================== */}
-            {subTab === 'contenedores' && (
-              <>
-                <View
-                  style={[
-                    styles.searchBox,
-                    {
-                      backgroundColor: theme.inputFill,
-                      borderColor: theme.glassBorder,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name="search"
-                    size={15}
-                    color={theme.textTertiary}
-                  />
-                  <TextInput
-                    value={containerQuery}
-                    onChangeText={setContainerQuery}
-                    placeholder="Buscar contenedor..."
-                    placeholderTextColor={theme.textTertiary}
-                    style={[styles.searchInput, { color: theme.text }]}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                  />
-                  {containerQuery.length > 0 && (
-                    <Pressable onPress={() => setContainerQuery('')}>
-                      <Ionicons
-                        name="close-circle"
-                        size={16}
-                        color={theme.textTertiary}
-                      />
                     </Pressable>
                   )}
                 </View>
 
-                <View style={styles.chipRow}>
-                  {(
-                    [
-                      { key: 'all', label: `Todos (${dockerTotal})` },
-                      { key: 'running', label: `Activos (${dockerRunning})` },
-                      { key: 'issues', label: `Problemas (${dockerIssues})` },
-                    ] as const
-                  ).map((chip) => {
-                    const active = containerFilter === chip.key;
-                    return (
+                <GlassCard radius={20} contentStyle={styles.shortcutsCard}>
+                  <View style={styles.shortcutsGrid}>
+                    {visibleShortcuts.map((s) => (
                       <Pressable
-                        key={chip.key}
+                        key={`${s.grupo}-${s.nombre}`}
                         onPress={() => {
-                          Haptics.selectionAsync().catch(() => {});
-                          setContainerFilter(chip.key);
+                          Haptics.impactAsync(
+                            Haptics.ImpactFeedbackStyle.Light
+                          ).catch(() => {});
+                          Linking.openURL(s.url).catch(() => {});
                         }}
-                        style={[
-                          styles.filterChip,
-                          {
-                            backgroundColor: active
-                              ? theme.accent
-                              : theme.glassFillSubtle,
-                            borderColor: active
-                              ? theme.accent
-                              : theme.glassBorderSubtle,
+                        style={({ pressed }) => [
+                          styles.shortcutCell,
+                          pressed && {
+                            opacity: 0.72,
+                            transform: [{ scale: 0.94 }],
                           },
                         ]}
                       >
-                        <Text
+                        <View
                           style={[
-                            styles.filterChipText,
+                            styles.shortcutTile,
                             {
-                              color: active
-                                ? theme.accentText
-                                : theme.textSecondary,
+                              backgroundColor: theme.isDark
+                                ? 'rgba(20, 20, 25, 0.85)'
+                                : 'rgba(0, 0, 0, 0.04)',
+                              borderColor: theme.glassBorder,
                             },
                           ]}
                         >
-                          {chip.label}
+                          <ServiceIcon name={s.nombre} size={30} />
+                        </View>
+                        <Text
+                          style={[
+                            styles.shortcutLabel,
+                            { color: theme.textSecondary },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {s.nombre}
                         </Text>
                       </Pressable>
-                    );
-                  })}
-                </View>
-
-                <GlassCard radius={20} contentStyle={styles.groupedCard}>
-                  {filteredContainers.length === 0 ? (
-                    <View style={styles.emptyPad}>
-                      <Text
-                        style={[
-                          styles.emptyText,
-                          { color: theme.textSecondary },
-                        ]}
-                      >
-                        Sin contenedores que coincidan.
-                      </Text>
-                    </View>
-                  ) : (
-                    filteredContainers.map((c, idx) => {
-                      const issue = isContainerIssue(c);
-                      const cpuStr =
-                        c.cpu !== undefined && c.cpu !== '' ? String(c.cpu) : '';
-                      const memStr = c.mem ? String(c.mem) : '';
-                      return (
-                        <Pressable
-                          key={c.nombre}
-                          onPress={() => openContainerSheet(c)}
-                          style={({ pressed }) => [
-                            styles.containerRow,
-                            idx > 0 && {
-                              borderTopWidth: StyleSheet.hairlineWidth,
-                              borderTopColor: theme.separator,
-                            },
-                            pressed && {
-                              backgroundColor: theme.glassFillSubtle,
-                            },
-                          ]}
-                        >
-                          <View style={styles.containerRowLeft}>
-                            <View
-                              style={[
-                                styles.statusDot,
-                                {
-                                  backgroundColor: issue
-                                    ? theme.danger
-                                    : '#0aac23',
-                                },
-                              ]}
-                            />
-                            <View style={styles.containerNameCol}>
-                              <Text
-                                style={[
-                                  styles.containerRowName,
-                                  { color: theme.text },
-                                ]}
-                                numberOfLines={1}
-                              >
-                                {c.nombre}
-                              </Text>
-                              {c.detalle ? (
-                                <Text
-                                  style={[
-                                    styles.containerRowSub,
-                                    { color: theme.textTertiary },
-                                  ]}
-                                  numberOfLines={1}
-                                >
-                                  {c.detalle}
-                                </Text>
-                              ) : null}
-                            </View>
-                          </View>
-
-                          <View style={styles.containerRowRight}>
-                            <View style={styles.containerStatsCol}>
-                              {cpuStr ? (
-                                <Text
-                                  style={[
-                                    styles.containerStatVal,
-                                    { color: theme.textSecondary },
-                                  ]}
-                                  numberOfLines={1}
-                                >
-                                  {cpuStr}
-                                </Text>
-                              ) : null}
-                              {memStr ? (
-                                <Text
-                                  style={[
-                                    styles.containerStatMem,
-                                    { color: theme.textTertiary },
-                                  ]}
-                                  numberOfLines={1}
-                                >
-                                  {memStr}
-                                </Text>
-                              ) : null}
-                            </View>
-                            <Ionicons
-                              name="chevron-forward"
-                              size={15}
-                              color={theme.textTertiary}
-                            />
-                          </View>
-                        </Pressable>
-                      );
-                    })
-                  )}
+                    ))}
+                  </View>
                 </GlassCard>
-              </>
+              </Animated.View>
             )}
 
-            {/* ==================== SUB-TAB 3: SEGURIDAD ==================== */}
-            {subTab === 'seguridad' && (
-              <>
-                {/* Anomalías Pill */}
+            {/* Control Rápido (PC & Tintero) */}
+            <Animated.View
+              entering={FadeInDown.delay(90)
+                .springify()
+                .damping(18)
+                .stiffness(160)}
+              style={styles.sectionBlock}
+            >
+              <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
+                CONTROL RÁPIDO
+              </Text>
+              <GlassCard radius={20} contentStyle={styles.groupedCard}>
+                {/* Row 1: PC Principal */}
+                <View style={styles.controlRow}>
+                  <View style={styles.controlLeft}>
+                    <View
+                      style={[
+                        styles.statusDot,
+                        {
+                          backgroundColor: pcOnline
+                            ? theme.gruvGreen
+                            : theme.textTertiary,
+                        },
+                      ]}
+                    />
+                    <View style={styles.controlTextWrap}>
+                      <Text
+                        style={[styles.controlTitle, { color: theme.text }]}
+                        numberOfLines={1}
+                      >
+                        PC Principal · Arch
+                      </Text>
+                      <Text
+                        style={[
+                          styles.controlSub,
+                          { color: theme.textSecondary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {pcOnline ? 'Online' : 'Offline'}
+                        {status?.pc.host ? ` · ${status.pc.host}` : ''}
+                      </Text>
+                    </View>
+                  </View>
+                  <Pressable
+                    disabled={waking}
+                    onPress={handleWake}
+                    style={({ pressed }) => [
+                      styles.compactPillBtn,
+                      {
+                        backgroundColor: pcOnline
+                          ? theme.glassFillSubtle
+                          : theme.accent,
+                        borderColor: pcOnline
+                          ? theme.glassBorderStrong
+                          : theme.accent,
+                        opacity: waking ? 0.5 : pressed ? 0.78 : 1,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.compactPillText,
+                        {
+                          color: pcOnline ? theme.text : theme.accentText,
+                        },
+                      ]}
+                    >
+                      {waking ? '...' : pcOnline ? 'Online' : 'Wake'}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {/* Row 2: Tintero */}
                 <View
                   style={[
-                    styles.anomalyPill,
+                    styles.controlRow,
                     {
-                      backgroundColor:
-                        anomaliesCount > 0
-                          ? 'rgba(220, 60, 61, 0.12)'
-                          : 'rgba(10, 172, 35, 0.12)',
-                      borderColor:
-                        anomaliesCount > 0
-                          ? 'rgba(220, 60, 61, 0.32)'
-                          : 'rgba(10, 172, 35, 0.32)',
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: theme.separator,
                     },
                   ]}
                 >
-                  <View
-                    style={[
-                      styles.statusDot,
+                  <View style={styles.controlLeft}>
+                    <View
+                      style={[
+                        styles.statusDot,
+                        {
+                          backgroundColor: tinteroOnline
+                            ? theme.gruvGreen
+                            : theme.textTertiary,
+                        },
+                      ]}
+                    />
+                    <View style={styles.controlTextWrap}>
+                      <Text
+                        style={[styles.controlTitle, { color: theme.text }]}
+                        numberOfLines={1}
+                      >
+                        Tintero · :8085
+                      </Text>
+                      <Text
+                        style={[
+                          styles.controlSub,
+                          { color: theme.textSecondary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {tinteroOnline ? 'Activo' : 'Apagado'}
+                        {tinteroModel ? ` · ${tinteroModel}` : ''}
+                      </Text>
+                    </View>
+                  </View>
+                  <Pressable
+                    disabled={tinteroBusy}
+                    onPress={() =>
+                      handleTintero(tinteroOnline ? 'stop' : 'start')
+                    }
+                    style={({ pressed }) => [
+                      styles.compactPillBtn,
                       {
-                        backgroundColor:
-                          anomaliesCount > 0 ? theme.danger : '#0aac23',
+                        backgroundColor: tinteroOnline
+                          ? theme.dangerSoft
+                          : theme.accent,
+                        borderColor: tinteroOnline
+                          ? 'rgba(251, 73, 52, 0.42)'
+                          : theme.accent,
+                        opacity: tinteroBusy ? 0.5 : pressed ? 0.78 : 1,
                       },
                     ]}
+                  >
+                    <Text
+                      style={[
+                        styles.compactPillText,
+                        {
+                          color: tinteroOnline
+                            ? theme.gruvRed
+                            : theme.accentText,
+                        },
+                      ]}
+                    >
+                      {tinteroBusy
+                        ? '...'
+                        : tinteroOnline
+                          ? 'Parar'
+                          : 'Encender'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </GlassCard>
+
+              {wolMsg ? (
+                <Text
+                  style={[styles.inlineNotice, { color: theme.textSecondary }]}
+                >
+                  {wolMsg}
+                </Text>
+              ) : null}
+              {tinteroMsg ? (
+                <Text
+                  style={[styles.inlineNotice, { color: theme.textSecondary }]}
+                >
+                  {tinteroMsg}
+                </Text>
+              ) : null}
+            </Animated.View>
+
+            {/* Rendimiento & Discos */}
+            <Animated.View
+              entering={FadeInDown.delay(135)
+                .springify()
+                .damping(18)
+                .stiffness(160)}
+              style={styles.sectionBlock}
+            >
+              <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
+                RENDIMIENTO & DISCOS
+              </Text>
+              <GlassCard radius={20} contentStyle={styles.groupedCard}>
+                <FlatMetricRow
+                  isFirst
+                  label="RAM"
+                  valueText={
+                    ramTotal > 0
+                      ? `${mibToGb(ramUsed)} / ${mibToGb(ramTotal)} · ${Math.round(ramPct)}%`
+                      : '—'
+                  }
+                  pct={ramPct}
+                />
+                {swapTotal > 0 && (
+                  <FlatMetricRow
+                    label="Swap"
+                    valueText={`${mibToGb(swapUsed)} / ${mibToGb(swapTotal)} · ${Math.round(swapPct)}%`}
+                    pct={swapPct}
+                    color={swapPct > 85 ? theme.gruvRed : theme.gruvYellow}
                   />
-                  <Text
+                )}
+                {(snap?.discos ?? []).map((disk) => (
+                  <FlatMetricRow
+                    key={disk.punto}
+                    label={formatDiskLabel(disk.punto)}
+                    valueText={`${disk.usado_gb.toFixed(0)} / ${disk.total_gb.toFixed(0)} GB · ${Math.round(disk.pct)}%`}
+                    pct={disk.pct}
+                  />
+                ))}
+                {gpu && (
+                  <FlatMetricRow
+                    label={formatGpuShortName(gpu.modelo)}
+                    valueText={`${gpu.temp_c ?? '—'}°C · ${gpu.vram_usada_mib ?? 0}/${gpu.vram_total_mib ?? 0} MiB`}
+                    pct={gpuVramPct}
+                    color={
+                      gpuVramPct > 85 ? theme.gruvRed : theme.gruvAqua
+                    }
+                  />
+                )}
+              </GlassCard>
+            </Animated.View>
+          </ScrollView>
+
+          {/* ==================== PAGE 2: CONTENEDORES ==================== */}
+          <ScrollView
+            style={{ width: pageWidth }}
+            contentContainerStyle={[
+              styles.pageContent,
+              { paddingBottom: bottomInset + 24 },
+            ]}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => loadData(true)}
+                tintColor={theme.accent}
+              />
+            }
+          >
+            <View
+              style={[
+                styles.searchBox,
+                {
+                  backgroundColor: theme.inputFill,
+                  borderColor: theme.glassBorder,
+                },
+              ]}
+            >
+              <Ionicons name="search" size={15} color={theme.textTertiary} />
+              <TextInput
+                value={containerQuery}
+                onChangeText={setContainerQuery}
+                placeholder="Buscar contenedor..."
+                placeholderTextColor={theme.textTertiary}
+                style={[styles.searchInput, { color: theme.text }]}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              {containerQuery.length > 0 && (
+                <Pressable onPress={() => setContainerQuery('')}>
+                  <Ionicons
+                    name="close-circle"
+                    size={16}
+                    color={theme.textTertiary}
+                  />
+                </Pressable>
+              )}
+            </View>
+
+            <View style={styles.chipRow}>
+              {(
+                [
+                  { key: 'all', label: `Todos (${dockerTotal})` },
+                  { key: 'running', label: `Activos (${dockerRunning})` },
+                  { key: 'issues', label: `Problemas (${dockerIssues})` },
+                ] as const
+              ).map((chip) => {
+                const active = containerFilter === chip.key;
+                return (
+                  <Pressable
+                    key={chip.key}
+                    onPress={() => {
+                      Haptics.selectionAsync().catch(() => {});
+                      setContainerFilter(chip.key);
+                    }}
                     style={[
-                      styles.anomalyPillText,
-                      { color: anomaliesCount > 0 ? theme.danger : '#0aac23' },
+                      styles.filterChip,
+                      {
+                        backgroundColor: active
+                          ? theme.accent
+                          : theme.glassFillSubtle,
+                        borderColor: active
+                          ? theme.accent
+                          : theme.glassBorderSubtle,
+                      },
                     ]}
                   >
-                    {anomaliesCount > 0
-                      ? `${anomaliesCount} anomalías activas`
-                      : 'Sin anomalías activas'}
+                    <Text
+                      style={[
+                        styles.filterChipText,
+                        {
+                          color: active
+                            ? theme.accentText
+                            : theme.textSecondary,
+                        },
+                      ]}
+                    >
+                      {chip.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <GlassCard radius={20} contentStyle={styles.groupedCard}>
+              {filteredContainers.length === 0 ? (
+                <View style={styles.emptyPad}>
+                  <Text
+                    style={[styles.emptyText, { color: theme.textSecondary }]}
+                  >
+                    Sin contenedores que coincidan.
+                  </Text>
+                </View>
+              ) : (
+                filteredContainers.map((c, idx) => {
+                  const issue = isContainerIssue(c);
+                  const cpuStr =
+                    c.cpu !== undefined && c.cpu !== '' ? String(c.cpu) : '';
+                  const memStr = c.mem ? String(c.mem) : '';
+                  return (
+                    <Pressable
+                      key={c.nombre}
+                      onPress={() => openContainerSheet(c)}
+                      style={({ pressed }) => [
+                        styles.containerRow,
+                        idx > 0 && {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: theme.separator,
+                        },
+                        pressed && {
+                          backgroundColor: theme.glassFillSubtle,
+                        },
+                      ]}
+                    >
+                      <View style={styles.containerRowLeft}>
+                        <View
+                          style={[
+                            styles.statusDot,
+                            {
+                              backgroundColor: issue
+                                ? theme.gruvRed
+                                : theme.gruvGreen,
+                            },
+                          ]}
+                        />
+                        <View style={styles.containerNameCol}>
+                          <Text
+                            style={[
+                              styles.containerRowName,
+                              { color: theme.text },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {c.nombre}
+                          </Text>
+                          {c.detalle ? (
+                            <Text
+                              style={[
+                                styles.containerRowSub,
+                                { color: theme.textTertiary },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {c.detalle}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </View>
+
+                      <View style={styles.containerRowRight}>
+                        <View style={styles.containerStatsCol}>
+                          {cpuStr ? (
+                            <Text
+                              style={[
+                                styles.containerStatVal,
+                                { color: theme.textSecondary },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {cpuStr}
+                            </Text>
+                          ) : null}
+                          {memStr ? (
+                            <Text
+                              style={[
+                                styles.containerStatMem,
+                                { color: theme.textTertiary },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {memStr}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <Ionicons
+                          name="chevron-forward"
+                          size={15}
+                          color={theme.textTertiary}
+                        />
+                      </View>
+                    </Pressable>
+                  );
+                })
+              )}
+            </GlassCard>
+          </ScrollView>
+
+          {/* ==================== PAGE 3: SEGURIDAD ==================== */}
+          <ScrollView
+            style={{ width: pageWidth }}
+            contentContainerStyle={[
+              styles.pageContent,
+              { paddingBottom: bottomInset + 24 },
+            ]}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => loadData(true)}
+                tintColor={theme.accent}
+              />
+            }
+          >
+            {/* Anomalías Pill */}
+            <View
+              style={[
+                styles.anomalyPill,
+                {
+                  backgroundColor:
+                    anomaliesCount > 0 ? theme.dangerSoft : theme.successSoft,
+                  borderColor:
+                    anomaliesCount > 0
+                      ? 'rgba(251, 73, 52, 0.35)'
+                      : 'rgba(184, 187, 38, 0.35)',
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.statusDot,
+                  {
+                    backgroundColor:
+                      anomaliesCount > 0 ? theme.gruvRed : theme.gruvGreen,
+                  },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.anomalyPillText,
+                  {
+                    color: anomaliesCount > 0 ? theme.gruvRed : theme.gruvGreen,
+                  },
+                ]}
+              >
+                {anomaliesCount > 0
+                  ? `${anomaliesCount} anomalías activas`
+                  : 'Sin anomalías activas'}
+              </Text>
+            </View>
+
+            {/* Clean 2x2 Hairline Grid: Wazuh, Suricata, ClamAV, Fail2ban */}
+            <GlassCard radius={20} contentStyle={styles.groupedCard}>
+              <View style={styles.secGridRow}>
+                {/* Wazuh */}
+                <View
+                  style={[
+                    styles.secGridCell,
+                    {
+                      borderRightWidth: StyleSheet.hairlineWidth,
+                      borderRightColor: theme.separator,
+                    },
+                  ]}
+                >
+                  <View style={styles.secTop}>
+                    <Text style={[styles.secTitle, { color: theme.text }]}>
+                      Wazuh
+                    </Text>
+                    <View
+                      style={[
+                        styles.statusDot,
+                        {
+                          backgroundColor:
+                            (seg?.wazuh?.n_graves_nuevas ?? 0) > 0
+                              ? theme.gruvRed
+                              : seg?.wazuh?.ok
+                                ? theme.gruvGreen
+                                : theme.gruvYellow,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <Text style={[styles.secBig, { color: theme.text }]}>
+                    CIS {seg?.wazuh?.cis ?? '—'}
+                  </Text>
+                  <Text style={[styles.secMeta, { color: theme.textTertiary }]}>
+                    24h: {seg?.wazuh?.total_24h ?? 0} · graves:{' '}
+                    {seg?.wazuh?.n_graves_nuevas ?? 0}
                   </Text>
                 </View>
 
-                {/* Clean 2x2 Hairline Grid: Wazuh, Suricata, ClamAV, Fail2ban */}
-                <GlassCard radius={20} contentStyle={styles.groupedCard}>
-                  <View style={styles.secGridRow}>
-                    {/* Wazuh */}
-                    <View
-                      style={[
-                        styles.secGridCell,
-                        {
-                          borderRightWidth: StyleSheet.hairlineWidth,
-                          borderRightColor: theme.separator,
-                        },
-                      ]}
-                    >
-                      <View style={styles.secTop}>
-                        <Text style={[styles.secTitle, { color: theme.text }]}>
-                          Wazuh
-                        </Text>
-                        <View
-                          style={[
-                            styles.statusDot,
-                            {
-                              backgroundColor:
-                                (seg?.wazuh?.n_graves_nuevas ?? 0) > 0
-                                  ? theme.danger
-                                  : seg?.wazuh?.ok
-                                    ? '#0aac23'
-                                    : theme.warning,
-                            },
-                          ]}
-                        />
-                      </View>
-                      <Text style={[styles.secBig, { color: theme.text }]}>
-                        CIS {seg?.wazuh?.cis ?? '—'}
-                      </Text>
-                      <Text
-                        style={[styles.secMeta, { color: theme.textTertiary }]}
-                      >
-                        24h: {seg?.wazuh?.total_24h ?? 0} · graves:{' '}
-                        {seg?.wazuh?.n_graves_nuevas ?? 0}
-                      </Text>
-                    </View>
-
-                    {/* Suricata */}
-                    <View style={styles.secGridCell}>
-                      <View style={styles.secTop}>
-                        <Text style={[styles.secTitle, { color: theme.text }]}>
-                          Suricata
-                        </Text>
-                        <View
-                          style={[
-                            styles.statusDot,
-                            {
-                              backgroundColor:
-                                (seg?.suricata?.n_graves_nuevas ?? 0) > 0
-                                  ? theme.danger
-                                  : '#0aac23',
-                            },
-                          ]}
-                        />
-                      </View>
-                      <Text style={[styles.secBig, { color: theme.text }]}>
-                        {seg?.suricata?.reglas
-                          ? `${(seg.suricata.reglas / 1000).toFixed(1)}k reglas`
-                          : '—'}
-                      </Text>
-                      <Text
-                        style={[styles.secMeta, { color: theme.textTertiary }]}
-                      >
-                        24h: {seg?.suricata?.total_24h ?? 0} · graves:{' '}
-                        {seg?.suricata?.n_graves_nuevas ?? 0}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View
-                    style={[
-                      styles.secGridRow,
-                      {
-                        borderTopWidth: StyleSheet.hairlineWidth,
-                        borderTopColor: theme.separator,
-                      },
-                    ]}
-                  >
-                    {/* ClamAV */}
-                    <View
-                      style={[
-                        styles.secGridCell,
-                        {
-                          borderRightWidth: StyleSheet.hairlineWidth,
-                          borderRightColor: theme.separator,
-                        },
-                      ]}
-                    >
-                      <View style={styles.secTop}>
-                        <Text style={[styles.secTitle, { color: theme.text }]}>
-                          ClamAV
-                        </Text>
-                        <View
-                          style={[
-                            styles.statusDot,
-                            {
-                              backgroundColor:
-                                (seg?.antivirus?.n_infectados ?? 0) > 0
-                                  ? theme.danger
-                                  : seg?.antivirus?.ok
-                                    ? '#0aac23'
-                                    : theme.warning,
-                            },
-                          ]}
-                        />
-                      </View>
-                      <Text style={[styles.secBig, { color: theme.text }]}>
-                        {seg?.antivirus?.n_infectados ?? 0} infect.
-                      </Text>
-                      <Text
-                        style={[styles.secMeta, { color: theme.textTertiary }]}
-                      >
-                        {seg?.antivirus?.archivos ?? 0} archivos
-                      </Text>
-                    </View>
-
-                    {/* Fail2ban */}
-                    <View style={styles.secGridCell}>
-                      <View style={styles.secTop}>
-                        <Text style={[styles.secTitle, { color: theme.text }]}>
-                          Fail2ban
-                        </Text>
-                        <View
-                          style={[
-                            styles.statusDot,
-                            {
-                              backgroundColor:
-                                (seg?.fail2ban_sshd?.activos ?? 0) > 0
-                                  ? theme.warning
-                                  : '#0aac23',
-                            },
-                          ]}
-                        />
-                      </View>
-                      <Text style={[styles.secBig, { color: theme.text }]}>
-                        {seg?.fail2ban_sshd?.activos ?? 0} activos
-                      </Text>
-                      <Text
-                        style={[styles.secMeta, { color: theme.textTertiary }]}
-                      >
-                        {seg?.fail2ban_sshd?.totales ?? 0} bans totales
-                      </Text>
-                    </View>
-                  </View>
-                </GlassCard>
-
-                {/* Tareas automáticas */}
-                {systemdEntries.length > 0 && (
-                  <>
-                    <Text
-                      style={[styles.groupTitle, { color: theme.textTertiary }]}
-                    >
-                      TAREAS AUTOMÁTICAS
+                {/* Suricata */}
+                <View style={styles.secGridCell}>
+                  <View style={styles.secTop}>
+                    <Text style={[styles.secTitle, { color: theme.text }]}>
+                      Suricata
                     </Text>
-                    <GlassCard radius={20} contentStyle={styles.groupedCard}>
-                      {systemdEntries.map(([rawName, info], idx) => {
-                        const ok =
-                          info.estado === 'active' ||
-                          info.resultado === 'success';
-                        return (
-                          <View
-                            key={rawName}
-                            style={[
-                              styles.taskRow,
-                              idx > 0 && {
-                                borderTopWidth: StyleSheet.hairlineWidth,
-                                borderTopColor: theme.separator,
-                              },
-                            ]}
-                          >
-                            <Text
-                              style={[styles.taskName, { color: theme.text }]}
-                              numberOfLines={1}
-                            >
-                              {formatSystemdName(rawName)}
-                            </Text>
-                            <View
-                              style={[
-                                styles.okBadge,
-                                {
-                                  backgroundColor: ok
-                                    ? 'rgba(10, 172, 35, 0.14)'
-                                    : 'rgba(251, 179, 21, 0.16)',
-                                },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.okBadgeText,
-                                  { color: ok ? '#0aac23' : theme.warning },
-                                ]}
-                              >
-                                {ok ? 'OK' : info.estado || 'REV'}
-                              </Text>
-                            </View>
-                          </View>
-                        );
-                      })}
-                    </GlassCard>
-                  </>
-                )}
+                    <View
+                      style={[
+                        styles.statusDot,
+                        {
+                          backgroundColor:
+                            (seg?.suricata?.n_graves_nuevas ?? 0) > 0
+                              ? theme.gruvRed
+                              : theme.gruvGreen,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <Text style={[styles.secBig, { color: theme.text }]}>
+                    {seg?.suricata?.reglas
+                      ? `${(seg.suricata.reglas / 1000).toFixed(1)}k reglas`
+                      : '—'}
+                  </Text>
+                  <Text style={[styles.secMeta, { color: theme.textTertiary }]}>
+                    24h: {seg?.suricata?.total_24h ?? 0} · graves:{' '}
+                    {seg?.suricata?.n_graves_nuevas ?? 0}
+                  </Text>
+                </View>
+              </View>
 
-                {/* Auditoría reciente */}
+              <View
+                style={[
+                  styles.secGridRow,
+                  {
+                    borderTopWidth: StyleSheet.hairlineWidth,
+                    borderTopColor: theme.separator,
+                  },
+                ]}
+              >
+                {/* ClamAV */}
+                <View
+                  style={[
+                    styles.secGridCell,
+                    {
+                      borderRightWidth: StyleSheet.hairlineWidth,
+                      borderRightColor: theme.separator,
+                    },
+                  ]}
+                >
+                  <View style={styles.secTop}>
+                    <Text style={[styles.secTitle, { color: theme.text }]}>
+                      ClamAV
+                    </Text>
+                    <View
+                      style={[
+                        styles.statusDot,
+                        {
+                          backgroundColor:
+                            (seg?.antivirus?.n_infectados ?? 0) > 0
+                              ? theme.gruvRed
+                              : seg?.antivirus?.ok
+                                ? theme.gruvGreen
+                                : theme.gruvYellow,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <Text style={[styles.secBig, { color: theme.text }]}>
+                    {seg?.antivirus?.n_infectados ?? 0} infect.
+                  </Text>
+                  <Text style={[styles.secMeta, { color: theme.textTertiary }]}>
+                    {seg?.antivirus?.archivos ?? 0} archivos
+                  </Text>
+                </View>
+
+                {/* Fail2ban */}
+                <View style={styles.secGridCell}>
+                  <View style={styles.secTop}>
+                    <Text style={[styles.secTitle, { color: theme.text }]}>
+                      Fail2ban
+                    </Text>
+                    <View
+                      style={[
+                        styles.statusDot,
+                        {
+                          backgroundColor:
+                            (seg?.fail2ban_sshd?.activos ?? 0) > 0
+                              ? theme.gruvYellow
+                              : theme.gruvGreen,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <Text style={[styles.secBig, { color: theme.text }]}>
+                    {seg?.fail2ban_sshd?.activos ?? 0} activos
+                  </Text>
+                  <Text style={[styles.secMeta, { color: theme.textTertiary }]}>
+                    {seg?.fail2ban_sshd?.totales ?? 0} bans totales
+                  </Text>
+                </View>
+              </View>
+            </GlassCard>
+
+            {/* Tareas automáticas */}
+            {systemdEntries.length > 0 && (
+              <View style={styles.sectionBlock}>
                 <Text
                   style={[styles.groupTitle, { color: theme.textTertiary }]}
                 >
-                  AUDITORÍA RECIENTE
+                  TAREAS AUTOMÁTICAS
                 </Text>
                 <GlassCard radius={20} contentStyle={styles.groupedCard}>
-                  {audit.length === 0 ? (
-                    <View style={styles.emptyPad}>
-                      <Text
-                        style={[
-                          styles.emptyText,
-                          { color: theme.textSecondary },
-                        ]}
-                      >
-                        Sin eventos registrados.
-                      </Text>
-                    </View>
-                  ) : (
-                    audit.slice(0, 6).map((entry, idx) => (
+                  {systemdEntries.map(([rawName, info], idx) => {
+                    const ok =
+                      info.estado === 'active' || info.resultado === 'success';
+                    return (
                       <View
-                        key={entry.id}
+                        key={rawName}
                         style={[
-                          styles.auditRow,
+                          styles.taskRow,
                           idx > 0 && {
                             borderTopWidth: StyleSheet.hairlineWidth,
                             borderTopColor: theme.separator,
                           },
                         ]}
                       >
-                        <View style={{ flex: 1 }}>
-                          <Text
-                            style={[styles.auditAction, { color: theme.text }]}
-                            numberOfLines={1}
-                          >
-                            {entry.action} · {entry.target}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.auditMeta,
-                              { color: theme.textTertiary },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {entry.result}
-                          </Text>
-                        </View>
                         <Text
+                          style={[styles.taskName, { color: theme.text }]}
+                          numberOfLines={1}
+                        >
+                          {formatSystemdName(rawName)}
+                        </Text>
+                        <View
                           style={[
-                            styles.auditTime,
-                            { color: theme.textTertiary },
+                            styles.okBadge,
+                            {
+                              backgroundColor: ok
+                                ? theme.successSoft
+                                : theme.warningSoft,
+                            },
                           ]}
                         >
-                          {entry.created_at.slice(11, 16)}
-                        </Text>
-                      </View>
-                    ))
-                  )}
-                </GlassCard>
-              </>
-            )}
-
-            {/* ==================== SUB-TAB 4: ACCESOS ==================== */}
-            {subTab === 'accesos' && (
-              <>
-                {services.length === 0 ? (
-                  <GlassCard radius={20} contentStyle={styles.groupedCard}>
-                    <View style={styles.emptyPad}>
-                      <Text
-                        style={[
-                          styles.emptyText,
-                          { color: theme.textSecondary },
-                        ]}
-                      >
-                        Sin accesos disponibles.
-                      </Text>
-                    </View>
-                  </GlassCard>
-                ) : (
-                  services.map((group) => (
-                    <View key={group.grupo} style={styles.accessGroup}>
-                      <Text
-                        style={[
-                          styles.groupTitle,
-                          { color: theme.textTertiary },
-                        ]}
-                      >
-                        {group.grupo.toUpperCase()}
-                      </Text>
-                      <View style={styles.accessGrid}>
-                        {group.servicios.map((s) => (
-                          <Pressable
-                            key={`${group.grupo}-${s.nombre}`}
-                            onPress={() => {
-                              Haptics.impactAsync(
-                                Haptics.ImpactFeedbackStyle.Light
-                              ).catch(() => {});
-                              Linking.openURL(s.url).catch(() => {});
-                            }}
-                            style={({ pressed }) => [
-                              styles.accessTile,
+                          <Text
+                            style={[
+                              styles.okBadgeText,
                               {
-                                backgroundColor: theme.glassFill,
-                                borderColor: theme.glassBorder,
-                                opacity: pressed ? 0.72 : 1,
-                                transform: [{ scale: pressed ? 0.98 : 1 }],
+                                color: ok ? theme.gruvGreen : theme.gruvYellow,
                               },
                             ]}
                           >
-                            <Text
-                              style={[
-                                styles.accessTileTitle,
-                                { color: theme.text },
-                              ]}
-                              numberOfLines={1}
-                            >
-                              {s.nombre}
-                            </Text>
-                            <Ionicons
-                              name="arrow-up-outline"
-                              size={13}
-                              color={theme.textTertiary}
-                              style={{ transform: [{ rotate: '45deg' }] }}
-                            />
-                          </Pressable>
-                        ))}
+                            {ok ? 'OK' : info.estado || 'REV'}
+                          </Text>
+                        </View>
                       </View>
+                    );
+                  })}
+                </GlassCard>
+              </View>
+            )}
+
+            {/* Auditoría reciente */}
+            <View style={styles.sectionBlock}>
+              <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
+                AUDITORÍA RECIENTE
+              </Text>
+              <GlassCard radius={20} contentStyle={styles.groupedCard}>
+                {audit.length === 0 ? (
+                  <View style={styles.emptyPad}>
+                    <Text
+                      style={[styles.emptyText, { color: theme.textSecondary }]}
+                    >
+                      Sin eventos registrados.
+                    </Text>
+                  </View>
+                ) : (
+                  audit.slice(0, 6).map((entry, idx) => (
+                    <View
+                      key={entry.id}
+                      style={[
+                        styles.auditRow,
+                        idx > 0 && {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: theme.separator,
+                        },
+                      ]}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={[styles.auditAction, { color: theme.text }]}
+                          numberOfLines={1}
+                        >
+                          {entry.action} · {entry.target}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.auditMeta,
+                            { color: theme.textTertiary },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {entry.result}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.auditTime,
+                          { color: theme.textTertiary },
+                        ]}
+                      >
+                        {entry.created_at.slice(11, 16)}
+                      </Text>
                     </View>
                   ))
                 )}
-              </>
-            )}
-          </Animated.View>
-        )}
-      </ScrollView>
+              </GlassCard>
+            </View>
+          </ScrollView>
+        </Animated.ScrollView>
+      )}
+
+      {/* All Shortcuts Sheet Modal */}
+      <GlassSheetModal
+        visible={allShortcutsOpen}
+        onClose={() => setAllShortcutsOpen(false)}
+        title="Todos los accesos"
+        subtitle={`${flatServices.length} servicios disponibles`}
+      >
+        {services.map((group) => (
+          <View key={group.grupo} style={styles.sheetAccessGroup}>
+            <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
+              {group.grupo.toUpperCase()}
+            </Text>
+            <View style={styles.shortcutsGrid}>
+              {group.servicios.map((s) => (
+                <Pressable
+                  key={`${group.grupo}-${s.nombre}`}
+                  onPress={() => {
+                    Haptics.impactAsync(
+                      Haptics.ImpactFeedbackStyle.Light
+                    ).catch(() => {});
+                    Linking.openURL(s.url).catch(() => {});
+                  }}
+                  style={({ pressed }) => [
+                    styles.shortcutCell,
+                    pressed && { opacity: 0.72, transform: [{ scale: 0.94 }] },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.shortcutTile,
+                      {
+                        backgroundColor: theme.isDark
+                          ? 'rgba(20, 20, 25, 0.85)'
+                          : 'rgba(0, 0, 0, 0.04)',
+                        borderColor: theme.glassBorder,
+                      },
+                    ]}
+                  >
+                    <ServiceIcon name={s.nombre} size={30} />
+                  </View>
+                  <Text
+                    style={[
+                      styles.shortcutLabel,
+                      { color: theme.textSecondary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {s.nombre}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        ))}
+      </GlassSheetModal>
 
       {/* Container Detail & Action Sheet */}
       <GlassSheetModal
@@ -1554,8 +1588,8 @@ export function ControlScreen({
                     styles.sheetInfoVal,
                     {
                       color: isContainerIssue(selectedContainer)
-                        ? theme.danger
-                        : '#0aac23',
+                        ? theme.gruvRed
+                        : theme.gruvGreen,
                     },
                   ]}
                 >
@@ -1691,18 +1725,18 @@ export function ControlScreen({
                   styles.resultBox,
                   {
                     backgroundColor: actionResult.ok
-                      ? 'rgba(10, 172, 35, 0.14)'
-                      : 'rgba(220, 60, 61, 0.14)',
+                      ? theme.successSoft
+                      : theme.dangerSoft,
                     borderColor: actionResult.ok
-                      ? 'rgba(10, 172, 35, 0.35)'
-                      : 'rgba(220, 60, 61, 0.35)',
+                      ? 'rgba(184, 187, 38, 0.35)'
+                      : 'rgba(251, 73, 52, 0.35)',
                   },
                 ]}
               >
                 <Ionicons
                   name={actionResult.ok ? 'checkmark-circle' : 'alert-circle'}
                   size={18}
-                  color={actionResult.ok ? '#0aac23' : theme.danger}
+                  color={actionResult.ok ? theme.gruvGreen : theme.gruvRed}
                 />
                 <Text style={[styles.resultText, { color: theme.text }]}>
                   {actionResult.text}
@@ -1720,11 +1754,12 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
-  scrollContent: {
+  fixedHeader: {
     paddingHorizontal: 16,
+    paddingBottom: 10,
   },
   headerBlock: {
-    marginBottom: 14,
+    marginBottom: 12,
   },
   headerTitleRow: {
     flexDirection: 'row',
@@ -1756,19 +1791,30 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '500',
   },
-  subTabScroll: {
-    marginBottom: 16,
-    marginHorizontal: -16,
-  },
-  subTabRow: {
-    paddingHorizontal: 16,
-    gap: 8,
-  },
-  subTabPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+  // 1:1 Synchronized Sub-Tab Bar
+  subTabTrack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 40,
     borderRadius: 999,
     borderWidth: 1,
+    padding: 4,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  subTabIndicator: {
+    position: 'absolute',
+    top: 4,
+    bottom: 4,
+    left: 4,
+    borderRadius: 999,
+  },
+  subTabItem: {
+    flex: 1,
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
   },
   subTabText: {
     fontSize: 13,
@@ -1778,16 +1824,29 @@ const styles = StyleSheet.create({
     paddingVertical: 64,
     alignItems: 'center',
   },
-  tabBody: {
-    gap: 12,
+  pageContent: {
+    paddingHorizontal: 16,
+    paddingTop: 4,
+    gap: 14,
+  },
+  sectionBlock: {
+    gap: 8,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingRight: 4,
   },
   groupTitle: {
     fontSize: 11,
     fontWeight: '600',
     letterSpacing: 0.9,
-    marginTop: 6,
-    marginBottom: -4,
     marginLeft: 4,
+  },
+  seeAllText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   // Hero card
   heroCard: {
@@ -1798,29 +1857,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 18,
   },
-  apertureWrap: {
-    width: 128,
-    height: 128,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  apertureCenterText: {
-    position: 'absolute',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-  },
-  apertureUptime: {
-    color: '#ECECEE',
-    fontSize: 15,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  apertureDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
   heroReadout: {
     flex: 1,
     justifyContent: 'center',
@@ -1830,6 +1866,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: 7,
+  },
+  readoutLabelWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  ringLegendDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   readoutDivider: {
     height: StyleSheet.hairlineWidth,
@@ -1852,6 +1898,39 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 3.5,
+  },
+  // Quick Shortcuts Grid
+  shortcutsCard: {
+    paddingVertical: 14,
+    paddingHorizontal: 10,
+  },
+  shortcutsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    rowGap: 14,
+  },
+  shortcutCell: {
+    width: '25%',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 4,
+  },
+  shortcutTile: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shortcutLabel: {
+    fontSize: 11,
+    fontWeight: '500',
+    textAlign: 'center',
+    letterSpacing: -0.1,
+  },
+  sheetAccessGroup: {
+    gap: 10,
   },
   // Grouped card
   groupedCard: {
@@ -1898,12 +1977,11 @@ const styles = StyleSheet.create({
   },
   compactPillText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   inlineNotice: {
     fontSize: 12,
     marginHorizontal: 6,
-    marginTop: -4,
   },
   // Flat Metric Rows
   metricRow: {
@@ -1926,15 +2004,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '500',
     fontVariant: ['tabular-nums'],
-  },
-  barTrack: {
-    height: 3,
-    borderRadius: 2,
-    overflow: 'hidden',
-  },
-  barFill: {
-    height: 3,
-    borderRadius: 2,
   },
   // Containers tab
   searchBox: {
@@ -1963,7 +2032,7 @@ const styles = StyleSheet.create({
   },
   filterChipText: {
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: '600',
   },
   containerRow: {
     flexDirection: 'row',
@@ -2099,31 +2168,6 @@ const styles = StyleSheet.create({
   auditTime: {
     fontSize: 12,
     fontVariant: ['tabular-nums'],
-  },
-  // Accesos tab
-  accessGroup: {
-    gap: 8,
-  },
-  accessGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  accessTile: {
-    width: '48.4%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 13,
-    paddingHorizontal: 14,
-    borderRadius: 14,
-    borderWidth: 1,
-    gap: 6,
-  },
-  accessTileTitle: {
-    fontSize: 14,
-    fontWeight: '500',
-    flex: 1,
   },
   // Container Action Sheet
   sheetInfoGrid: {
