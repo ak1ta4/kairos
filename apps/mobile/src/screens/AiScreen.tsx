@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -255,7 +256,7 @@ export function AiScreen({ user, topInset = 0 }: AiScreenProps) {
               {aiStatus
                 ? isAvailable
                   ? formatProviderLabel(aiStatus)
-                  : 'IA sin configurar · revisa Ollama o API key'
+                  : 'IA sin configurar · añade API key (Gemini / OpenCode)'
                 : statusError
                   ? 'Servidor IA sin conexión'
                   : 'Comprobando motor IA...'}
@@ -299,7 +300,9 @@ export function AiScreen({ user, topInset = 0 }: AiScreenProps) {
         style={styles.flex}
         contentContainerStyle={styles.messagesContent}
         showsVerticalScrollIndicator={false}
+        keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
+        onScrollBeginDrag={() => Keyboard.dismiss()}
         onContentSizeChange={() =>
           scrollRef.current?.scrollToEnd({ animated: true })
         }

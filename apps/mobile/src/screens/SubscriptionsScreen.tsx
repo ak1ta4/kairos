@@ -1244,12 +1244,15 @@ export function SubscriptionsScreen({
           )}
         </View>
 
-        {/* 4. "Gastos rápidos del mes" Section */}
+        {/* 4. "Gastos rápidos" Section */}
         <View style={styles.upcomingSection}>
           <View style={styles.sectionHeaderRow}>
-            <View style={styles.expenseHeaderLeft}>
-              <Text style={[styles.sectionTitle, { color: theme.text }]}>
-                Gastos rápidos del mes
+            <View style={[styles.expenseHeaderLeft, { flex: 1, flexShrink: 1, marginRight: 8 }]}>
+              <Text
+                style={[styles.sectionTitle, { color: theme.text, flexShrink: 1 }]}
+                numberOfLines={1}
+              >
+                Gastos rápidos
               </Text>
               <View
                 style={[
@@ -1276,6 +1279,7 @@ export function SubscriptionsScreen({
               style={({ pressed }) => [
                 styles.addChip,
                 {
+                  flexShrink: 0,
                   backgroundColor: theme.accent,
                   borderColor: theme.accent,
                   opacity: pressed ? 0.8 : 1,
