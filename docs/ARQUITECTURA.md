@@ -126,6 +126,15 @@ Tools iniciales (ligeras, sin GPU ni estado):
 ---
 
 ## 8. Decisiones mínimas pendientes para arrancar Fase 1
-1. **Stack del proyecto:** FastAPI (Python) + frontend Vite/React/TS, o todo en TypeScript (Node/Hono/Next + React).
+1. **Stack del proyecto:** FastAPI (Python) + frontend Vite/React/TS, o todo en TypeScript (Node/Hono/Next + React), más cliente iOS nativo (SwiftUI vs Expo + extensión `WidgetKit` en Swift).
 2. **Acceso externo para la otra persona:** Tailscale compartido vs subdominio en Caddy con login robusto (+ rate-limit/Fail2ban).
 3. **MAC del `pc-principal` y verificación de WoL en BIOS/NIC** (para Fase 2).
+
+---
+
+## 9. Ideas futuras / Backlog (inspiración tipo Neto, sin conectar bancos)
+- **Widgets nativos en pantalla de inicio de iPhone (`WidgetKit`):** resumen mensual en EUR, próximos cobros y recordatorios clave (consume 2 de los 10 App IDs semanales de Apple ID gratuito en SideStore; requiere extensión en Swift).
+- **Registro automático de pagos sin PSD2:**
+  - **Apple Pay (iPhone):** automatización nativa de Atajos (`Transacción de Wallet`) enviando `importe + comercio + fecha` a un endpoint del homelab (cubre pagos presenciales con tarjeta del Santander en Apple Pay).
+  - **PayPal / Banco Santander / compras online:** iOS no permite leer notificaciones push de otras apps; alternativa limpia mediante filtro de Gmail sobre correos de aviso de PayPal/Santander (etiqueta dedicada `finanzas-auto`) parseados por el homelab sin credenciales bancarias.
+- **Accesos rápidos y escáner de tickets:** doble toque trasero (Back Tap), Siri y envío de foto/captura de ticket o notificación a `/api/ai/ask` (con visión a 0 € en Gemini AI Studio gratis) para extraer comercio, importe y fecha.
