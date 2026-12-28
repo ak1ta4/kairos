@@ -20,11 +20,13 @@ import type { FeedResponse, QuickNote, Reminder } from '../types';
 
 interface RemindersScreenProps {
   quickAddSignal?: number;
+  topInset?: number;
   bottomInset?: number;
 }
 
 export function RemindersScreen({
   quickAddSignal = 0,
+  topInset = 0,
   bottomInset = 96,
 }: RemindersScreenProps) {
   const { theme } = useTheme();
@@ -191,7 +193,7 @@ export function RemindersScreen({
     <ScrollView
       contentContainerStyle={[
         styles.scrollContent,
-        { paddingBottom: bottomInset + 20 },
+        { paddingTop: topInset, paddingBottom: bottomInset + 20 },
       ]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
@@ -200,6 +202,7 @@ export function RemindersScreen({
           refreshing={refreshing}
           onRefresh={() => loadData(true)}
           tintColor={theme.accent}
+          progressViewOffset={topInset}
         />
       }
     >

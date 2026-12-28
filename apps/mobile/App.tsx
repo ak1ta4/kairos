@@ -12,6 +12,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { StatusBar } from 'expo-status-bar';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -151,44 +152,55 @@ function KairosShell() {
     setQuickAddSignal((n) => n + 1);
   };
 
-  const topChromeHeight = insets.top + 60;
+  const contentTopInset = insets.top + 64;
+  const topFadeHeight = insets.top + 68;
   const bottomChromeHeight = Math.max(insets.bottom, 10) + 78;
+  const topFadeColors: readonly [string, string, string] = theme.isDark
+    ? ['#08080A', 'rgba(8,8,10,0.88)', 'rgba(8,8,10,0)']
+    : ['#F5F5F7', 'rgba(245,245,247,0.88)', 'rgba(245,245,247,0)'];
 
   return (
     <View style={styles.root}>
       <LiquidBackdrop />
       <StatusBar style={theme.isDark ? 'light' : 'dark'} />
 
-      {/* Main Screen Area with smooth 160ms Reanimated fade */}
+      {/* Main Screen Area fills entire screen from y=0 so content scrolls smoothly under top fade */}
       <Animated.View
         style={[
           styles.screenContainer,
           {
-            paddingTop: topChromeHeight,
             paddingBottom: currentTab === 'ai' ? bottomChromeHeight : 0,
           },
           screenAnimStyle,
         ]}
       >
         {currentTab === 'control' && user.role === 'admin' && (
-          <ControlScreen bottomInset={bottomChromeHeight} />
+          <ControlScreen
+            topInset={contentTopInset}
+            bottomInset={bottomChromeHeight}
+          />
         )}
         {currentTab === 'subscriptions' && (
           <SubscriptionsScreen
             quickAddSignal={quickAddSignal}
+            topInset={contentTopInset}
             bottomInset={bottomChromeHeight}
           />
         )}
         {currentTab === 'reminders' && (
           <RemindersScreen
             quickAddSignal={quickAddSignal}
+            topInset={contentTopInset}
             bottomInset={bottomChromeHeight}
           />
         )}
-        {currentTab === 'ai' && <AiScreen user={user} />}
+        {currentTab === 'ai' && (
+          <AiScreen user={user} topInset={contentTopInset} />
+        )}
         {currentTab === 'settings' && (
           <SettingsScreen
             user={user}
+            topInset={contentTopInset}
             bottomInset={bottomChromeHeight}
             onLoggedOut={() => {
               setUser(null);
@@ -197,6 +209,16 @@ function KairosShell() {
           />
         )}
       </Animated.View>
+
+      {/* Smooth Top Fade Gradient under Floating Top Bar */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={topFadeColors}
+        locations={[0, 0.58, 1]}
+        start={{ x: 0.5, y: 0 }}
+        end={{ x: 0.5, y: 1 }}
+        style={[styles.topFade, { height: topFadeHeight }]}
+      />
 
       {/* Floating Top Bar */}
       <View
@@ -292,6 +314,13 @@ const styles = StyleSheet.create({
   },
   screenContainer: {
     flex: 1,
+  },
+  topFade: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 15,
   },
   topBar: {
     position: 'absolute',

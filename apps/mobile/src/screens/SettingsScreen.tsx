@@ -19,12 +19,14 @@ import type { UserPublic } from '../types';
 
 interface SettingsScreenProps {
   user: UserPublic;
+  topInset?: number;
   bottomInset?: number;
   onLoggedOut: () => void;
 }
 
 export function SettingsScreen({
   user,
+  topInset = 0,
   bottomInset = 96,
   onLoggedOut,
 }: SettingsScreenProps) {
@@ -74,7 +76,7 @@ export function SettingsScreen({
     <ScrollView
       contentContainerStyle={[
         styles.scrollContent,
-        { paddingBottom: bottomInset + 20 },
+        { paddingTop: topInset, paddingBottom: bottomInset + 20 },
       ]}
       showsVerticalScrollIndicator={false}
     >

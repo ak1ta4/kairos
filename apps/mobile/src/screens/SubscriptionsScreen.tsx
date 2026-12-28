@@ -35,6 +35,7 @@ import type {
 
 interface SubscriptionsScreenProps {
   quickAddSignal?: number;
+  topInset?: number;
   bottomInset?: number;
 }
 
@@ -198,6 +199,7 @@ function SpiralBindingHeader({ isDark }: { isDark: boolean }) {
 
 export function SubscriptionsScreen({
   quickAddSignal = 0,
+  topInset = 0,
   bottomInset = 96,
 }: SubscriptionsScreenProps) {
   const { theme } = useTheme();
@@ -494,7 +496,7 @@ export function SubscriptionsScreen({
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: bottomInset + 24 },
+          { paddingTop: topInset, paddingBottom: bottomInset + 24 },
         ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -502,6 +504,7 @@ export function SubscriptionsScreen({
             refreshing={refreshing}
             onRefresh={() => loadData(month, true)}
             tintColor={theme.accent}
+            progressViewOffset={topInset}
           />
         }
       >

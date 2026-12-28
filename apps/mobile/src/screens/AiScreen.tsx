@@ -19,6 +19,7 @@ import type { UserPublic } from '../types';
 
 interface AiScreenProps {
   user: UserPublic;
+  topInset?: number;
 }
 
 interface ChatMessage {
@@ -33,7 +34,7 @@ const QUICK_PROMPTS = [
   '¿Qué puedo recortar?',
 ];
 
-export function AiScreen({ user }: AiScreenProps) {
+export function AiScreen({ user, topInset = 0 }: AiScreenProps) {
   const { theme } = useTheme();
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -99,7 +100,7 @@ export function AiScreen({ user }: AiScreenProps) {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 16 : 0}
     >
-      <View style={styles.headerRow}>
+      <View style={[styles.headerRow, { paddingTop: topInset }]}>
         <Text style={[styles.largeTitle, { color: theme.text }]}>
           Asistente
         </Text>
