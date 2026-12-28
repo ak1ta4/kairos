@@ -176,6 +176,92 @@ export interface ControlActionResponse {
   action?: string;
 }
 
+export interface DeviceMetricRow {
+  label: string;
+  value: string;
+  detail?: string | null;
+}
+
+export interface DeviceSummary {
+  id: string;
+  name: string;
+  subtitle?: string;
+  os?: string;
+  kind?: 'homelab' | 'pc' | string;
+  online: boolean;
+  state?: 'online' | 'sleeping' | 'offline' | 'unknown';
+  ip?: string | null;
+  gpu?: string | null;
+  cpu_pct?: number | null;
+  ram_pct?: number | null;
+  temp_c?: number | null;
+  uptime?: string | null;
+  moonlight_url?: string | null;
+  wol_configured?: boolean;
+  tintero?: TinteroStatus | null;
+  metrics?: DeviceMetricRow[];
+  summary?: string | null;
+}
+
+export interface TerminalUnlockResponse {
+  terminal_token: string;
+  expires_in_seconds: number;
+  totp_verified: boolean;
+  totp_recommended?: boolean;
+}
+
+export interface TerminalExecResponse {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  exit_code: number;
+  duration_ms: number;
+}
+
+export interface TerminalSnippet {
+  id: number;
+  user_id?: number;
+  device_id: string;
+  name: string;
+  command: string;
+  created_at?: string;
+}
+
+export interface UserSessionPublic {
+  id: number;
+  device_id: string | null;
+  device_label: string | null;
+  created_at: string;
+  expires_at: string;
+}
+
+const DEVICE_ID_STORAGE_KEY = 'kairos_device_id';
+
+export function getOrCreateDeviceId(): string {
+  try {
+    const existing = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (existing && existing.trim().length >= 8) {
+      return existing.trim();
+    }
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, generated);
+    return generated;
+  } catch {
+    return 'web-ephemeral-device';
+  }
+}
+
+function getDeviceLabel(): string {
+  try {
+    return (navigator.userAgent || 'Web Browser').slice(0, 48);
+  } catch {
+    return 'Web Browser';
+  }
+}
+
 export const api = {
   // Auth
   async me(): Promise<UserPublic> {
@@ -186,12 +272,23 @@ export const api = {
     return data as UserPublic;
   },
 
-  async login(input: { username: string; password: string; totp_code?: string }): Promise<{ user: UserPublic; token?: string }> {
+  async login(input: {
+    username: string;
+    password: string;
+    totp_code?: string;
+    device_id?: string;
+    device_label?: string;
+  }): Promise<{ user: UserPublic; token?: string }> {
+    const payload = {
+      ...input,
+      device_id: input.device_id ?? getOrCreateDeviceId(),
+      device_label: input.device_label ?? getDeviceLabel(),
+    };
     return request<{ user: UserPublic; token?: string }>(
       '/api/auth/login',
       {
         method: 'POST',
-        body: JSON.stringify(input),
+        body: JSON.stringify(payload),
       },
       true
     );
@@ -511,5 +608,72 @@ export const api = {
       body: JSON.stringify(input),
     });
     return data && typeof data === 'object' && 'user' in data && data.user ? data.user : (data as UserPublic);
+  },
+
+  async getUserSessions(userId: number): Promise<UserSessionPublic[]> {
+    const data = await request<unknown>(`/api/users/${userId}/sessions`);
+    return unwrapList<UserSessionPublic>(data, 'sessions', 'items');
+  },
+
+  async revokeUserSessions(userId: number): Promise<{ ok?: boolean; revoked?: number }> {
+    return request<{ ok?: boolean; revoked?: number }>(`/api/users/${userId}/sessions`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Devices & Termius-style Terminal (Admin only)
+  async getDevices(): Promise<DeviceSummary[]> {
+    const data = await request<unknown>('/api/devices');
+    return unwrapList<DeviceSummary>(data, 'devices', 'items');
+  },
+
+  async devicePower(
+    id: string,
+    action: 'wake' | 'tintero_start' | 'tintero_stop'
+  ): Promise<ControlActionResponse> {
+    return request<ControlActionResponse>(`/api/devices/${encodeURIComponent(id)}/power`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    });
+  },
+
+  async unlockTerminal(payload: { totp_code?: string; password?: string }): Promise<TerminalUnlockResponse> {
+    return request<TerminalUnlockResponse>('/api/devices/terminal/unlock', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async execTerminal(
+    deviceId: string,
+    command: string,
+    terminalToken: string
+  ): Promise<TerminalExecResponse> {
+    return request<TerminalExecResponse>(`/api/devices/${encodeURIComponent(deviceId)}/terminal/exec`, {
+      method: 'POST',
+      headers: {
+        'X-Terminal-Token': terminalToken,
+      },
+      body: JSON.stringify({ command }),
+    });
+  },
+
+  async getSnippets(): Promise<TerminalSnippet[]> {
+    const data = await request<unknown>('/api/devices/snippets');
+    return unwrapList<TerminalSnippet>(data, 'snippets', 'items');
+  },
+
+  async createSnippet(input: { device_id: string; name: string; command: string }): Promise<TerminalSnippet> {
+    const data = await request<{ snippet?: TerminalSnippet } | TerminalSnippet>('/api/devices/snippets', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return data && typeof data === 'object' && 'snippet' in data && data.snippet
+      ? data.snippet
+      : (data as TerminalSnippet);
+  },
+
+  async deleteSnippet(id: number): Promise<void> {
+    await request(`/api/devices/snippets/${id}`, { method: 'DELETE' });
   },
 };

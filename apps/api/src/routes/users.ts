@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { createUserSchema, userRoleSchema } from '@kairos/shared';
 import { hashPassword, requireAdmin, requireAuth, type AppEnv } from '../auth.js';
-import { toUserPublic, type UserRow } from '../db.js';
+import { toUserPublic, toUserSessionPublic, type UserRow } from '../db.js';
 
 const updateUserSchema = z.object({
   role: userRoleSchema.optional(),
@@ -89,6 +89,45 @@ export function createUsersRoutes(db: DatabaseSync): Hono<AppEnv> {
 
     const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as unknown as UserRow;
     return c.json({ user: toUserPublic(updated) });
+  });
+
+  app.get('/:id/sessions', (c) => {
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json({ error: 'Invalid user id' }, 400);
+    }
+
+    const existing = db.prepare('SELECT id FROM users WHERE id = ?').get(id);
+    if (!existing) {
+      return c.json({ error: 'User not found' }, 404);
+    }
+
+    const nowIso = new Date().toISOString();
+    const rows = db
+      .prepare(
+        `SELECT id, device_id, device_label, created_at, expires_at
+         FROM sessions
+         WHERE user_id = ? AND expires_at >= ?
+         ORDER BY created_at DESC`
+      )
+      .all(id, nowIso) as Record<string, unknown>[];
+
+    return c.json({ sessions: rows.map(toUserSessionPublic) });
+  });
+
+  app.delete('/:id/sessions', (c) => {
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json({ error: 'Invalid user id' }, 400);
+    }
+
+    const existing = db.prepare('SELECT id FROM users WHERE id = ?').get(id);
+    if (!existing) {
+      return c.json({ error: 'User not found' }, 404);
+    }
+
+    const result = db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    return c.json({ ok: true, revoked: Number(result.changes) });
   });
 
   return app;

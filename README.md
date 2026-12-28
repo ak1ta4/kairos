@@ -2,12 +2,13 @@
 
 Hub personal self-hosted en el homelab (web, iPhone nativo sin Mac, MCP para Orca e integraciones de escritorio) que unifica en un único monorepo TypeScript:
 
-1. **Control de PC y Homelab (solo `admin`):** telemetría en vivo desde `/var/lib/homelab-estado/snapshot.json` (anillos CPU/RAM/Temp, discos, GPU, seguridad Wazuh/Suricata/ClamAV/Fail2ban), accesos rápidos con iconos PNG reordenables y sincronizados (`/api/preferences`), **Wake-on-LAN (WoL)** UDP en LAN, acciones de contenedores Docker vía `homelab-panel-ayudante` y control de **Motor Tintero** sin SSH (`infra/tintero-agent`).
-2. **Suscripciones y gastos rápidos en EUR:** calendario de escritorio con espiral metálica, +35 iconos de marca curados, presets en 1 toque, importación CSV/correo y registro instantáneo de **gastos rápidos** (`"Mercadona 23,40"`, chips rápidos, **Apple Pay** y **Doble toque trasero** vía `POST /api/expenses/quick`).
-3. **Recordatorios, nota fijada y feed de texto único:** nota editable fijada (`GET/PUT /api/note`) + recordatorios con prioridad + próximos cobros consolidados en `/api/feed/text` con **`ETag` / `304 Not Modified`** para **Mado** (Windows 11), **Quickshell** (Arch Linux), **Wallpaper Engine** y móvil.
-4. **Asistente IA a 0 € en API:** `/api/ai/ask` y `GET /api/ai/status` OpenAI-compatible con salto automático y fallback en vivo hacia **Ollama local (`ia-local` · `qwen3:4b`, `keep_alive=1m`)**, tope diario por usuario y contexto compacto (< 2,5 KB).
-5. **Servidor MCP fino para Orca (`apps/mcp`):** **9 herramientas** (`list_subscriptions`, `get_monthly_summary_eur`, `get_upcoming_charges`, `add_or_update_subscription`, `list_reminders`, `create_reminder`, `wake_pc`, `add_quick_expense`, `get_or_set_quick_note`) ligadas estrictamente al `user_id` del dueño vía `KAIROS_MCP_TOKEN`.
-6. **App iOS nativa sin Mac (`apps/mobile`):** Expo / React Native + Reanimated 120 Hz con identidad **Gray Atmospheric Gradient + Gruvbox Orange (`#FE8019`)**, caché offline local, notificaciones locales y compilación `.ipa` en la nube para **SideStore** (0 €), en paridad total con la web app (`apps/web`).
+1. **Control de PC y Homelab (solo `admin`, vía Tailscale / LAN):** telemetría en vivo desde `/var/lib/homelab-estado/snapshot.json` (anillos CPU/RAM/Temp, discos, GPU, seguridad Wazuh/Suricata/ClamAV/Fail2ban), accesos rápidos con iconos PNG reordenables y sincronizados (`/api/preferences`), **Wake-on-LAN (WoL)** UDP en LAN, acciones de contenedores Docker vía `homelab-panel-ayudante` y control de **Motor Tintero** sin SSH (`infra/tintero-agent`).
+2. **Módulo `Dispositivos` (solo `admin`, inspirado en `TimBlazic/PluggedIn` + Termius):** vista limpia de `Homelab` y `PC Principal` con titular dinámico (`"X encendidos · Y dormidos"`), acciones rápidas (`Terminal`, `Pantalla / Moonlight`, `IA / GPU`, `Energía / Wake`), métricas `hairline`, snippets guardados y **terminal remota con Step-up TOTP 2FA anti-replay (`totp_last_step`) y sesiones efímeras de 15 min**.
+3. **Suscripciones y gastos rápidos en EUR:** calendario de escritorio con espiral metálica, +35 iconos de marca curados, presets en 1 toque, importación CSV/correo y registro instantáneo de **gastos rápidos** (`"Mercadona 23,40"`, chips rápidos, **Apple Pay** y **Doble toque trasero** vía `POST /api/expenses/quick`).
+4. **Recordatorios, nota fijada y feed de texto único (solo `admin`):** nota editable fijada (`GET/PUT /api/note`) + recordatorios con prioridad + próximos cobros consolidados en `/api/feed/text` con **`ETag` / `304 Not Modified`** para **Mado** (Windows 11), **Quickshell** (Arch Linux), **Wallpaper Engine** y móvil.
+5. **Asistente IA cloud (OpenAI-compatible):** `/api/ai/ask` y `GET /api/ai/status` preparado para **Vercel AI Gateway ($5/mes con DeepSeek)**, Gemini AI Studio o OpenCode Go (sin IA local en la GPU del homelab), tope diario por usuario y contexto compacto (< 2,5 KB).
+6. **Servidor MCP fino para Orca (`apps/mcp`):** **9 herramientas** (`list_subscriptions`, `get_monthly_summary_eur`, `get_upcoming_charges`, `add_or_update_subscription`, `list_reminders`, `create_reminder`, `wake_pc`, `add_quick_expense`, `get_or_set_quick_note`) ligadas estrictamente al `user_id` del dueño vía `KAIROS_MCP_TOKEN`.
+7. **App iOS nativa sin Mac (`apps/mobile`):** Expo / React Native + Reanimated 120 Hz con identidad **Gray Atmospheric Gradient + Gruvbox Orange (`#FE8019`)**, caché offline local, notificaciones locales y compilación `.ipa` en la nube para **SideStore** (0 €), en paridad total con la web app (`apps/web`).
 
 ## Stack del monorepo
 
@@ -24,10 +25,11 @@ Hub personal self-hosted en el homelab (web, iPhone nativo sin Mac, MCP para Orc
 
 - **Contenedor único endurecido (`Dockerfile` + `docker-compose.yml`):** Node 24 slim multi-stage, usuario no-root `kairos` (`uid 1001`), `no-new-privileges:true`, `network_mode: host` (WoL UDP en LAN + Ollama local) y healthcheck en `/api/health`.
 - **Persistencia:** SQLite WAL en `/srv/datos/kairos` (montado en `/data`), más montajes `:ro` para `snapshot.json` y `servicios.json`.
-- **Capas de seguridad:**
-  - Contraseñas con `scrypt` + **TOTP (2FA)** + aislamiento estricto por `user_id` + tokens con scopes de mínimo privilegio (`feed`, `expense`, `wol`, `mcp`, `full`).
-  - **Caddy (`infra/Caddyfile.example`):** cabeceras HTTPS estrictas y regla `@public_blocked` devolviendo `403` a tráfico público hacia `/api/control/*` y `/api/mcp/*` (solo LAN y Tailscale).
-  - **Cloudflare Tunnel (`infra/cloudflare-tunnel.md`):** acceso externo (web y Apple Pay) con **0 puertos abiertos** en el router + WAF.
+- **Capas de seguridad y red dividida:**
+  - **Red dividida:** `admin` 100 % vía **Tailscale / LAN** (Homelab, Dispositivos, Terminal estilo Termius con Step-up TOTP 2FA, Avisos, MCP); usuario secundario en subdominio público de **Caddy / Cloudflare** con allowlist estricto solo para **`Pagos` + `IA`** y **bloqueo a 1 único dispositivo aprobado** (revocable por el `admin` en Ajustes).
+  - Contraseñas con `scrypt` + **TOTP (2FA) con anti-replay (`totp_last_step`)** + aislamiento estricto por `user_id` + tokens con scopes de mínimo privilegio (`feed`, `expense`, `wol`, `mcp`, `full`).
+  - **Caddy (`infra/Caddyfile.example`):** cabeceras HTTPS estrictas y regla `@public_blocked` devolviendo `403` a tráfico público hacia `/api/control/*`, `/api/devices/*`, `/api/reminders/*`, `/api/note`, `/api/feed/*`, `/api/mcp/*` y `/api/users/*` (solo LAN y Tailscale).
+  - **Cloudflare Tunnel (`infra/cloudflare-tunnel.md`):** acceso externo (web de Pagos + IA y Apple Pay) con **0 puertos abiertos** en el router + WAF.
 
 ## Inicio rápido
 

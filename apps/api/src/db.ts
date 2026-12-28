@@ -9,10 +9,12 @@ import type {
   QuickExpense,
   Reminder,
   Subscription,
+  TerminalSnippet,
   TokenScope,
   UserPreferences,
   UserPublic,
   UserRole,
+  UserSessionPublic,
 } from '@kairos/shared';
 
 export interface UserRow {
@@ -23,6 +25,8 @@ export interface UserRow {
   ai_daily_limit: number;
   totp_secret: string | null;
   totp_enabled: number;
+  totp_last_step: number | null;
+  max_devices: number;
   active: number;
   created_at: string;
 }
@@ -152,6 +156,49 @@ export function toUserPreferences(row: Record<string, unknown> | undefined): Use
   };
 }
 
+export function toTerminalSnippet(row: Record<string, unknown>): TerminalSnippet {
+  return {
+    id: Number(row.id),
+    user_id: Number(row.user_id),
+    device_id: String(row.device_id),
+    name: String(row.name),
+    command: String(row.command),
+    created_at: String(row.created_at),
+  };
+}
+
+export function toUserSessionPublic(row: Record<string, unknown>): UserSessionPublic {
+  return {
+    id: Number(row.id),
+    device_id: row.device_id == null ? null : String(row.device_id),
+    device_label: row.device_label == null ? null : String(row.device_label),
+    created_at: String(row.created_at),
+    expires_at: String(row.expires_at),
+  };
+}
+
+function migrateSecurityColumns(db: DatabaseSync): void {
+  const userCols = new Set(
+    (db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!userCols.has('totp_last_step')) {
+    db.exec('ALTER TABLE users ADD COLUMN totp_last_step INTEGER');
+  }
+  if (!userCols.has('max_devices')) {
+    db.exec('ALTER TABLE users ADD COLUMN max_devices INTEGER NOT NULL DEFAULT 1');
+  }
+
+  const sessionCols = new Set(
+    (db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!sessionCols.has('device_id')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN device_id TEXT');
+  }
+  if (!sessionCols.has('device_label')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN device_label TEXT');
+  }
+}
+
 function migrateApiTokensExpenseScope(db: DatabaseSync): void {
   const row = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'api_tokens'")
@@ -206,6 +253,8 @@ export function createDatabase(dbPath?: string): DatabaseSync {
       ai_daily_limit INTEGER NOT NULL DEFAULT 25,
       totp_secret TEXT,
       totp_enabled INTEGER NOT NULL DEFAULT 0,
+      totp_last_step INTEGER,
+      max_devices INTEGER NOT NULL DEFAULT 1,
       active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL
     );
@@ -214,6 +263,8 @@ export function createDatabase(dbPath?: string): DatabaseSync {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       token_hash TEXT NOT NULL UNIQUE,
+      device_id TEXT,
+      device_label TEXT,
       expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
@@ -311,6 +362,15 @@ export function createDatabase(dbPath?: string): DatabaseSync {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS terminal_snippets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      device_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      command TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
     CREATE INDEX IF NOT EXISTS idx_subscriptions_user_id ON subscriptions(user_id);
     CREATE INDEX IF NOT EXISTS idx_subscriptions_user_next_charge ON subscriptions(user_id, next_charge_date);
@@ -320,8 +380,10 @@ export function createDatabase(dbPath?: string): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_ai_usage_user_date ON ai_usage(user_id, date_ymd);
     CREATE INDEX IF NOT EXISTS idx_control_audit_created_at ON control_audit(created_at);
     CREATE INDEX IF NOT EXISTS idx_expenses_user_date ON expenses(user_id, expense_date);
+    CREATE INDEX IF NOT EXISTS idx_terminal_snippets_user_id ON terminal_snippets(user_id);
   `);
 
+  migrateSecurityColumns(db);
   migrateApiTokensExpenseScope(db);
 
   return db;

@@ -3,6 +3,7 @@ import {
   Bell,
   Bot,
   CalendarDays,
+  Laptop,
   LogOut,
   Moon,
   Plus,
@@ -19,9 +20,10 @@ import { DashboardView } from './components/DashboardView';
 import { RemindersView } from './components/RemindersView';
 import { AiAssistantView } from './components/AiAssistantView';
 import { ControlView } from './components/ControlView';
+import { DevicesView } from './components/DevicesView';
 import { SettingsView } from './components/SettingsView';
 
-type TabId = 'dashboard' | 'reminders' | 'ai' | 'control' | 'settings';
+type TabId = 'control' | 'devices' | 'dashboard' | 'reminders' | 'ai' | 'settings';
 
 interface NavItem {
   id: TabId;
@@ -34,8 +36,9 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'control', label: 'Homelab', shortLabel: 'Homelab', title: 'Homelab', icon: Power, adminOnly: true },
+  { id: 'devices', label: 'Dispositivos', shortLabel: 'Equipos', title: 'Dispositivos', icon: Laptop, adminOnly: true },
   { id: 'dashboard', label: 'Suscripciones', shortLabel: 'Pagos', title: 'Suscripciones', icon: CalendarDays },
-  { id: 'reminders', label: 'Recordatorios', shortLabel: 'Avisos', title: 'Recordatorios', icon: Bell },
+  { id: 'reminders', label: 'Recordatorios', shortLabel: 'Avisos', title: 'Recordatorios', icon: Bell, adminOnly: true },
   { id: 'ai', label: 'Asistente IA', shortLabel: 'IA', title: 'Asistente IA', icon: Bot },
   { id: 'settings', label: 'Ajustes', shortLabel: 'Ajustes', title: 'Ajustes', icon: Settings },
 ];
@@ -102,8 +105,8 @@ function AppShell() {
   }
 
   const visibleNav = NAV_ITEMS.filter((item) => !item.adminOnly || user.role === 'admin');
-  const currentTab: TabId =
-    activeTab === 'control' && user.role !== 'admin' ? 'dashboard' : activeTab;
+  const isAdminOnlyTab = activeTab === 'control' || activeTab === 'devices' || activeTab === 'reminders';
+  const currentTab: TabId = isAdminOnlyTab && user.role !== 'admin' ? 'dashboard' : activeTab;
   const activeMeta = visibleNav.find((n) => n.id === currentTab) ?? visibleNav[0];
 
   return (
@@ -157,10 +160,12 @@ function AppShell() {
               <h1 className="truncate text-2xl font-semibold tracking-[-0.03em] text-[var(--text-primary)] sm:text-3xl">
                 {activeMeta.title}
               </h1>
-              <span className="glass-pill hidden items-center gap-1.5 px-3 py-1 font-mono text-[11px] font-medium text-[var(--text-secondary)] sm:inline-flex">
-                <span className="h-2 w-2 rounded-full bg-[var(--gruv-green)] shadow-[0_0_8px_rgba(184,187,38,0.55)]" />
-                LIVE · HOMELAB
-              </span>
+              {user.role === 'admin' && (
+                <span className="glass-pill hidden items-center gap-1.5 px-3 py-1 font-mono text-[11px] font-medium text-[var(--text-secondary)] sm:inline-flex">
+                  <span className="h-2 w-2 rounded-full bg-[var(--gruv-green)] shadow-[0_0_8px_rgba(184,187,38,0.55)]" />
+                  LIVE · HOMELAB
+                </span>
+              )}
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
@@ -199,10 +204,15 @@ function AppShell() {
           {currentTab === 'dashboard' && (
             <DashboardView refreshTick={refreshTick} createTrigger={createSubTick} />
           )}
-          {currentTab === 'reminders' && <RemindersView refreshTick={refreshTick} />}
+          {currentTab === 'reminders' && user.role === 'admin' && (
+            <RemindersView refreshTick={refreshTick} />
+          )}
           {currentTab === 'ai' && <AiAssistantView />}
           {currentTab === 'control' && user.role === 'admin' && (
             <ControlView refreshTick={refreshTick} />
+          )}
+          {currentTab === 'devices' && user.role === 'admin' && (
+            <DevicesView user={user} refreshTick={refreshTick} />
           )}
           {currentTab === 'settings' && (
             <SettingsView

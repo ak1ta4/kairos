@@ -54,6 +54,8 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
   const [newUserRole, setNewUserRole] = useState<UserRole>('user');
   const [newUserAiLimit, setNewUserAiLimit] = useState('25');
   const [userError, setUserError] = useState<string | null>(null);
+  const [userStatus, setUserStatus] = useState<string | null>(null);
+  const [revokingUserId, setRevokingUserId] = useState<number | null>(null);
 
   const quickExpenseEndpoint = `${window.location.origin}/api/expenses/quick`;
   const applePayJsonSample = '{"merchant": "Comercio", "amount": "Importe", "source": "apple_pay"}';
@@ -230,11 +232,27 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
   }
 
   async function handleToggleUserActive(u: UserPublic) {
+    setUserError(null);
+    setUserStatus(null);
     try {
       await api.updateUser(u.id, { active: !u.active });
       await loadTokensAndUsers();
     } catch (err) {
       setUserError(err instanceof ApiError ? err.message : 'No se pudo actualizar el usuario.');
+    }
+  }
+
+  async function handleRevokeUserDevice(u: UserPublic) {
+    setUserError(null);
+    setUserStatus(null);
+    setRevokingUserId(u.id);
+    try {
+      await api.revokeUserSessions(u.id);
+      setUserStatus(`Dispositivo de ${u.username} revocado. Ya puede iniciar sesión desde un nuevo equipo.`);
+    } catch (err) {
+      setUserError(err instanceof ApiError ? err.message : 'No se pudo revocar el dispositivo del usuario.');
+    } finally {
+      setRevokingUserId(null);
     }
   }
 
@@ -600,6 +618,7 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
           </form>
 
           {userError && <p className="text-xs text-[var(--gruv-red)]">{userError}</p>}
+          {userStatus && <p className="text-xs text-[var(--gruv-green)]">{userStatus}</p>}
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -633,13 +652,26 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
                     </td>
                     <td className="pl-3 py-3 text-right">
                       {u.id !== user.id && (
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleUserActive(u)}
-                          className="btn-secondary px-3 py-1 text-xs"
-                        >
-                          {u.active ? 'Desactivar' : 'Activar'}
-                        </button>
+                        <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                          {u.role !== 'admin' && (
+                            <button
+                              type="button"
+                              disabled={revokingUserId === u.id}
+                              onClick={() => void handleRevokeUserDevice(u)}
+                              className="btn-secondary px-3 py-1 text-xs"
+                              title="Revocar sesiones y desvincular el dispositivo único"
+                            >
+                              {revokingUserId === u.id ? 'Revocando…' : 'Revocar dispositivo'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleUserActive(u)}
+                            className="btn-secondary px-3 py-1 text-xs"
+                          >
+                            {u.active ? 'Desactivar' : 'Activar'}
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>

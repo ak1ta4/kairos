@@ -193,15 +193,26 @@ export function getClientIp(c: Context): string {
   return 'local';
 }
 
-export function createSession(db: DatabaseSync, userId: number): { token: string; expiresAt: string } {
+export function createSession(
+  db: DatabaseSync,
+  userId: number,
+  options?: { deviceId?: string | null; deviceLabel?: string | null }
+): { token: string; expiresAt: string } {
   const token = generateOpaqueToken('ksess');
   const tokenHash = hashToken(token);
   const now = new Date();
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS).toISOString();
   db.prepare(
-    `INSERT INTO sessions (user_id, token_hash, expires_at, created_at)
-     VALUES (?, ?, ?, ?)`
-  ).run(userId, tokenHash, expiresAt, now.toISOString());
+    `INSERT INTO sessions (user_id, token_hash, device_id, device_label, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(
+    userId,
+    tokenHash,
+    options?.deviceId ?? null,
+    options?.deviceLabel ?? null,
+    expiresAt,
+    now.toISOString()
+  );
   return { token, expiresAt };
 }
 

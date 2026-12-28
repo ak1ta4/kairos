@@ -1028,4 +1028,228 @@ describe('Kairos API', () => {
       else process.env.COOKIE_SECURE = prevCookieSecure;
     }
   });
+
+  it('enforces TOTP anti-replay, 1-device lock for user, strict user scope isolation, and admin devices + terminal + snippets', async () => {
+    const { app, db } = createApp({
+      dbPath: ':memory:',
+      seedAdmin: { username: 'admin', password: 'AdminPassword123!' },
+      control: {
+        wolCheckHost: '192.168.1.50',
+        wolMac: 'AA:BB:CC:DD:EE:FF',
+        checkTcpImpl: async () => true,
+        sendMagicPacketImpl: async () => {},
+      },
+    });
+
+    try {
+      // 1. Admin login & create standard user
+      const adminLogin = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: { username: 'admin', password: 'AdminPassword123!' },
+      });
+      assert.equal(adminLogin.res.status, 200);
+      const adminToken = (adminLogin.data as { token: string }).token;
+
+      const createUserRes = await jsonRequest(app, '/api/users', {
+        method: 'POST',
+        token: adminToken,
+        body: { username: 'eva', password: 'EvaPassword123!', role: 'user' },
+      });
+      assert.equal(createUserRes.res.status, 201);
+      const evaId = (createUserRes.data as { user: { id: number } }).user.id;
+
+      // 2. 1-device lock for user
+      const evaDev1 = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: {
+          username: 'eva',
+          password: 'EvaPassword123!',
+          device_id: 'iphone-eva-1',
+          device_label: 'iPhone de Eva',
+        },
+      });
+      assert.equal(evaDev1.res.status, 200);
+      const evaToken = (evaDev1.data as { token: string }).token;
+
+      // Same device_id refreshes cleanly
+      const evaDev1Refresh = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: {
+          username: 'eva',
+          password: 'EvaPassword123!',
+          device_id: 'iphone-eva-1',
+          device_label: 'iPhone de Eva',
+        },
+      });
+      assert.equal(evaDev1Refresh.res.status, 200);
+      const evaTokenRefreshed = (evaDev1Refresh.data as { token: string }).token;
+      assert.equal((await jsonRequest(app, '/api/auth/me', { token: evaToken })).res.status, 401);
+
+      // Different device_id is blocked with 403
+      const evaDev2Blocked = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: {
+          username: 'eva',
+          password: 'EvaPassword123!',
+          device_id: 'ipad-eva-2',
+          device_label: 'iPad de Eva',
+        },
+      });
+      assert.equal(evaDev2Blocked.res.status, 403);
+
+      // Admin lists and revokes eva's sessions
+      const listSessions = await jsonRequest(app, `/api/users/${evaId}/sessions`, {
+        token: adminToken,
+      });
+      assert.equal(listSessions.res.status, 200);
+      const sessions = (listSessions.data as { sessions: Array<{ device_id: string }> }).sessions;
+      assert.equal(sessions.length, 1);
+      assert.equal(sessions[0].device_id, 'iphone-eva-1');
+
+      const revokeSessions = await jsonRequest(app, `/api/users/${evaId}/sessions`, {
+        method: 'DELETE',
+        token: adminToken,
+      });
+      assert.equal(revokeSessions.res.status, 200);
+      assert.equal((revokeSessions.data as { revoked: number }).revoked, 1);
+
+      // Now device 2 can log in
+      const evaDev2Ok = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: {
+          username: 'eva',
+          password: 'EvaPassword123!',
+          device_id: 'ipad-eva-2',
+          device_label: 'iPad de Eva',
+        },
+      });
+      assert.equal(evaDev2Ok.res.status, 200);
+      const evaToken2 = (evaDev2Ok.data as { token: string }).token;
+
+      // 3. Strict user scope isolation: 403 on reminders, note, feed, devices
+      assert.equal((await jsonRequest(app, '/api/reminders', { token: evaToken2 })).res.status, 403);
+      assert.equal((await jsonRequest(app, '/api/note', { token: evaToken2 })).res.status, 403);
+      assert.equal((await jsonRequest(app, '/api/feed/text', { token: evaToken2 })).res.status, 403);
+      assert.equal((await jsonRequest(app, '/api/devices', { token: evaToken2 })).res.status, 403);
+      assert.equal((await jsonRequest(app, '/api/subscriptions', { token: evaToken2 })).res.status, 200);
+      assert.equal((await jsonRequest(app, '/api/expenses', { token: evaToken2 })).res.status, 200);
+      assert.equal(evaTokenRefreshed !== evaToken2, true);
+
+      // 4. Admin GET /api/devices
+      const devicesRes = await jsonRequest(app, '/api/devices', { token: adminToken });
+      assert.equal(devicesRes.res.status, 200);
+      const devices = (devicesRes.data as { devices: Array<{ id: string; status: string }> }).devices;
+      assert.equal(devices.length, 2);
+      assert.equal(devices[0].id, 'homelab');
+      assert.equal(devices[1].id, 'pc-principal');
+      assert.equal(devices[1].status, 'online');
+
+      // 5. Terminal unlock (password mode when TOTP not enabled) + exec
+      const unlockPw = await jsonRequest(app, '/api/devices/terminal/unlock', {
+        method: 'POST',
+        token: adminToken,
+        body: { password: 'AdminPassword123!' },
+      });
+      assert.equal(unlockPw.res.status, 200);
+      const unlockPwData = unlockPw.data as {
+        terminal_token: string;
+        expires_in_seconds: number;
+        totp_verified: boolean;
+        totp_recommended?: boolean;
+      };
+      assert.ok(unlockPwData.terminal_token);
+      assert.equal(unlockPwData.expires_in_seconds, 900);
+      assert.equal(unlockPwData.totp_verified, false);
+      assert.equal(unlockPwData.totp_recommended, true);
+
+      // Exec without token -> 401
+      const execNoToken = await jsonRequest(app, '/api/devices/homelab/terminal/exec', {
+        method: 'POST',
+        token: adminToken,
+        body: { command: 'echo hi' },
+      });
+      assert.equal(execNoToken.res.status, 401);
+
+      // Exec on homelab with valid X-Terminal-Token
+      const execOk = await jsonRequest(app, '/api/devices/homelab/terminal/exec', {
+        method: 'POST',
+        token: adminToken,
+        headers: { 'X-Terminal-Token': unlockPwData.terminal_token },
+        body: { command: 'echo kairos-ok' },
+      });
+      assert.equal(execOk.res.status, 200);
+      const execData = execOk.data as { ok: boolean; stdout: string; exit_code: number };
+      assert.equal(execData.ok, true);
+      assert.equal(execData.exit_code, 0);
+      assert.equal(execData.stdout.trim(), 'kairos-ok');
+
+      // Exec on pc-principal without PC_SSH_HOST -> 503
+      const execPc = await jsonRequest(app, '/api/devices/pc-principal/terminal/exec', {
+        method: 'POST',
+        token: adminToken,
+        headers: { 'X-Terminal-Token': unlockPwData.terminal_token },
+        body: { command: 'uptime' },
+      });
+      assert.equal(execPc.res.status, 503);
+
+      // 6. TOTP anti-replay on verify & login
+      const totpSetup = await jsonRequest(app, '/api/auth/totp/setup', {
+        method: 'POST',
+        token: adminToken,
+      });
+      assert.equal(totpSetup.res.status, 200);
+      const { secret } = totpSetup.data as { secret: string };
+      const currentCode = generateTotpCode(secret);
+
+      const totpVerify = await jsonRequest(app, '/api/auth/totp/verify', {
+        method: 'POST',
+        token: adminToken,
+        body: { code: currentCode },
+      });
+      assert.equal(totpVerify.res.status, 200);
+
+      // Replaying the exact same TOTP code on login must fail (anti-replay!)
+      const replayLogin = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: {
+          username: 'admin',
+          password: 'AdminPassword123!',
+          totp_code: currentCode,
+        },
+      });
+      assert.equal(replayLogin.res.status, 401);
+
+      // Next step (+30s) code succeeds on terminal unlock
+      const nextStepCode = generateTotpCode(secret, Date.now() + 30_000);
+      const unlockTotp = await jsonRequest(app, '/api/devices/terminal/unlock', {
+        method: 'POST',
+        token: adminToken,
+        body: { totp_code: nextStepCode },
+      });
+      assert.equal(unlockTotp.res.status, 200);
+      assert.equal((unlockTotp.data as { totp_verified: boolean }).totp_verified, true);
+
+      // 7. Termius Snippets (seeds 5 defaults, create, delete)
+      const snippetsList = await jsonRequest(app, '/api/devices/snippets', { token: adminToken });
+      assert.equal(snippetsList.res.status, 200);
+      const seeded = (snippetsList.data as { snippets: Array<{ id: number; name: string }> }).snippets;
+      assert.equal(seeded.length, 5);
+
+      const createSnippet = await jsonRequest(app, '/api/devices/snippets', {
+        method: 'POST',
+        token: adminToken,
+        body: { device_id: 'homelab', name: 'Kernel', command: 'uname -a' },
+      });
+      assert.equal(createSnippet.res.status, 201);
+      const snippetId = (createSnippet.data as { snippet: { id: number } }).snippet.id;
+
+      const deleteSnippet = await jsonRequest(app, `/api/devices/snippets/${snippetId}`, {
+        method: 'DELETE',
+        token: adminToken,
+      });
+      assert.equal(deleteSnippet.res.status, 200);
+    } finally {
+      db.close();
+    }
+  });
 });

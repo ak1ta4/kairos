@@ -14,7 +14,7 @@ import {
   type AppEnv,
 } from '../auth.js';
 import { toUserPublic, type UserRow } from '../db.js';
-import { generateTotpSecret, generateTotpUri, verifyTotpCode } from '../totp.js';
+import { generateTotpSecret, generateTotpUri, verifyTotpWithStep } from '../totp.js';
 
 const totpCodeSchema = z.object({
   code: z.string().trim().length(6),
@@ -30,7 +30,7 @@ export function createAuthRoutes(db: DatabaseSync, rateLimiter = new LoginRateLi
       return c.json({ error: 'Invalid credentials payload', details: parsed.error.flatten() }, 400);
     }
 
-    const { username, password, totp_code } = parsed.data;
+    const { username, password, totp_code, device_id, device_label } = parsed.data;
     const ip = getClientIp(c);
     const limit = rateLimiter.check(ip, username);
     if (!limit.allowed) {
@@ -47,18 +47,78 @@ export function createAuthRoutes(db: DatabaseSync, rateLimiter = new LoginRateLi
       return c.json({ error: 'Invalid username or password' }, 401);
     }
 
+    let verifiedTotpStep: number | undefined;
     if (userRow.totp_enabled) {
       if (!totp_code) {
         return c.json({ error: 'TOTP code required', totp_required: true }, 401);
       }
-      if (!userRow.totp_secret || !verifyTotpCode(userRow.totp_secret, totp_code)) {
+      if (!userRow.totp_secret) {
         rateLimiter.recordFailure(ip, username);
         return c.json({ error: 'Invalid TOTP code', totp_required: true }, 401);
       }
+      const totpResult = verifyTotpWithStep(
+        userRow.totp_secret,
+        totp_code,
+        userRow.totp_last_step
+      );
+      if (!totpResult.valid) {
+        rateLimiter.recordFailure(ip, username);
+        return c.json({ error: 'Invalid TOTP code', totp_required: true }, 401);
+      }
+      verifiedTotpStep = totpResult.step;
+    }
+
+    // Enforce device lock for non-admin users
+    const normalizedDeviceId = device_id?.trim() || null;
+    const normalizedDeviceLabel = device_label?.trim() || null;
+    if (userRow.role === 'user') {
+      const nowIso = new Date().toISOString();
+      db.prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at < ?').run(
+        Number(userRow.id),
+        nowIso
+      );
+      const maxDevices = Math.max(1, Number(userRow.max_devices ?? 1));
+      if (normalizedDeviceId) {
+        const activeSessions = db
+          .prepare('SELECT id, device_id FROM sessions WHERE user_id = ? AND expires_at >= ?')
+          .all(Number(userRow.id), nowIso) as Array<{ id: number; device_id: string | null }>;
+
+        const otherDeviceIds = new Set<string>();
+        for (const s of activeSessions) {
+          if (s.device_id && s.device_id !== normalizedDeviceId) {
+            otherDeviceIds.add(s.device_id);
+          }
+        }
+        if (otherDeviceIds.size >= maxDevices) {
+          return c.json(
+            {
+              error:
+                'Cuenta bloqueada a un único dispositivo. Pide al administrador que autorice o revoque el dispositivo anterior.',
+            },
+            403
+          );
+        }
+
+        // Replace/refresh existing session for the same device_id
+        db.prepare('DELETE FROM sessions WHERE user_id = ? AND device_id = ?').run(
+          Number(userRow.id),
+          normalizedDeviceId
+        );
+      }
+    }
+
+    if (verifiedTotpStep !== undefined) {
+      db.prepare('UPDATE users SET totp_last_step = ? WHERE id = ?').run(
+        verifiedTotpStep,
+        Number(userRow.id)
+      );
     }
 
     rateLimiter.recordSuccess(ip, username);
-    const { token } = createSession(db, Number(userRow.id));
+    const { token } = createSession(db, Number(userRow.id), {
+      deviceId: normalizedDeviceId,
+      deviceLabel: normalizedDeviceLabel,
+    });
     setSessionCookie(c, token);
 
     return c.json({
@@ -151,13 +211,21 @@ export function createAuthRoutes(db: DatabaseSync, rateLimiter = new LoginRateLi
       return c.json({ error: 'TOTP setup not initialized' }, 400);
     }
 
-    if (!verifyTotpCode(userRow.totp_secret, parsed.data.code)) {
+    const totpResult = verifyTotpWithStep(
+      userRow.totp_secret,
+      parsed.data.code,
+      userRow.totp_last_step
+    );
+    if (!totpResult.valid) {
       rateLimiter.recordFailure(ip, rateKey);
       return c.json({ error: 'Invalid TOTP code' }, 400);
     }
 
     rateLimiter.recordSuccess(ip, rateKey);
-    db.prepare('UPDATE users SET totp_enabled = 1 WHERE id = ?').run(auth.user.id);
+    db.prepare('UPDATE users SET totp_enabled = 1, totp_last_step = ? WHERE id = ?').run(
+      totpResult.step ?? null,
+      auth.user.id
+    );
     return c.json({ ok: true, totp_enabled: true });
   });
 
@@ -184,15 +252,20 @@ export function createAuthRoutes(db: DatabaseSync, rateLimiter = new LoginRateLi
       return c.json({ error: 'TOTP is not enabled' }, 400);
     }
 
-    if (!verifyTotpCode(userRow.totp_secret, parsed.data.code)) {
+    const totpResult = verifyTotpWithStep(
+      userRow.totp_secret,
+      parsed.data.code,
+      userRow.totp_last_step
+    );
+    if (!totpResult.valid) {
       rateLimiter.recordFailure(ip, rateKey);
       return c.json({ error: 'Invalid TOTP code' }, 400);
     }
 
     rateLimiter.recordSuccess(ip, rateKey);
-    db.prepare('UPDATE users SET totp_enabled = 0, totp_secret = NULL WHERE id = ?').run(
-      auth.user.id
-    );
+    db.prepare(
+      'UPDATE users SET totp_enabled = 0, totp_secret = NULL, totp_last_step = NULL WHERE id = ?'
+    ).run(auth.user.id);
     return c.json({ ok: true, totp_enabled: false });
   });
 

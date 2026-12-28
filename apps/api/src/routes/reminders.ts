@@ -5,14 +5,14 @@ import {
   createReminderSchema,
   updateReminderSchema,
 } from '@kairos/shared';
-import { requireAuth, type AppEnv } from '../auth.js';
+import { requireAdmin, requireAuth, type AppEnv } from '../auth.js';
 import { toReminder, toSubscription } from '../db.js';
 import { computeWeakEtag, jsonWithEtag, matchesIfNoneMatch } from '../etag.js';
 
 export function createRemindersRoutes(db: DatabaseSync): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
-  app.use('*', requireAuth(db, ['full', 'mcp']));
+  app.use('*', requireAuth(db, ['full', 'mcp']), requireAdmin());
 
   app.get('/', (c) => {
     const auth = c.get('auth');
@@ -170,12 +170,12 @@ function getQuickNote(db: DatabaseSync, userId: number): QuickNotePayload {
 export function createNoteRoutes(db: DatabaseSync): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
-  app.get('/', requireAuth(db, ['feed', 'full', 'mcp']), (c) => {
+  app.get('/', requireAuth(db, ['feed', 'full', 'mcp']), requireAdmin(), (c) => {
     const auth = c.get('auth');
     return c.json(getQuickNote(db, auth.user.id));
   });
 
-  app.put('/', requireAuth(db, ['full', 'mcp']), async (c) => {
+  app.put('/', requireAuth(db, ['full', 'mcp']), requireAdmin(), async (c) => {
     const auth = c.get('auth');
     const body = await c.req.json().catch(() => null);
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -212,7 +212,7 @@ export function createNoteRoutes(db: DatabaseSync): Hono<AppEnv> {
 export function createFeedRoutes(db: DatabaseSync): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
-  app.get('/text', requireAuth(db, ['feed', 'full', 'mcp']), (c) => {
+  app.get('/text', requireAuth(db, ['feed', 'full', 'mcp']), requireAdmin(), (c) => {
     const auth = c.get('auth');
     const reminderRows = db
       .prepare('SELECT * FROM reminders WHERE user_id = ?')

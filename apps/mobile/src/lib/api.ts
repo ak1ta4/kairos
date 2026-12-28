@@ -10,6 +10,8 @@ import type {
   ControlAuditEntry,
   ControlStatusResponse,
   CreateTokenResponse,
+  DevicePowerAction,
+  DeviceSummary,
   ExpenseListResponse,
   ExpenseSource,
   FeedResponse,
@@ -19,6 +21,9 @@ import type {
   Subscription,
   SubscriptionCalendarResponse,
   SubscriptionSummaryResponse,
+  TerminalExecResponse,
+  TerminalSnippet,
+  TerminalUnlockResponse,
   TinteroAction,
   TokenScope,
   UserPreferences,
@@ -27,10 +32,30 @@ import type {
 
 const TOKEN_KEY = 'kairos_auth_token';
 const SERVER_URL_KEY = 'kairos_server_url';
+const DEVICE_ID_KEY = 'kairos_device_id';
 const DEFAULT_SERVER_URL = 'http://100.64.0.1:3080';
 
 let cachedToken: string | null = null;
 let cachedServerUrl: string | null = null;
+let cachedDeviceId: string | null = null;
+
+function generateDeviceId(): string {
+  const rand = () => Math.random().toString(16).slice(2, 10);
+  return `ios-${Date.now().toString(36)}-${rand()}${rand()}`;
+}
+
+export async function getOrCreateDeviceId(): Promise<string> {
+  if (cachedDeviceId) return cachedDeviceId;
+  const saved = await SecureStore.getItemAsync(DEVICE_ID_KEY);
+  if (saved && saved.trim()) {
+    cachedDeviceId = saved.trim();
+    return cachedDeviceId;
+  }
+  const fresh = generateDeviceId();
+  cachedDeviceId = fresh;
+  await SecureStore.setItemAsync(DEVICE_ID_KEY, fresh);
+  return fresh;
+}
 
 export function normalizeServerUrl(url: string): string {
   return url.trim().replace(/\/+$/, '');
@@ -95,7 +120,8 @@ async function request<T>(
   const isSlowEndpoint =
     path.startsWith('/api/ai/ask') ||
     path.startsWith('/api/control/containers/') ||
-    path.startsWith('/api/control/tintero/');
+    path.startsWith('/api/control/tintero/') ||
+    path.includes('/terminal/exec');
   const timeoutMs = isSlowEndpoint ? 35_000 : 10_000;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -192,7 +218,13 @@ export const api = {
     totpCode?: string
   ): Promise<LoginResponse> {
     const normalized = await setStoredServerUrl(serverUrl);
-    const body: Record<string, string> = { username, password };
+    const deviceId = await getOrCreateDeviceId();
+    const body: Record<string, string> = {
+      username,
+      password,
+      device_id: deviceId,
+      device_label: 'iPhone · Kairos',
+    };
     if (totpCode && totpCode.trim()) {
       body.totp_code = totpCode.trim();
     }
@@ -462,5 +494,78 @@ export const api = {
       pinned: data.pinned ?? pinned,
       updated_at: data.updated_at ?? new Date().toISOString(),
     };
+  },
+
+  async getDevices(): Promise<DeviceSummary[]> {
+    const data = await request<
+      { devices?: DeviceSummary[]; items?: DeviceSummary[] } | DeviceSummary[]
+    >('/api/devices');
+    return Array.isArray(data) ? data : data.devices ?? data.items ?? [];
+  },
+
+  async devicePower(
+    id: string,
+    action: DevicePowerAction
+  ): Promise<ControlActionResponse> {
+    return request<ControlActionResponse>(
+      `/api/devices/${encodeURIComponent(id)}/power`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      }
+    );
+  },
+
+  async unlockTerminal(payload: {
+    totp_code?: string;
+    password?: string;
+  }): Promise<TerminalUnlockResponse> {
+    return request<TerminalUnlockResponse>('/api/devices/terminal/unlock', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async execTerminal(
+    deviceId: string,
+    command: string,
+    terminalToken: string
+  ): Promise<TerminalExecResponse> {
+    return request<TerminalExecResponse>(
+      `/api/devices/${encodeURIComponent(deviceId)}/terminal/exec`,
+      {
+        method: 'POST',
+        headers: {
+          'X-Terminal-Token': terminalToken,
+        },
+        body: JSON.stringify({ command }),
+      }
+    );
+  },
+
+  async getSnippets(): Promise<TerminalSnippet[]> {
+    const data = await request<
+      { snippets?: TerminalSnippet[]; items?: TerminalSnippet[] } | TerminalSnippet[]
+    >('/api/devices/snippets');
+    return Array.isArray(data) ? data : data.snippets ?? data.items ?? [];
+  },
+
+  async createSnippet(data: {
+    name: string;
+    command: string;
+    device_id?: string | null;
+    category?: string | null;
+  }): Promise<TerminalSnippet> {
+    const res = await request<
+      { snippet?: TerminalSnippet } & Partial<TerminalSnippet>
+    >('/api/devices/snippets', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    return res.snippet ?? (res as TerminalSnippet);
+  },
+
+  async deleteSnippet(id: number): Promise<void> {
+    await request<void>(`/api/devices/snippets/${id}`, { method: 'DELETE' });
   },
 };

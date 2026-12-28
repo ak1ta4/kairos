@@ -18,7 +18,7 @@ import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme';
 
-export type DockTabKey = 'control' | 'subscriptions' | 'reminders';
+export type DockTabKey = 'control' | 'devices' | 'subscriptions' | 'reminders';
 
 export interface LiquidDockTab {
   key: DockTabKey;
@@ -315,13 +315,13 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: 4,
     gap: 2,
     zIndex: 2,
   },
   dockLabel: {
-    fontSize: 11,
-    letterSpacing: -0.1,
+    fontSize: 10.5,
+    letterSpacing: -0.15,
   },
   aiOrb: {
     width: 62,

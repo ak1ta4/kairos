@@ -38,6 +38,8 @@ export const loginSchema = z.object({
   username: z.string().trim().min(2).max(64),
   password: z.string().min(4).max(128),
   totp_code: z.string().trim().length(6).optional(),
+  device_id: z.string().trim().min(1).max(128).optional(),
+  device_label: z.string().trim().min(1).max(120).optional(),
 });
 
 export const createUserSchema = z.object({

@@ -345,3 +345,81 @@ export interface FeedResponse {
   }>;
   updated_at: string;
 }
+
+export type DevicePowerAction = 'wake' | 'sleep' | 'reboot' | 'shutdown';
+
+export interface DeviceMetrics {
+  cpu_pct?: number | null;
+  cpu_label?: string | null;
+  load_avg?: number[] | null;
+  ram_used_mib?: number | null;
+  ram_total_mib?: number | null;
+  ram_pct?: number | null;
+  ram_label?: string | null;
+  disk_used_gb?: number | null;
+  disk_total_gb?: number | null;
+  disk_pct?: number | null;
+  disk_label?: string | null;
+  gpu_model?: string | null;
+  gpu_temp_c?: number | null;
+  gpu_usage_pct?: number | null;
+  vram_used_mib?: number | null;
+  vram_total_mib?: number | null;
+  gpu_label?: string | null;
+  network_label?: string | null;
+  uptime_seconds?: number | null;
+}
+
+export interface DeviceSummary {
+  id: string;
+  name: string;
+  subtitle?: string;
+  os?: string;
+  kind?: 'server' | 'desktop' | 'laptop' | 'other';
+  host?: string;
+  online: boolean;
+  state: 'online' | 'asleep' | 'offline' | 'unknown';
+  can_wake?: boolean;
+  can_terminal?: boolean;
+  moonlight_url?: string | null;
+  tintero?: {
+    running?: boolean;
+    online?: boolean;
+    active?: boolean;
+    model?: string | null;
+    port?: number;
+  } | null;
+  docker?: {
+    running?: number;
+    total?: number;
+  } | null;
+  metrics?: DeviceMetrics | null;
+  checked_at?: string;
+}
+
+export interface TerminalSnippet {
+  id: number;
+  user_id?: number;
+  name: string;
+  command: string;
+  device_id?: string | null;
+  category?: string | null;
+  created_at?: string;
+}
+
+export interface TerminalUnlockResponse {
+  terminal_token: string;
+  expires_at: string;
+  expires_in_seconds?: number;
+}
+
+export interface TerminalExecResponse {
+  ok: boolean;
+  device_id?: string;
+  command: string;
+  stdout: string;
+  stderr: string;
+  exit_code: number;
+  duration_ms: number;
+  executed_at?: string;
+}

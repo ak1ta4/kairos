@@ -1,5 +1,11 @@
 # Example Caddyfile for Kairos (HTTPS reverse proxy on the homelab)
-# Replace kairos.example.com with your actual subdomain.
+#
+# Split Architecture:
+# 1. Admin access via Tailscale / private LAN (e.g., https://kairos.tailnet.ts.net or LAN IP):
+#    Full access to Pagos, IA, Recordatorios, Notas, Homelab Control, Dispositivos, y Terminal.
+# 2. Public domain for standard `user` accounts (e.g., https://kairos.example.com via Cloudflare Tunnel or direct HTTPS):
+#    Strictly limited to Pagos (/api/subscriptions/*, /api/expenses/*), IA (/api/ai/*), and Auth (/api/auth/*).
+#    All admin/homelab/device/reminder/MCP routes are blocked at the edge for public & Cloudflare Tunnel traffic.
 
 kairos.example.com {
 	encode zstd gzip
@@ -12,13 +18,18 @@ kairos.example.com {
 		-Server
 	}
 
-	# Block sensitive homelab control and MCP endpoints from public internet traffic.
-	# Only private LAN (RFC1918), Tailscale CGNAT (100.64.0.0/10), and localhost are allowed.
-	@public_blocked {
+	# Block sensitive admin, homelab, device, terminal, reminder, note, feed, and MCP endpoints
+	# from public internet traffic (both direct non-private IPs AND Cloudflare Tunnel traffic).
+	@public_direct_blocked {
 		not remote_ip 192.168.0.0/16 10.0.0.0/8 100.64.0.0/10 127.0.0.1 ::1
-		path /api/control/* /api/mcp/*
+		path /api/control/* /api/devices/* /api/reminders/* /api/note /api/feed/* /api/mcp/* /api/users/*
 	}
-	respond @public_blocked "Forbidden: LAN or Tailscale access required" 403
+	@public_cf_blocked {
+		header CF-Connecting-IP *
+		path /api/control/* /api/devices/* /api/reminders/* /api/note /api/feed/* /api/mcp/* /api/users/*
+	}
+	respond @public_direct_blocked "Forbidden: LAN or Tailscale access required" 403
+	respond @public_cf_blocked "Forbidden: LAN or Tailscale access required" 403
 
 	reverse_proxy 127.0.0.1:3080 {
 		header_up X-Real-IP {remote_host}

@@ -206,3 +206,54 @@ export interface FeedResponse {
   }>;
   updated_at: string;
 }
+
+export interface DeviceSummary {
+  id: 'homelab' | 'pc-principal' | string;
+  name: string;
+  subtitle: string;
+  os: string;
+  gpu: string;
+  role: 'server' | 'workstation';
+  status: 'online' | 'offline' | 'unknown';
+  host: string | null;
+  uptime_sec: number | null;
+  cpu_load: number | null;
+  ram_used_mib: number | null;
+  ram_total_mib: number | null;
+  disk_pct: number | null;
+  gpu_temp_c: number | null;
+  gpu_util_pct: number | null;
+  docker_running: number | null;
+  docker_total: number | null;
+  tintero_running: boolean | null;
+  tintero_models: string[];
+  moonlight_url: string | null;
+  can_wol: boolean;
+  can_terminal: boolean;
+  checked_at: string;
+}
+
+export interface TerminalSnippet {
+  id: number;
+  user_id: number;
+  device_id: string;
+  name: string;
+  command: string;
+  created_at: string;
+}
+
+export interface TerminalExecResponse {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  exit_code: number;
+  duration_ms: number;
+}
+
+export interface UserSessionPublic {
+  id: number;
+  device_id: string | null;
+  device_label: string | null;
+  created_at: string;
+  expires_at: string;
+}

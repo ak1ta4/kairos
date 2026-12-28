@@ -34,9 +34,10 @@ import { SubscriptionsScreen } from './src/screens/SubscriptionsScreen';
 import { RemindersScreen } from './src/screens/RemindersScreen';
 import { AiScreen } from './src/screens/AiScreen';
 import { ControlScreen } from './src/screens/ControlScreen';
+import { DevicesScreen } from './src/screens/DevicesScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 
-type TabKey = 'control' | 'subscriptions' | 'reminders' | 'ai' | 'settings';
+type TabKey = 'control' | 'devices' | 'subscriptions' | 'reminders' | 'ai' | 'settings';
 
 function defaultTabForUser(u: UserPublic): TabKey {
   return u.role === 'admin' ? 'control' : 'subscriptions';
@@ -107,33 +108,47 @@ function KairosShell() {
     );
   }
 
-  const dockTabs: LiquidDockTab[] = [
-    ...(user.role === 'admin'
+  const dockTabs: LiquidDockTab[] =
+    user.role === 'admin'
       ? [
           {
-            key: 'control' as const,
+            key: 'control',
             label: 'Homelab',
-            icon: 'hardware-chip-outline' as const,
-            activeIcon: 'hardware-chip' as const,
+            icon: 'hardware-chip-outline',
+            activeIcon: 'hardware-chip',
+          },
+          {
+            key: 'devices',
+            label: 'Equipos',
+            icon: 'laptop-outline',
+            activeIcon: 'laptop',
+          },
+          {
+            key: 'subscriptions',
+            label: 'Pagos',
+            icon: 'calendar-outline',
+            activeIcon: 'calendar',
+          },
+          {
+            key: 'reminders',
+            label: 'Avisos',
+            icon: 'checkmark-circle-outline',
+            activeIcon: 'checkmark-circle',
           },
         ]
-      : []),
-    {
-      key: 'subscriptions',
-      label: 'Pagos',
-      icon: 'calendar-outline',
-      activeIcon: 'calendar',
-    },
-    {
-      key: 'reminders',
-      label: 'Avisos',
-      icon: 'checkmark-circle-outline',
-      activeIcon: 'checkmark-circle',
-    },
-  ];
+      : [
+          {
+            key: 'subscriptions',
+            label: 'Pagos',
+            icon: 'calendar-outline',
+            activeIcon: 'calendar',
+          },
+        ];
 
+  const isAdminOnlyTab =
+    activeTab === 'control' || activeTab === 'devices' || activeTab === 'reminders';
   const currentTab: TabKey =
-    activeTab === 'control' && user.role !== 'admin' ? 'subscriptions' : activeTab;
+    isAdminOnlyTab && user.role !== 'admin' ? 'subscriptions' : activeTab;
 
   const selectTab = (tab: TabKey) => {
     if (tab === currentTab) return;
@@ -181,6 +196,13 @@ function KairosShell() {
             bottomInset={bottomChromeHeight}
           />
         )}
+        {currentTab === 'devices' && user.role === 'admin' && (
+          <DevicesScreen
+            user={user}
+            topInset={contentTopInset}
+            bottomInset={bottomChromeHeight}
+          />
+        )}
         {currentTab === 'subscriptions' && (
           <SubscriptionsScreen
             quickAddSignal={quickAddSignal}
@@ -188,7 +210,7 @@ function KairosShell() {
             bottomInset={bottomChromeHeight}
           />
         )}
-        {currentTab === 'reminders' && (
+        {currentTab === 'reminders' && user.role === 'admin' && (
           <RemindersScreen
             quickAddSignal={quickAddSignal}
             topInset={contentTopInset}
