@@ -627,12 +627,18 @@ export function RemindersScreen({
           </View>
 
           <Text
-            style={[styles.feedText, { color: theme.text }]}
-            numberOfLines={editingNote ? 2 : 3}
+            style={[
+              styles.feedText,
+              {
+                color: savedNoteText.trim()
+                  ? theme.text
+                  : theme.textTertiary,
+              },
+            ]}
+            numberOfLines={editingNote ? 2 : 4}
           >
-            {feed?.text?.trim() ||
-              savedNoteText.trim() ||
-              'Sin elementos activos en el feed.'}
+            {savedNoteText.trim() ||
+              'Sin nota fijada. Toca Editar para escribir una nota rápida.'}
           </Text>
 
           {editingNote && (
