@@ -201,19 +201,11 @@ export function DevicesScreen({
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       const url = device.moonlight_url || 'moonlight://';
       try {
-        const supported = await Linking.canOpenURL(url);
-        if (!supported) {
-          Alert.alert(
-            'Moonlight no disponible',
-            'Instala Moonlight en este iPhone para abrir la pantalla remota con un toque.'
-          );
-          return;
-        }
         await Linking.openURL(url);
       } catch {
         Alert.alert(
           'Moonlight no disponible',
-          'No se pudo abrir Moonlight. Comprueba que la app esté instalada.'
+          'No se pudo abrir Moonlight automáticamente. Comprueba que la app esté instalada.'
         );
       }
     },
@@ -565,6 +557,23 @@ export function DevicesScreen({
       >
         {selectedDevice ? (
           <View style={styles.sheetInner}>
+            {feedback ? (
+              <View
+                style={[
+                  styles.feedbackBanner,
+                  {
+                    backgroundColor: theme.accentSoft,
+                    borderColor: theme.accentBorder,
+                  },
+                ]}
+              >
+                <Ionicons name="information-circle" size={16} color={theme.accent} />
+                <Text style={[styles.feedbackText, { color: theme.text }]}>
+                  {feedback}
+                </Text>
+              </View>
+            ) : null}
+
             {/* Plugged In Centered Hero Hardware Render */}
             <View style={styles.sheetHeroWrap}>
               <View
