@@ -22,11 +22,11 @@ kairos.example.com {
 	# from public internet traffic (both direct non-private IPs AND Cloudflare Tunnel traffic).
 	@public_direct_blocked {
 		not remote_ip 192.168.0.0/16 10.0.0.0/8 100.64.0.0/10 127.0.0.1 ::1
-		path /api/control/* /api/devices/* /api/reminders/* /api/note /api/feed/* /api/mcp/* /api/users/*
+		path /api/control/* /api/devices/* /api/files/* /api/reminders/* /api/note /api/feed/* /api/mcp/* /api/users/*
 	}
 	@public_cf_blocked {
 		header CF-Connecting-IP *
-		path /api/control/* /api/devices/* /api/reminders/* /api/note /api/feed/* /api/mcp/* /api/users/*
+		path /api/control/* /api/devices/* /api/files/* /api/reminders/* /api/note /api/feed/* /api/mcp/* /api/users/*
 	}
 	respond @public_direct_blocked "Forbidden: LAN or Tailscale access required" 403
 	respond @public_cf_blocked "Forbidden: LAN or Tailscale access required" 403

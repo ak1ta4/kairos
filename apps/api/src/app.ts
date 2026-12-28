@@ -9,6 +9,7 @@ import { createAuthRoutes } from './routes/auth.js';
 import { createControlRoutes, type ControlConfig } from './routes/control.js';
 import { createDevicesRoutes } from './routes/devices.js';
 import { createExpensesRoutes } from './routes/expenses.js';
+import { createFilesRoutes, type FilesConfig } from './routes/files.js';
 import { createPreferencesRoutes } from './routes/preferences.js';
 import { createFeedRoutes, createNoteRoutes, createRemindersRoutes } from './routes/reminders.js';
 import { createSubscriptionsRoutes } from './routes/subscriptions.js';
@@ -21,6 +22,7 @@ export interface CreateAppOptions {
   seedAdmin?: { username?: string; password?: string } | false;
   ai?: AiConfig;
   control?: ControlConfig;
+  files?: FilesConfig;
   rateLimiter?: LoginRateLimiter;
   staticDir?: string;
 }
@@ -88,6 +90,7 @@ export function createApp(options: CreateAppOptions = {}): {
   app.route('/api/ai', createAiRoutes(db, aiConfig));
   app.route('/api/control', createControlRoutes(db, options.control));
   app.route('/api/devices', createDevicesRoutes(db, options.control, options.rateLimiter));
+  app.route('/api/files', createFilesRoutes(db, options.files));
 
   if (options.staticDir && existsSync(options.staticDir)) {
     const rootDir = path.resolve(options.staticDir);

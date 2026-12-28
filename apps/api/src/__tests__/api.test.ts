@@ -1252,4 +1252,158 @@ describe('Kairos API', () => {
       db.close();
     }
   });
+
+  it('enforces admin-only root-jailed file manager API (/api/files/*) with Range streaming', async () => {
+    const rwDir = mkdtempSync(path.join(tmpdir(), 'kairos-files-rw-'));
+    const roDir = mkdtempSync(path.join(tmpdir(), 'kairos-files-ro-'));
+    writeFileSync(path.join(roDir, 'readonly.txt'), 'solo lectura', 'utf8');
+    writeFileSync(path.join(rwDir, 'hello.txt'), '0123456789abcdefghij', 'utf8');
+
+    const { app, db } = createApp({
+      dbPath: ':memory:',
+      seedAdmin: { username: 'admin', password: 'AdminPassword123!' },
+      files: {
+        roots: [
+          { id: 'pc-sync', device: 'pc-principal', label: 'PC Sync', basePath: roDir, readonly: true },
+          { id: 'datos', device: 'homelab', label: 'Datos', basePath: rwDir, readonly: false },
+        ],
+      },
+    });
+
+    try {
+      const adminLogin = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: { username: 'admin', password: 'AdminPassword123!' },
+      });
+      const adminToken = (adminLogin.data as { token: string }).token;
+
+      // Create non-admin user and verify 403
+      await jsonRequest(app, '/api/users', {
+        method: 'POST',
+        token: adminToken,
+        body: { username: 'bob', password: 'BobPassword123!', role: 'user' },
+      });
+      const bobLogin = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: { username: 'bob', password: 'BobPassword123!' },
+      });
+      const bobToken = (bobLogin.data as { token: string }).token;
+
+      const nonAdminRes = await jsonRequest(app, '/api/files/roots', { token: bobToken });
+      assert.equal(nonAdminRes.res.status, 403);
+
+      // Device-filtered roots
+      const pcRoots = await jsonRequest(app, '/api/files/roots?device=pc-principal', {
+        token: adminToken,
+      });
+      assert.equal(pcRoots.res.status, 200);
+      const pcList = (pcRoots.data as { roots: Array<{ id: string; available: boolean }> }).roots;
+      assert.equal(pcList.length, 1);
+      assert.equal(pcList[0].id, 'pc-sync');
+      assert.equal(pcList[0].available, true);
+
+      // Path traversal ../ must return 403
+      const traversal = await jsonRequest(app, '/api/files/list?root=datos&path=../../etc', {
+        token: adminToken,
+      });
+      assert.equal(traversal.res.status, 403);
+
+      // mkdir on readonly root must return 403
+      const roMkdir = await jsonRequest(app, '/api/files/mkdir', {
+        method: 'POST',
+        token: adminToken,
+        body: { root: 'pc-sync', path: '', name: 'nope' },
+      });
+      assert.equal(roMkdir.res.status, 403);
+
+      // mkdir on rw root
+      const mk = await jsonRequest(app, '/api/files/mkdir', {
+        method: 'POST',
+        token: adminToken,
+        body: { root: 'datos', path: '', name: 'docs' },
+      });
+      assert.equal(mk.res.status, 201);
+      assert.equal((mk.data as { path: string }).path, 'docs');
+
+      // list (folders first)
+      const listed = await jsonRequest(app, '/api/files/list?root=datos&path=&sort=name', {
+        token: adminToken,
+      });
+      assert.equal(listed.res.status, 200);
+      const listData = listed.data as {
+        entries: Array<{ name: string; is_dir: boolean; kind: string }>;
+      };
+      assert.equal(listData.entries[0].name, 'docs');
+      assert.equal(listData.entries[0].is_dir, true);
+      assert.equal(listData.entries[0].kind, 'folder');
+      assert.equal(listData.entries[1].name, 'hello.txt');
+      assert.equal(listData.entries[1].kind, 'text');
+
+      // upload into docs
+      const form = new FormData();
+      form.append('file', new File(['hola mundo'], 'nota.md', { type: 'text/markdown' }));
+      const uploadRes = await app.request('/api/files/upload?root=datos&path=docs', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: form,
+      });
+      assert.equal(uploadRes.status, 201);
+
+      // search finds nested uploaded file
+      const search = await jsonRequest(app, '/api/files/search?root=datos&q=NOTA', {
+        token: adminToken,
+      });
+      assert.equal(search.res.status, 200);
+      const hits = (search.data as { entries: Array<{ path: string }> }).entries;
+      assert.equal(hits.length, 1);
+      assert.equal(hits[0].path, 'docs/nota.md');
+
+      // text preview
+      const textRes = await jsonRequest(app, '/api/files/text?root=datos&path=docs/nota.md', {
+        token: adminToken,
+      });
+      assert.equal(textRes.res.status, 200);
+      assert.equal((textRes.data as { content: string; truncated: boolean }).content, 'hola mundo');
+      assert.equal((textRes.data as { truncated: boolean }).truncated, false);
+
+      // raw with HTTP Range (206 Partial Content)
+      const rangeRes = await app.request('/api/files/raw?root=datos&path=hello.txt', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          Range: 'bytes=0-9',
+        },
+      });
+      assert.equal(rangeRes.status, 206);
+      assert.equal(rangeRes.headers.get('content-range'), 'bytes 0-9/20');
+      assert.equal(rangeRes.headers.get('accept-ranges'), 'bytes');
+      assert.equal(await rangeRes.text(), '0123456789');
+
+      // rename
+      const renamed = await jsonRequest(app, '/api/files/rename', {
+        method: 'POST',
+        token: adminToken,
+        body: { root: 'datos', path: 'docs/nota.md', new_name: 'renamed.md' },
+      });
+      assert.equal(renamed.res.status, 200);
+      assert.equal((renamed.data as { path: string }).path, 'docs/renamed.md');
+
+      // delete file & folder (and cannot delete root)
+      const delRoot = await jsonRequest(app, '/api/files/item?root=datos&path=', {
+        method: 'DELETE',
+        token: adminToken,
+      });
+      assert.equal(delRoot.res.status, 403);
+
+      const delDir = await jsonRequest(app, '/api/files/item?root=datos&path=docs', {
+        method: 'DELETE',
+        token: adminToken,
+      });
+      assert.equal(delDir.res.status, 200);
+    } finally {
+      db.close();
+      rmSync(rwDir, { recursive: true, force: true });
+      rmSync(roDir, { recursive: true, force: true });
+    }
+  });
 });

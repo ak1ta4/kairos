@@ -42,7 +42,7 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 
 async function request<T>(path: string, init: RequestInit = {}, skipAuthHandler = false): Promise<T> {
   const headers = new Headers(init.headers);
-  if (init.body && !headers.has('Content-Type')) {
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
@@ -233,6 +233,48 @@ export interface UserSessionPublic {
   device_label: string | null;
   created_at: string;
   expires_at: string;
+}
+
+export type FileKind = 'folder' | 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'archive' | 'other';
+export type FileSort = 'name' | 'date' | 'size';
+
+export interface FileRoot {
+  id: string;
+  device: string;
+  label: string;
+  readonly: boolean;
+  available: boolean;
+}
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  mtime: string;
+  mime: string | null;
+  kind: FileKind;
+}
+
+export interface FileListResponse {
+  root: string;
+  path: string;
+  parent: string | null;
+  readonly: boolean;
+  entries: FileEntry[];
+}
+
+export interface FileSearchResponse {
+  root: string;
+  q: string;
+  entries: FileEntry[];
+}
+
+export interface FileTextResponse {
+  content: string;
+  truncated: boolean;
+  size: number;
+  name: string;
 }
 
 const DEVICE_ID_STORAGE_KEY = 'kairos_device_id';
@@ -675,5 +717,66 @@ export const api = {
 
   async deleteSnippet(id: number): Promise<void> {
     await request(`/api/devices/snippets/${id}`, { method: 'DELETE' });
+  },
+
+  // File Manager (Admin only, device-separated)
+  async getFileRoots(device?: string): Promise<FileRoot[]> {
+    const qs = device ? `?device=${encodeURIComponent(device)}` : '';
+    const data = await request<unknown>(`/api/files/roots${qs}`);
+    return unwrapList<FileRoot>(data, 'roots', 'items');
+  },
+
+  async listFiles(root: string, path = '', sort: FileSort = 'name'): Promise<FileListResponse> {
+    const params = new URLSearchParams({ root, path, sort });
+    return request<FileListResponse>(`/api/files/list?${params.toString()}`);
+  },
+
+  async searchFiles(root: string, q: string, limit = 60): Promise<FileEntry[]> {
+    const params = new URLSearchParams({ root, q, limit: String(limit) });
+    const data = await request<unknown>(`/api/files/search?${params.toString()}`);
+    return unwrapList<FileEntry>(data, 'entries', 'results', 'items');
+  },
+
+  async getFileText(root: string, path: string): Promise<FileTextResponse> {
+    const params = new URLSearchParams({ root, path });
+    return request<FileTextResponse>(`/api/files/text?${params.toString()}`);
+  },
+
+  async createFolder(root: string, path: string, name: string): Promise<void> {
+    await request('/api/files/mkdir', {
+      method: 'POST',
+      body: JSON.stringify({ root, path, name }),
+    });
+  },
+
+  async renameFile(root: string, path: string, newName: string): Promise<void> {
+    await request('/api/files/rename', {
+      method: 'POST',
+      body: JSON.stringify({ root, path, new_name: newName }),
+    });
+  },
+
+  async deleteFile(root: string, path: string): Promise<void> {
+    const params = new URLSearchParams({ root, path });
+    await request(`/api/files/item?${params.toString()}`, { method: 'DELETE' });
+  },
+
+  async uploadFile(root: string, path: string, file: File): Promise<void> {
+    const params = new URLSearchParams({ root, path });
+    const formData = new FormData();
+    formData.append('file', file);
+    await request(`/api/files/upload?${params.toString()}`, {
+      method: 'POST',
+      body: formData,
+    });
+  },
+
+  getFileRawUrl(root: string, path: string, download = false): string {
+    const params = new URLSearchParams({
+      root,
+      path,
+      download: download ? '1' : '0',
+    });
+    return `/api/files/raw?${params.toString()}`;
   },
 };

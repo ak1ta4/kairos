@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import {
   Cpu,
   ExternalLink,
+  FolderOpen,
   Lock,
   Monitor,
   Plus,
@@ -23,6 +24,7 @@ import {
   type DeviceSummary,
   type TerminalSnippet,
 } from '../lib/api';
+import { FilesModal } from './FilesModal';
 
 interface DevicesViewProps {
   user: UserPublic;
@@ -95,6 +97,9 @@ export function DevicesView({ user, refreshTick }: DevicesViewProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+
+  // Files modal state
+  const [filesDevice, setFilesDevice] = useState<DeviceSummary | null>(null);
 
   // Terminal drawer state
   const [terminalOpen, setTerminalOpen] = useState(false);
@@ -420,20 +425,35 @@ export function DevicesView({ user, refreshTick }: DevicesViewProps) {
                     </div>
                   </div>
 
-                  {!device.online && (
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
-                      disabled={wakeBusy}
                       onClick={(e) => {
                         e.stopPropagation();
-                        void handlePower(device, 'wake');
+                        setFilesDevice(device);
                       }}
-                      className="btn-primary shrink-0 px-3.5 py-1.5 text-xs"
+                      className="btn-secondary shrink-0 px-3 py-1.5 text-xs"
+                      title={`Abrir archivos de ${device.name}`}
                     >
-                      <Power className="h-3.5 w-3.5" />
-                      {wakeBusy ? 'Despertando…' : 'Wake'}
+                      <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      Archivos
                     </button>
-                  )}
+
+                    {!device.online && (
+                      <button
+                        type="button"
+                        disabled={wakeBusy}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handlePower(device, 'wake');
+                        }}
+                        className="btn-primary shrink-0 px-3.5 py-1.5 text-xs"
+                      >
+                        <Power className="h-3.5 w-3.5" />
+                        {wakeBusy ? 'Despertando…' : 'Wake'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
@@ -495,14 +515,25 @@ export function DevicesView({ user, refreshTick }: DevicesViewProps) {
             </span>
           </div>
 
-          {/* 4 Quick Actions (Plugged In layout) */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {/* Quick Actions (Plugged In layout) */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <button
+              type="button"
+              onClick={() => setFilesDevice(selectedDevice)}
+              className="glass-inset pressable flex flex-col items-center justify-center gap-2 p-4 text-center transition-colors hover:border-[var(--accent)]/50 hover:bg-[var(--accent-soft)]"
+            >
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)]">
+                <FolderOpen className="h-5 w-5" />
+              </div>
+              <span className="text-xs font-semibold text-[var(--text-primary)]">Archivos</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setTerminalOpen(true)}
               className="glass-inset pressable flex flex-col items-center justify-center gap-2 p-4 text-center transition-colors hover:border-[var(--accent)]/50 hover:bg-[var(--accent-soft)]"
             >
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)]">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-black/10 text-[var(--text-primary)] dark:bg-white/10">
                 <Terminal className="h-5 w-5" />
               </div>
               <span className="text-xs font-semibold text-[var(--text-primary)]">Terminal</span>
@@ -589,6 +620,15 @@ export function DevicesView({ user, refreshTick }: DevicesViewProps) {
             ))}
           </div>
         </div>
+      )}
+
+      {/* Apple Files-style File Manager Modal */}
+      {filesDevice && (
+        <FilesModal
+          deviceId={filesDevice.id}
+          deviceName={filesDevice.name}
+          onClose={() => setFilesDevice(null)}
+        />
       )}
 
       {/* Termius-Style Terminal Drawer */}

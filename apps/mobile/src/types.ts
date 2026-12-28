@@ -423,3 +423,46 @@ export interface TerminalExecResponse {
   duration_ms: number;
   executed_at?: string;
 }
+
+export type FileKind =
+  | 'folder'
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'pdf'
+  | 'text'
+  | 'archive'
+  | 'other';
+
+export interface FileRoot {
+  id: string;
+  device: string;
+  label: string;
+  readonly: boolean;
+  available: boolean;
+}
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  mtime: string;
+  mime: string;
+  kind: FileKind;
+}
+
+export interface FileListResponse {
+  root: string;
+  path: string;
+  parent: string | null;
+  readonly: boolean;
+  entries: FileEntry[];
+}
+
+export interface FileTextResponse {
+  content: string;
+  truncated: boolean;
+  size: number;
+  name: string;
+}

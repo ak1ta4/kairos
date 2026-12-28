@@ -15,6 +15,10 @@ import type {
   ExpenseListResponse,
   ExpenseSource,
   FeedResponse,
+  FileEntry,
+  FileListResponse,
+  FileRoot,
+  FileTextResponse,
   QuickExpense,
   QuickNote,
   Reminder,
@@ -659,5 +663,83 @@ export const api = {
 
   async deleteSnippet(id: number): Promise<void> {
     await request<void>(`/api/devices/snippets/${id}`, { method: 'DELETE' });
+  },
+
+  async getAuthHeaders(): Promise<Record<string, string>> {
+    const token = await getStoredToken();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  },
+
+  async getFileRawUrl(
+    root: string,
+    path: string,
+    download = false
+  ): Promise<string> {
+    const baseUrl = await getStoredServerUrl();
+    const qs = `root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}${
+      download ? '&download=1' : ''
+    }`;
+    return `${baseUrl}/api/files/raw?${qs}`;
+  },
+
+  async getFileRoots(device?: string): Promise<FileRoot[]> {
+    const qs = device ? `?device=${encodeURIComponent(device)}` : '';
+    const data = await request<{ roots?: FileRoot[] } | FileRoot[]>(
+      `/api/files/roots${qs}`
+    );
+    return Array.isArray(data) ? data : data.roots ?? [];
+  },
+
+  async listFiles(
+    root: string,
+    path = '',
+    sort: 'name' | 'date' | 'size' = 'name'
+  ): Promise<FileListResponse> {
+    const qs = `root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}&sort=${encodeURIComponent(sort)}`;
+    return request<FileListResponse>(`/api/files/list?${qs}`);
+  },
+
+  async searchFiles(
+    root: string,
+    q: string,
+    limit = 60
+  ): Promise<FileEntry[]> {
+    const qs = `root=${encodeURIComponent(root)}&q=${encodeURIComponent(q)}&limit=${limit}`;
+    const data = await request<
+      { entries?: FileEntry[]; results?: FileEntry[] } | FileEntry[]
+    >(`/api/files/search?${qs}`);
+    return Array.isArray(data) ? data : data.entries ?? data.results ?? [];
+  },
+
+  async getFileText(root: string, path: string): Promise<FileTextResponse> {
+    const qs = `root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`;
+    return request<FileTextResponse>(`/api/files/text?${qs}`);
+  },
+
+  async createFolder(
+    root: string,
+    path: string,
+    name: string
+  ): Promise<{ ok?: boolean; path?: string }> {
+    return request<{ ok?: boolean; path?: string }>('/api/files/mkdir', {
+      method: 'POST',
+      body: JSON.stringify({ root, path, name }),
+    });
+  },
+
+  async renameFile(
+    root: string,
+    path: string,
+    newName: string
+  ): Promise<{ ok?: boolean; path?: string }> {
+    return request<{ ok?: boolean; path?: string }>('/api/files/rename', {
+      method: 'POST',
+      body: JSON.stringify({ root, path, new_name: newName }),
+    });
+  },
+
+  async deleteFile(root: string, path: string): Promise<void> {
+    const qs = `root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`;
+    await request<void>(`/api/files/item?${qs}`, { method: 'DELETE' });
   },
 };

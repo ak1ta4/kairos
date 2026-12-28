@@ -20,6 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { api } from '../lib/api';
 import { useTheme } from '../theme';
 import { GlassCard, GlassSheetModal } from '../components/Glass';
+import { FilesModal } from '../components/FilesModal';
 import { TerminalModal } from '../components/TerminalModal';
 import type { ControlStatusResponse, DeviceSummary, UserPublic } from '../types';
 
@@ -127,6 +128,7 @@ export function DevicesScreen({
   const [terminalDevice, setTerminalDevice] = useState<DeviceSummary | null>(null);
   const [terminalToken, setTerminalToken] = useState<string | null>(null);
   const [terminalExpiresAt, setTerminalExpiresAt] = useState<string | null>(null);
+  const [filesDevice, setFilesDevice] = useState<DeviceSummary | null>(null);
 
   const showFeedback = useCallback((msg: string) => {
     setFeedback(msg);
@@ -257,6 +259,14 @@ export function DevicesScreen({
     setSelectedId(null);
     setTimeout(() => {
       setTerminalDevice(device);
+    }, 180);
+  }, []);
+
+  const openFilesFor = useCallback((device: DeviceSummary) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setSelectedId(null);
+    setTimeout(() => {
+      setFilesDevice(device);
     }, 180);
   }, []);
 
@@ -514,6 +524,32 @@ export function DevicesScreen({
 
                 <Pressable
                   onPress={() => {
+                    const homelab = devices.find((d) => d.kind === 'server' || d.id === 'homelab') ?? devices[0];
+                    if (homelab) openFilesFor(homelab);
+                  }}
+                style={({ pressed }) => [
+                  styles.quickTile,
+                  {
+                    backgroundColor: theme.glassFill,
+                    borderColor: theme.glassBorder,
+                    opacity: pressed ? 0.78 : 1,
+                    transform: [{ scale: pressed ? 0.97 : 1 }],
+                  },
+                ]}
+              >
+                <View style={[styles.quickTileIcon, { backgroundColor: theme.accentSoft }]}>
+                  <Ionicons name="folder-outline" size={18} color={theme.accent} />
+                </View>
+                <Text style={[styles.quickTileLabel, { color: theme.text }]} numberOfLines={1}>
+                  Archivos
+                </Text>
+                <Text style={[styles.quickTileSub, { color: theme.textTertiary }]} numberOfLines={1}>
+                  PC & Homelab
+                </Text>
+              </Pressable>
+
+                <Pressable
+                  onPress={() => {
                     const pc = devices.find((d) => d.kind === 'desktop' || d.id === 'pc-principal' || d.id === 'pc');
                     if (pc) handleOpenScreen(pc);
                   }}
@@ -603,6 +639,11 @@ export function DevicesScreen({
                 onPress={() => openTerminalFor(selectedDevice)}
               />
               <QuickCircleAction
+                icon="folder-outline"
+                label="Archivos"
+                onPress={() => openFilesFor(selectedDevice)}
+              />
+              <QuickCircleAction
                 icon="tv-outline"
                 label="Pantalla"
                 onPress={() => handleOpenScreen(selectedDevice)}
@@ -612,19 +653,6 @@ export function DevicesScreen({
                 label="IA / GPU"
                 busy={busyAction === `tintero:${selectedDevice.id}`}
                 onPress={() => handleAiGpuAction(selectedDevice)}
-              />
-              <QuickCircleAction
-                icon="power-outline"
-                label="Energía"
-                busy={busyAction === `wake:${selectedDevice.id}`}
-                onPress={() => {
-                  if (!selectedDevice.online) {
-                    handleWake(selectedDevice);
-                  } else {
-                    Haptics.selectionAsync().catch(() => {});
-                    showFeedback(`${selectedDevice.name} ya está encendido`);
-                  }
-                }}
               />
             </View>
 
@@ -723,6 +751,14 @@ export function DevicesScreen({
           setTerminalToken(null);
           setTerminalExpiresAt(null);
         }}
+      />
+
+      {/* Apple Files-Style File Manager Modal */}
+      <FilesModal
+        visible={Boolean(filesDevice)}
+        deviceId={filesDevice?.id ?? 'homelab'}
+        deviceName={filesDevice?.name ?? 'Archivos'}
+        onClose={() => setFilesDevice(null)}
       />
     </View>
   );
