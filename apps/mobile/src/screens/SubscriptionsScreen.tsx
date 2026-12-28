@@ -237,13 +237,13 @@ export function SubscriptionsScreen({
       Animated.parallel([
         Animated.timing(pageAnim, {
           toValue: 1,
-          duration: 180,
+          duration: 200,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
         Animated.timing(pageSlide, {
           toValue: 0,
-          duration: 180,
+          duration: 200,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
@@ -456,16 +456,14 @@ export function SubscriptionsScreen({
     );
   }
 
-  const cardSurfaceBg = theme.isDark ? 'rgba(28, 34, 52, 0.82)' : '#FFFFFF';
+  const cardSurfaceBg = theme.isDark ? '#131317' : '#FFFFFF';
   const cardBorderColor = theme.isDark
-    ? 'rgba(255, 255, 255, 0.16)'
-    : 'rgba(15, 23, 42, 0.07)';
-  const cardTextPrimary = theme.isDark ? '#F8FAFC' : '#0F172A';
-  const cardTextMuted = theme.isDark
-    ? 'rgba(226, 232, 240, 0.56)'
-    : 'rgba(15, 23, 42, 0.48)';
-  const todayCircleBg = theme.isDark ? '#FFFFFF' : '#111827';
-  const todayCircleText = theme.isDark ? '#0A0F1D' : '#FFFFFF';
+    ? 'rgba(255, 255, 255, 0.10)'
+    : 'rgba(0, 0, 0, 0.08)';
+  const cardTextPrimary = theme.text;
+  const cardTextMuted = theme.textTertiary;
+  const todayCircleBg = theme.accent;
+  const todayCircleText = theme.accentText;
 
   return (
     <View style={styles.flex}>
@@ -770,9 +768,7 @@ export function SubscriptionsScreen({
             style={[
               styles.stackLayer1,
               {
-                backgroundColor: theme.isDark
-                  ? 'rgba(22, 28, 44, 0.72)'
-                  : 'rgba(255, 255, 255, 0.86)',
+                backgroundColor: theme.isDark ? '#101014' : '#F8F8FA',
                 borderColor: cardBorderColor,
               },
             ]}
@@ -781,9 +777,7 @@ export function SubscriptionsScreen({
             style={[
               styles.stackLayer2,
               {
-                backgroundColor: theme.isDark
-                  ? 'rgba(18, 23, 38, 0.54)'
-                  : 'rgba(255, 255, 255, 0.64)',
+                backgroundColor: theme.isDark ? '#0C0C0F' : '#F1F1F4',
                 borderColor: cardBorderColor,
               },
             ]}

@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
+  Animated,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -11,7 +12,6 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,7 +29,7 @@ export function GlassCard({
   children,
   style,
   contentStyle,
-  radius = 24,
+  radius = 20,
   strong = false,
 }: GlassCardProps) {
   const { theme } = useTheme();
@@ -41,6 +41,7 @@ export function GlassCard({
         {
           borderRadius: radius,
           shadowColor: theme.shadowColor,
+          shadowOpacity: theme.isDark ? 0.32 : 0.06,
         },
         style,
       ]}
@@ -50,16 +51,20 @@ export function GlassCard({
           styles.cardClip,
           {
             borderRadius: radius,
-            borderColor: theme.glassBorder,
+            borderColor: strong ? theme.glassBorderStrong : theme.glassBorder,
             backgroundColor: strong ? theme.glassFillStrong : theme.glassFill,
           },
         ]}
       >
-        <BlurView
-          tint={theme.blurTint}
-          intensity={strong ? theme.sheetBlurIntensity : theme.blurIntensity}
-          style={StyleSheet.absoluteFill}
-        />
+        {theme.isDark && (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.topInnerHighlight,
+              { backgroundColor: theme.glassHighlight },
+            ]}
+          />
+        )}
         <View style={[styles.cardContent, contentStyle]}>{children}</View>
       </View>
     </View>
@@ -86,18 +91,48 @@ export function GlassButton({
   compact = false,
 }: GlassButtonProps) {
   const { theme } = useTheme();
+  const scaleAnim = useRef(new Animated.Value(1)).current;
 
-  const isSolid = variant === 'primary' || variant === 'danger' || variant === 'success';
-  const bgColor =
-    variant === 'primary'
-      ? theme.accent
-      : variant === 'danger'
-        ? theme.danger
-        : variant === 'success'
-          ? theme.success
-          : theme.glassFill;
+  const isPrimary = variant === 'primary';
+  const isSemantic = variant === 'danger' || variant === 'success';
+  const bgColor = isPrimary
+    ? theme.accent
+    : variant === 'danger'
+      ? theme.danger
+      : variant === 'success'
+        ? theme.success
+        : theme.glassFillStrong;
 
-  const textColor = isSolid ? '#FFFFFF' : theme.text;
+  const textColor = isPrimary
+    ? theme.accentText
+    : isSemantic
+      ? '#FFFFFF'
+      : theme.text;
+
+  const borderColor = isPrimary
+    ? theme.accent
+    : isSemantic
+      ? 'rgba(255,255,255,0.16)'
+      : theme.glassBorder;
+
+  const handlePressIn = () => {
+    if (disabled) return;
+    Animated.spring(scaleAnim, {
+      toValue: 0.97,
+      useNativeDriver: true,
+      speed: 38,
+      bounciness: 0,
+    }).start();
+  };
+
+  const handlePressOut = () => {
+    Animated.spring(scaleAnim, {
+      toValue: 1,
+      useNativeDriver: true,
+      speed: 28,
+      bounciness: 4,
+    }).start();
+  };
 
   const handlePress = () => {
     if (disabled) return;
@@ -106,41 +141,36 @@ export function GlassButton({
   };
 
   return (
-    <Pressable
-      onPress={handlePress}
-      disabled={disabled}
-      pressRetentionOffset={{ top: 10, left: 10, bottom: 10, right: 10 }}
-      style={({ pressed }) => [
-        styles.buttonBase,
-        compact && styles.buttonCompact,
-        {
-          backgroundColor: bgColor,
-          borderColor: isSolid ? 'rgba(255,255,255,0.22)' : theme.glassBorder,
-          opacity: disabled ? 0.45 : pressed ? 0.88 : 1,
-          transform: [{ scale: pressed && !disabled ? 0.96 : 1 }],
-        },
-        style,
-      ]}
-    >
-      {!isSolid && (
-        <BlurView
-          tint={theme.blurTint}
-          intensity={theme.blurIntensity}
-          style={StyleSheet.absoluteFill}
-        />
-      )}
-      {icon && <Ionicons name={icon} size={compact ? 16 : 18} color={textColor} />}
-      <Text
+    <Animated.View style={[{ transform: [{ scale: scaleAnim }] }, style]}>
+      <Pressable
+        onPress={handlePress}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        disabled={disabled}
+        pressRetentionOffset={{ top: 10, left: 10, bottom: 10, right: 10 }}
         style={[
-          styles.buttonLabel,
-          compact && styles.buttonLabelCompact,
-          { color: textColor },
+          styles.buttonBase,
+          compact && styles.buttonCompact,
+          {
+            backgroundColor: bgColor,
+            borderColor,
+            opacity: disabled ? 0.45 : 1,
+          },
         ]}
-        numberOfLines={1}
       >
-        {label}
-      </Text>
-    </Pressable>
+        {icon && <Ionicons name={icon} size={compact ? 16 : 18} color={textColor} />}
+        <Text
+          style={[
+            styles.buttonLabel,
+            compact && styles.buttonLabelCompact,
+            { color: textColor },
+          ]}
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -164,6 +194,25 @@ export function GlassIconButton({
   style,
 }: GlassIconButtonProps) {
   const { theme } = useTheme();
+  const scaleAnim = useRef(new Animated.Value(1)).current;
+
+  const handlePressIn = () => {
+    Animated.spring(scaleAnim, {
+      toValue: 0.94,
+      useNativeDriver: true,
+      speed: 40,
+      bounciness: 0,
+    }).start();
+  };
+
+  const handlePressOut = () => {
+    Animated.spring(scaleAnim, {
+      toValue: 1,
+      useNativeDriver: true,
+      speed: 28,
+      bounciness: 4,
+    }).start();
+  };
 
   const handlePress = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -171,38 +220,32 @@ export function GlassIconButton({
   };
 
   return (
-    <Pressable
-      onPress={handlePress}
-      accessibilityLabel={accessibilityLabel}
-      accessibilityRole="button"
-      pressRetentionOffset={{ top: 10, left: 10, bottom: 10, right: 10 }}
-      style={({ pressed }) => [
-        styles.iconBtn,
-        {
-          width: size,
-          height: size,
-          borderRadius: size / 2,
-          backgroundColor: active ? theme.accent : theme.glassFill,
-          borderColor: active ? 'rgba(255,255,255,0.32)' : theme.glassBorder,
-          opacity: pressed ? 0.88 : 1,
-          transform: [{ scale: pressed ? 0.94 : 1 }],
-        },
-        style,
-      ]}
-    >
-      {!active && (
-        <BlurView
-          tint={theme.blurTint}
-          intensity={theme.blurIntensity}
-          style={StyleSheet.absoluteFill}
+    <Animated.View style={[{ transform: [{ scale: scaleAnim }] }, style]}>
+      <Pressable
+        onPress={handlePress}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        accessibilityLabel={accessibilityLabel}
+        accessibilityRole="button"
+        pressRetentionOffset={{ top: 10, left: 10, bottom: 10, right: 10 }}
+        style={[
+          styles.iconBtn,
+          {
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            backgroundColor: active ? theme.accent : theme.glassFill,
+            borderColor: active ? theme.accent : theme.glassBorder,
+          },
+        ]}
+      >
+        <Ionicons
+          name={icon}
+          size={iconSize}
+          color={active ? theme.accentText : theme.text}
         />
-      )}
-      <Ionicons
-        name={icon}
-        size={iconSize}
-        color={active ? '#FFFFFF' : theme.text}
-      />
-    </Pressable>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -237,11 +280,6 @@ export function GlassSegmentedControl<T extends string>({
         style,
       ]}
     >
-      <BlurView
-        tint={theme.blurTint}
-        intensity={theme.blurIntensity}
-        style={StyleSheet.absoluteFill}
-      />
       {options.map((opt) => {
         const active = opt.key === value;
         return (
@@ -263,10 +301,11 @@ export function GlassSegmentedControl<T extends string>({
               style={[
                 styles.segmentLabel,
                 {
-                  color: active ? '#FFFFFF' : theme.textSecondary,
+                  color: active ? theme.accentText : theme.textSecondary,
                   fontWeight: active ? '700' : '600',
                 },
               ]}
+              numberOfLines={1}
             >
               {opt.label}
             </Text>
@@ -321,11 +360,6 @@ export function GlassSheetModal({
             },
           ]}
         >
-          <BlurView
-            tint={theme.blurTint}
-            intensity={theme.sheetBlurIntensity}
-            style={StyleSheet.absoluteFill}
-          />
           <View style={styles.grabberRow}>
             <View
               style={[
@@ -366,14 +400,20 @@ export function GlassSheetModal({
 
 const styles = StyleSheet.create({
   cardShadow: {
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.22,
-    shadowRadius: 22,
-    elevation: 6,
+    shadowOffset: { width: 0, height: 8 },
+    shadowRadius: 20,
+    elevation: 4,
   },
   cardClip: {
     overflow: 'hidden',
     borderWidth: 1,
+  },
+  topInnerHighlight: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 1,
   },
   cardContent: {
     padding: 16,
@@ -425,7 +465,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   segmentLabel: {
-    fontSize: 14,
+    fontSize: 13,
     letterSpacing: -0.1,
   },
   sheetRoot: {
@@ -441,8 +481,8 @@ const styles = StyleSheet.create({
   },
   sheetContainer: {
     maxHeight: '88%',
-    borderTopLeftRadius: 32,
-    borderTopRightRadius: 32,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     borderWidth: 1,
     borderBottomWidth: 0,
     overflow: 'hidden',
@@ -454,9 +494,9 @@ const styles = StyleSheet.create({
   },
   grabber: {
     width: 38,
-    height: 5,
+    height: 4,
     borderRadius: 999,
-    opacity: 0.65,
+    opacity: 0.5,
   },
   sheetHeader: {
     flexDirection: 'row',

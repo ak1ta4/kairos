@@ -33,10 +33,10 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: 'Suscripciones', shortLabel: 'Calendario', title: 'Suscripciones', icon: CalendarDays },
+  { id: 'dashboard', label: 'Suscripciones', shortLabel: 'Pagos', title: 'Suscripciones', icon: CalendarDays },
   { id: 'reminders', label: 'Recordatorios', shortLabel: 'Avisos', title: 'Recordatorios', icon: Bell },
+  { id: 'control', label: 'Homelab', shortLabel: 'Homelab', title: 'Homelab', icon: Power, adminOnly: true },
   { id: 'ai', label: 'Asistente IA', shortLabel: 'IA', title: 'Asistente IA', icon: Bot },
-  { id: 'control', label: 'Control PC', shortLabel: 'Control', title: 'Control Homelab', icon: Power, adminOnly: true },
   { id: 'settings', label: 'Ajustes', shortLabel: 'Ajustes', title: 'Ajustes', icon: Settings },
 ];
 
@@ -116,7 +116,7 @@ function AppShell() {
               aria-current={active ? 'page' : undefined}
               className={`pressable flex h-11 w-11 items-center justify-center rounded-full transition-colors ${
                 active
-                  ? 'bg-[#007AFF] text-white shadow-[0_6px_18px_-4px_rgba(0,122,255,0.65)]'
+                  ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
                   : 'text-[var(--text-secondary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10'
               }`}
             >
@@ -147,9 +147,9 @@ function AppShell() {
               <h1 className="truncate text-2xl font-semibold tracking-[-0.03em] text-[var(--text-primary)] sm:text-3xl">
                 {activeMeta.title}
               </h1>
-              <span className="glass-pill hidden items-center gap-1.5 px-3 py-1 text-xs font-medium text-[var(--text-secondary)] sm:inline-flex">
-                <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.75)]" />
-                Live · Homelab
+              <span className="glass-pill hidden items-center gap-1.5 px-3 py-1 font-mono text-[11px] font-medium text-[var(--text-secondary)] sm:inline-flex">
+                <span className="h-2 w-2 rounded-full bg-[#0aac23]" />
+                LIVE · HOMELAB
               </span>
             </div>
 
@@ -177,7 +177,7 @@ function AppShell() {
               <button
                 type="button"
                 onClick={handleQuickCreate}
-                className="pressable inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#007AFF] text-white shadow-[0_6px_18px_-4px_rgba(0,122,255,0.65)] transition-colors hover:bg-[#0066d6]"
+                className="pressable inline-flex h-10 w-10 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-hover)]"
                 title="Nueva suscripción"
                 aria-label="Nueva suscripción"
               >
@@ -219,9 +219,9 @@ function AppShell() {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`pressable flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                className={`pressable flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
                   active
-                    ? 'bg-[#007AFF] text-white shadow-[0_4px_14px_-3px_rgba(0,122,255,0.6)]'
+                    ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
                     : 'text-[var(--text-secondary)]'
                 }`}
               >

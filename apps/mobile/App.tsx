@@ -1,13 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -42,6 +43,10 @@ function KairosShell() {
   const [booting, setBooting] = useState(true);
   const [activeTab, setActiveTab] = useState<TabKey>('subscriptions');
   const [quickAddSignal, setQuickAddSignal] = useState(0);
+
+  // Silky-smooth 180ms tab transition (opacity 0.82 -> 1, translateY 6 -> 0)
+  const screenOpacity = useRef(new Animated.Value(1)).current;
+  const screenTranslateY = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     let mounted = true;
@@ -94,7 +99,7 @@ function KairosShell() {
   const dockTabs: DockTab[] = [
     {
       key: 'subscriptions',
-      label: 'Suscripciones',
+      label: 'Pagos',
       icon: 'calendar-outline',
       activeIcon: 'calendar',
     },
@@ -108,7 +113,7 @@ function KairosShell() {
       ? [
           {
             key: 'control' as const,
-            label: 'Control',
+            label: 'Homelab',
             icon: 'hardware-chip-outline' as const,
             activeIcon: 'hardware-chip' as const,
           },
@@ -122,13 +127,29 @@ function KairosShell() {
   const selectTab = (tab: TabKey) => {
     if (tab === currentTab) return;
     Haptics.selectionAsync().catch(() => {});
+    screenOpacity.setValue(0.82);
+    screenTranslateY.setValue(6);
     setActiveTab(tab);
+    Animated.parallel([
+      Animated.timing(screenOpacity, {
+        toValue: 1,
+        duration: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(screenTranslateY, {
+        toValue: 0,
+        duration: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
   };
 
   const handleQuickAdd = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     if (currentTab !== 'subscriptions' && currentTab !== 'reminders') {
-      setActiveTab('subscriptions');
+      selectTab('subscriptions');
     }
     setQuickAddSignal((n) => n + 1);
   };
@@ -141,13 +162,15 @@ function KairosShell() {
       <LiquidBackdrop />
       <StatusBar style={theme.isDark ? 'light' : 'dark'} />
 
-      {/* Main Screen Area */}
-      <View
+      {/* Main Screen Area with smooth 180ms transition */}
+      <Animated.View
         style={[
           styles.screenContainer,
           {
             paddingTop: topChromeHeight,
             paddingBottom: currentTab === 'ai' ? bottomChromeHeight : 0,
+            opacity: screenOpacity,
+            transform: [{ translateY: screenTranslateY }],
           },
         ]}
       >
@@ -177,9 +200,9 @@ function KairosShell() {
             }}
           />
         )}
-      </View>
+      </Animated.View>
 
-      {/* Floating iOS 26 Top Bar */}
+      {/* Floating Top Bar */}
       <View
         pointerEvents="box-none"
         style={[styles.topBar, { top: insets.top + 8 }]}
@@ -200,14 +223,10 @@ function KairosShell() {
               backgroundColor: theme.glassFill,
               borderColor: theme.glassBorder,
               shadowColor: theme.shadowColor,
+              shadowOpacity: theme.isDark ? 0.34 : 0.08,
             },
           ]}
         >
-          <BlurView
-            tint={theme.blurTint}
-            intensity={theme.blurIntensity}
-            style={StyleSheet.absoluteFill}
-          />
           <Pressable
             onPress={() => {
               Haptics.selectionAsync().catch(() => {});
@@ -241,7 +260,7 @@ function KairosShell() {
         </View>
       </View>
 
-      {/* Floating iOS 26 Bottom Tab Bar + Detached Circular IA Button */}
+      {/* Floating Bottom Tab Bar + Detached Circular IA Button */}
       <View
         pointerEvents="box-none"
         style={[styles.bottomBarWrap, { bottom: Math.max(insets.bottom, 8) + 8 }]}
@@ -253,14 +272,10 @@ function KairosShell() {
               backgroundColor: theme.glassFillStrong,
               borderColor: theme.glassBorder,
               shadowColor: theme.shadowColor,
+              shadowOpacity: theme.isDark ? 0.42 : 0.1,
             },
           ]}
         >
-          <BlurView
-            tint={theme.blurTint}
-            intensity={theme.sheetBlurIntensity}
-            style={StyleSheet.absoluteFill}
-          />
           {dockTabs.map((tab) => {
             const isActive = currentTab === tab.key;
             return (
@@ -275,14 +290,14 @@ function KairosShell() {
               >
                 <Ionicons
                   name={isActive ? tab.activeIcon : tab.icon}
-                  size={21}
-                  color={isActive ? theme.accent : theme.textSecondary}
+                  size={20}
+                  color={isActive ? theme.text : theme.textSecondary}
                 />
                 <Text
                   style={[
                     styles.dockLabel,
                     {
-                      color: isActive ? theme.accent : theme.textSecondary,
+                      color: isActive ? theme.text : theme.textSecondary,
                       fontWeight: isActive ? '700' : '600',
                     },
                   ]}
@@ -304,26 +319,18 @@ function KairosShell() {
               backgroundColor:
                 currentTab === 'ai' ? theme.accent : theme.glassFillStrong,
               borderColor:
-                currentTab === 'ai'
-                  ? 'rgba(255,255,255,0.38)'
-                  : theme.glassBorder,
+                currentTab === 'ai' ? theme.accent : theme.glassBorder,
               shadowColor: theme.shadowColor,
+              shadowOpacity: theme.isDark ? 0.42 : 0.1,
               transform: [{ scale: pressed ? 0.94 : 1 }],
               opacity: pressed ? 0.88 : 1,
             },
           ]}
         >
-          {currentTab !== 'ai' && (
-            <BlurView
-              tint={theme.blurTint}
-              intensity={theme.sheetBlurIntensity}
-              style={StyleSheet.absoluteFill}
-            />
-          )}
           <Ionicons
             name={currentTab === 'ai' ? 'sparkles' : 'sparkles-outline'}
-            size={23}
-            color={currentTab === 'ai' ? '#FFFFFF' : theme.text}
+            size={22}
+            color={currentTab === 'ai' ? theme.accentText : theme.text}
           />
         </Pressable>
       </View>
@@ -370,7 +377,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.2,
     shadowRadius: 16,
     elevation: 6,
   },
@@ -390,7 +396,7 @@ const styles = StyleSheet.create({
     right: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
     zIndex: 20,
   },
   dockPill: {
@@ -401,9 +407,9 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
     paddingHorizontal: 6,
+    gap: 4,
     overflow: 'hidden',
     shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.28,
     shadowRadius: 24,
     elevation: 10,
   },
@@ -413,6 +419,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 8,
     gap: 2,
   },
   dockLabel: {
@@ -428,7 +435,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
     shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.28,
     shadowRadius: 24,
     elevation: 10,
   },

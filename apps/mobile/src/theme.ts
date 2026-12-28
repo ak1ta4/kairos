@@ -10,16 +10,15 @@ export interface LiquidTheme {
   blurTint: 'systemChromeMaterialDark' | 'systemChromeMaterialLight';
   blurIntensity: number;
   sheetBlurIntensity: number;
-  // Backdrop gradient stops (cobalt/sapphire iOS 26 Liquid Glass)
+  // Obsidian / Paper backdrop
   backdropGradient: readonly [string, string, string];
-  wavePrimary: string;
-  waveSecondary: string;
-  waveHighlight: string;
-  // Glass surfaces
+  topSheen: string;
+  // Architectural surfaces
   glassFill: string;
   glassFillStrong: string;
   glassFillSubtle: string;
   glassBorder: string;
+  glassBorderStrong: string;
   glassBorderSubtle: string;
   glassHighlight: string;
   sheetBackdrop: string;
@@ -48,70 +47,68 @@ export const darkTheme: LiquidTheme = {
   mode: 'dark',
   isDark: true,
   blurTint: 'systemChromeMaterialDark',
-  blurIntensity: 50,
-  sheetBlurIntensity: 72,
-  backdropGradient: ['#040A1A', '#0B1D4A', '#103482'] as const,
-  wavePrimary: 'rgba(37, 117, 252, 0.24)',
-  waveSecondary: 'rgba(10, 132, 255, 0.16)',
-  waveHighlight: 'rgba(130, 195, 255, 0.12)',
-  glassFill: 'rgba(22, 34, 62, 0.48)',
-  glassFillStrong: 'rgba(16, 26, 52, 0.72)',
-  glassFillSubtle: 'rgba(255, 255, 255, 0.08)',
-  glassBorder: 'rgba(255, 255, 255, 0.20)',
-  glassBorderSubtle: 'rgba(255, 255, 255, 0.11)',
-  glassHighlight: 'rgba(255, 255, 255, 0.28)',
-  sheetBackdrop: 'rgba(2, 6, 18, 0.62)',
-  sheetFill: 'rgba(14, 24, 48, 0.84)',
-  inputFill: 'rgba(8, 16, 36, 0.52)',
-  separator: 'rgba(255, 255, 255, 0.12)',
-  accent: '#0A84FF',
-  accentSoft: 'rgba(10, 132, 255, 0.22)',
-  accentText: '#FFFFFF',
-  success: '#30D158',
-  successSoft: 'rgba(48, 209, 88, 0.20)',
-  warning: '#FF9F0A',
-  warningSoft: 'rgba(255, 159, 10, 0.20)',
-  danger: '#FF453A',
-  dangerSoft: 'rgba(255, 69, 58, 0.20)',
-  text: '#FFFFFF',
-  textSecondary: 'rgba(235, 242, 255, 0.70)',
-  textTertiary: 'rgba(235, 242, 255, 0.45)',
-  shadowColor: '#000818',
+  blurIntensity: 36,
+  sheetBlurIntensity: 56,
+  backdropGradient: ['#08080A', '#0A0A0D', '#0D0D10'] as const,
+  topSheen: 'rgba(255, 255, 255, 0.03)',
+  glassFill: '#131317',
+  glassFillStrong: '#1B1B20',
+  glassFillSubtle: 'rgba(255, 255, 255, 0.05)',
+  glassBorder: 'rgba(255, 255, 255, 0.10)',
+  glassBorderStrong: 'rgba(255, 255, 255, 0.22)',
+  glassBorderSubtle: 'rgba(255, 255, 255, 0.07)',
+  glassHighlight: 'rgba(255, 255, 255, 0.07)',
+  sheetBackdrop: 'rgba(0, 0, 0, 0.68)',
+  sheetFill: '#131317',
+  inputFill: '#1B1B20',
+  separator: 'rgba(255, 255, 255, 0.09)',
+  accent: '#ECECEE',
+  accentSoft: 'rgba(255, 255, 255, 0.12)',
+  accentText: '#08080A',
+  success: '#0aac23',
+  successSoft: 'rgba(10, 172, 35, 0.16)',
+  warning: '#fbb315',
+  warningSoft: 'rgba(251, 179, 21, 0.16)',
+  danger: '#dc3c3d',
+  dangerSoft: 'rgba(220, 60, 61, 0.16)',
+  text: '#ECECEE',
+  textSecondary: '#A8A8B0',
+  textTertiary: '#787880',
+  shadowColor: '#000000',
 };
 
 export const lightTheme: LiquidTheme = {
   mode: 'light',
   isDark: false,
   blurTint: 'systemChromeMaterialLight',
-  blurIntensity: 65,
-  sheetBlurIntensity: 80,
-  backdropGradient: ['#DCEBFF', '#A9CEFF', '#5E9BFF'] as const,
-  wavePrimary: 'rgba(255, 255, 255, 0.44)',
-  waveSecondary: 'rgba(120, 180, 255, 0.34)',
-  waveHighlight: 'rgba(255, 255, 255, 0.62)',
-  glassFill: 'rgba(255, 255, 255, 0.52)',
-  glassFillStrong: 'rgba(255, 255, 255, 0.76)',
-  glassFillSubtle: 'rgba(255, 255, 255, 0.36)',
-  glassBorder: 'rgba(255, 255, 255, 0.78)',
-  glassBorderSubtle: 'rgba(255, 255, 255, 0.52)',
-  glassHighlight: 'rgba(255, 255, 255, 0.92)',
-  sheetBackdrop: 'rgba(10, 22, 40, 0.34)',
-  sheetFill: 'rgba(242, 248, 255, 0.86)',
-  inputFill: 'rgba(255, 255, 255, 0.62)',
-  separator: 'rgba(10, 22, 40, 0.10)',
-  accent: '#007AFF',
-  accentSoft: 'rgba(0, 122, 255, 0.16)',
+  blurIntensity: 55,
+  sheetBlurIntensity: 72,
+  backdropGradient: ['#F5F5F7', '#F5F5F7', '#EFEFF2'] as const,
+  topSheen: 'rgba(0, 0, 0, 0.015)',
+  glassFill: '#FFFFFF',
+  glassFillStrong: '#FFFFFF',
+  glassFillSubtle: 'rgba(0, 0, 0, 0.04)',
+  glassBorder: 'rgba(0, 0, 0, 0.08)',
+  glassBorderStrong: 'rgba(0, 0, 0, 0.16)',
+  glassBorderSubtle: 'rgba(0, 0, 0, 0.05)',
+  glassHighlight: 'rgba(255, 255, 255, 0.90)',
+  sheetBackdrop: 'rgba(0, 0, 0, 0.34)',
+  sheetFill: '#FFFFFF',
+  inputFill: '#F2F2F5',
+  separator: 'rgba(0, 0, 0, 0.08)',
+  accent: '#111114',
+  accentSoft: 'rgba(0, 0, 0, 0.08)',
   accentText: '#FFFFFF',
-  success: '#28CD41',
-  successSoft: 'rgba(40, 205, 65, 0.18)',
-  warning: '#FF9500',
-  warningSoft: 'rgba(255, 149, 0, 0.18)',
-  danger: '#FF3B30',
-  dangerSoft: 'rgba(255, 59, 48, 0.16)',
-  text: '#0A1628',
-  textSecondary: 'rgba(10, 22, 40, 0.65)',
-  textTertiary: 'rgba(10, 22, 40, 0.44)',
-  shadowColor: '#0A2A66',
+  success: '#0aac23',
+  successSoft: 'rgba(10, 172, 35, 0.14)',
+  warning: '#fbb315',
+  warningSoft: 'rgba(251, 179, 21, 0.16)',
+  danger: '#dc3c3d',
+  dangerSoft: 'rgba(220, 60, 61, 0.14)',
+  text: '#111114',
+  textSecondary: '#52525B',
+  textTertiary: '#8E8E98',
+  shadowColor: '#000000',
 };
 
 interface ThemeContextValue {
@@ -125,7 +122,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
-  const [preference, setPreference] = useState<ThemePreference>('system');
+  const [preference, setPreference] = useState<ThemePreference>('dark');
 
   const resolved: ResolvedTheme =
     preference === 'system'

@@ -285,8 +285,8 @@ export const api = {
   },
 
   // Control (Admin only)
-  async getControlStatus(): Promise<ControlStatusResponse> {
-    return request<ControlStatusResponse>('/api/control/status');
+  async getControlStatus(): Promise<ControlStatusResponse & { services?: unknown[] }> {
+    return request<ControlStatusResponse & { services?: unknown[] }>('/api/control/status');
   },
 
   async sendWol(): Promise<WolResponse> {

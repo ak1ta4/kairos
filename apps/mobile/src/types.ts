@@ -129,6 +129,111 @@ export interface AiAskResponse {
   };
 }
 
+export interface HomelabContainer {
+  nombre: string;
+  estado: string;
+  detalle?: string;
+  cpu?: string | number;
+  mem?: string;
+}
+
+export interface HomelabDisk {
+  punto: string;
+  total_gb: number;
+  usado_gb: number;
+  libre_gb: number;
+  pct: number;
+}
+
+export interface HomelabTemp {
+  sensor: string;
+  celsius: number;
+}
+
+export interface HomelabSystemdService {
+  estado?: string;
+  resultado?: string;
+  ultima_salida?: string;
+}
+
+export interface HomelabSnapshot {
+  generado_utc?: string;
+  host?: {
+    uptime_segundos?: number;
+    load_avg?: [number, number, number] | number[];
+  };
+  memoria?: {
+    ram_total_mib?: number;
+    ram_usada_mib?: number;
+    ram_disponible_mib?: number;
+    swap_total_mib?: number;
+    swap_usada_mib?: number;
+  };
+  discos?: HomelabDisk[];
+  temperaturas?: HomelabTemp[];
+  gpu?: {
+    modelo?: string;
+    temp_c?: number;
+    uso_pct?: number;
+    vram_usada_mib?: number;
+    vram_total_mib?: number;
+  };
+  docker?: {
+    disponible?: boolean;
+    total?: number;
+    running?: number;
+    unhealthy?: number;
+    stopped?: number;
+    contenedores?: HomelabContainer[];
+  };
+  seguridad_y_tareas?: {
+    fail2ban_sshd?: {
+      activos?: number;
+      totales?: number;
+    };
+    servicios_systemd?: Record<string, HomelabSystemdService>;
+    wazuh?: {
+      ok?: boolean;
+      version?: string;
+      cis?: number | string;
+      total_24h?: number;
+      por_nivel?: {
+        leves?: number;
+        medias?: number;
+        graves?: number;
+      };
+      n_graves_nuevas?: number;
+    };
+    suricata?: {
+      contenedor?: string;
+      reglas?: number;
+      total_24h?: number;
+      n_graves_nuevas?: number;
+    };
+    antivirus?: {
+      ok?: boolean;
+      firmas?: number | string;
+      archivos?: number;
+      n_infectados?: number;
+    };
+  };
+  anomalias_activas?: {
+    seguridad?: unknown[];
+    rendimiento?: unknown[];
+  };
+}
+
+export interface HomelabServiceItem {
+  nombre: string;
+  url: string;
+  que?: string;
+}
+
+export interface HomelabServiceGroup {
+  grupo: string;
+  servicios: HomelabServiceItem[];
+}
+
 export interface ControlStatusResponse {
   pc: {
     host: string;
@@ -140,8 +245,9 @@ export interface ControlStatusResponse {
   homelab: {
     available: boolean;
     snapshot_path: string;
-    snapshot: Record<string, unknown> | null;
+    snapshot: HomelabSnapshot | null;
   };
+  services?: HomelabServiceGroup[];
 }
 
 export interface ControlAuditEntry {

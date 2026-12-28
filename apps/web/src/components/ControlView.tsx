@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  Box,
   Cpu,
+  ExternalLink,
   HardDrive,
   History,
   MemoryStick,
   Monitor,
   Power,
+  Search,
   Server,
-  Thermometer,
+  Shield,
+  Terminal,
 } from 'lucide-react';
 import type { ControlAuditEntry, ControlStatusResponse } from '@kairos/shared';
 import { api, ApiError } from '../lib/api';
@@ -18,25 +22,252 @@ interface ControlViewProps {
   refreshTick?: number;
 }
 
-function pickMetric(snapshot: Record<string, unknown> | null | undefined, keys: string[]): string | null {
-  if (!snapshot) return null;
-  for (const k of keys) {
-    const val = snapshot[k];
-    if (typeof val === 'string' || typeof val === 'number') {
-      return String(val);
-    }
-  }
-  return null;
+interface HomelabServiceItem {
+  nombre: string;
+  url: string;
+  puerto?: number;
+  ruta?: string;
+  que?: string;
+}
+
+interface HomelabServiceGroup {
+  grupo: string;
+  servicios: HomelabServiceItem[];
+}
+
+interface SnapshotDisk {
+  punto: string;
+  total_gb: number;
+  usado_gb: number;
+  libre_gb: number;
+  pct: number;
+}
+
+interface SnapshotContainer {
+  nombre: string;
+  estado: string;
+  detalle?: string;
+  cpu?: string;
+  mem?: string;
+}
+
+interface SnapshotSystemdService {
+  estado?: string;
+  resultado?: string;
+  ultima_salida?: string;
+}
+
+interface HomelabSnapshot {
+  generado_utc?: string;
+  host?: {
+    uptime_segundos?: number;
+    load_avg?: number[];
+  };
+  memoria?: {
+    ram_total_mib?: number;
+    ram_usada_mib?: number;
+    ram_disponible_mib?: number;
+    swap_total_mib?: number;
+    swap_usada_mib?: number;
+  };
+  discos?: SnapshotDisk[];
+  temperaturas?: Array<{ sensor?: string; celsius?: number }>;
+  gpu?: {
+    modelo?: string;
+    temp_c?: number;
+    uso_pct?: number;
+    vram_usada_mib?: number;
+    vram_total_mib?: number;
+  };
+  docker?: {
+    disponible?: boolean;
+    total?: number;
+    running?: number;
+    unhealthy?: number;
+    stopped?: number;
+    contenedores?: SnapshotContainer[];
+  };
+  seguridad_y_tareas?: {
+    fail2ban_sshd?: {
+      activos?: number;
+      totales?: number;
+    };
+    servicios_systemd?: Record<string, SnapshotSystemdService>;
+    wazuh?: {
+      ok?: boolean;
+      version?: string;
+      cis?: number;
+      total_24h?: number;
+      por_nivel?: { leves?: number; medias?: number; graves?: number };
+      n_graves_nuevas?: number;
+    };
+    suricata?: {
+      contenedor?: string;
+      reglas?: number;
+      total_24h?: number;
+      por_gravedad?: Record<string, number>;
+      n_graves_nuevas?: number;
+    };
+    antivirus?: {
+      ok?: boolean;
+      modo?: string;
+      archivos?: number;
+      n_infectados?: number;
+      errores?: number;
+      duracion?: number;
+    };
+  };
+}
+
+function clampPct(val: number): number {
+  if (!Number.isFinite(val)) return 0;
+  return Math.max(0, Math.min(100, val));
+}
+
+function formatUptimeShort(seconds?: number): string {
+  if (!seconds || !Number.isFinite(seconds) || seconds < 0) return '—';
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  if (days > 0) return `${days}d`;
+  if (hours > 0) return `${hours}h`;
+  return `${Math.max(1, Math.floor(seconds / 60))}m`;
+}
+
+function formatGiB(mib?: number): string {
+  if (mib === undefined || !Number.isFinite(mib)) return '—';
+  return `${(mib / 1024).toFixed(1)} GiB`;
+}
+
+function ringColor(pct: number, warnAt = 75, dangerAt = 90): string {
+  if (pct >= dangerAt) return '#dc3c3d';
+  if (pct >= warnAt) return '#fbb315';
+  return 'currentColor';
+}
+
+function SectionHeading({ index, title, meta }: { index: string; title: string; meta?: string }) {
+  return (
+    <div className="mb-3 flex items-baseline justify-between gap-3">
+      <div className="flex items-baseline gap-2.5">
+        <span className="font-mono text-xs font-medium tracking-wider text-[var(--text-tertiary)]">
+          {index}
+        </span>
+        <span className="text-xs text-[var(--text-tertiary)]">—</span>
+        <h2 className="text-sm font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+          {title}
+        </h2>
+      </div>
+      {meta && (
+        <span className="font-mono text-[11px] text-[var(--text-tertiary)] tabular-nums">
+          {meta}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function ProgressBar({
+  pct,
+  warnAt = 75,
+  dangerAt = 90,
+}: {
+  pct: number;
+  warnAt?: number;
+  dangerAt?: number;
+}) {
+  const safe = clampPct(pct);
+  const color =
+    safe >= dangerAt ? '#dc3c3d' : safe >= warnAt ? '#fbb315' : 'var(--text-primary)';
+  return (
+    <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+      <div
+        className="h-full rounded-full transition-all duration-300"
+        style={{ width: `${safe}%`, backgroundColor: color }}
+      />
+    </div>
+  );
+}
+
+function ApertureRings({
+  loadPct,
+  ramPct,
+  tempPct,
+  uptimeLabel,
+  online,
+}: {
+  loadPct: number;
+  ramPct: number;
+  tempPct: number;
+  uptimeLabel: string;
+  online: boolean;
+}) {
+  const rings = [
+    { r: 88, pct: clampPct(loadPct), stroke: ringColor(loadPct, 70, 90), width: 7 },
+    { r: 73, pct: clampPct(ramPct), stroke: ringColor(ramPct, 80, 92), width: 7 },
+    { r: 58, pct: clampPct(tempPct), stroke: ringColor(tempPct, 75, 88), width: 7 },
+  ];
+
+  return (
+    <div className="relative flex h-52 w-52 shrink-0 items-center justify-center text-[var(--text-primary)]">
+      <svg viewBox="0 0 200 200" className="h-full w-full -rotate-90">
+        {rings.map((ring, idx) => {
+          const c = 2 * Math.PI * ring.r;
+          const dashOffset = c - (ring.pct / 100) * c;
+          return (
+            <g key={idx}>
+              <circle
+                cx="100"
+                cy="100"
+                r={ring.r}
+                fill="none"
+                stroke="currentColor"
+                strokeOpacity={0.09}
+                strokeWidth={ring.width}
+              />
+              <circle
+                cx="100"
+                cy="100"
+                r={ring.r}
+                fill="none"
+                stroke={ring.stroke}
+                strokeWidth={ring.width}
+                strokeLinecap="round"
+                strokeDasharray={c}
+                strokeDashoffset={dashOffset}
+                className="transition-all duration-500"
+              />
+            </g>
+          );
+        })}
+      </svg>
+
+      {/* Dark sphere center */}
+      <div className="absolute flex h-[92px] w-[92px] flex-col items-center justify-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] text-center shadow-inner">
+        <span className="font-mono text-xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums">
+          {uptimeLabel}
+        </span>
+        <span className="mt-0.5 flex items-center gap-1 font-mono text-[9px] font-semibold tracking-[0.12em] text-[var(--text-secondary)]">
+          <span
+            className="h-1.5 w-1.5 rounded-full"
+            style={{ backgroundColor: online ? '#0aac23' : '#787880' }}
+          />
+          {online ? 'ENCENDIDO' : 'SIN DATOS'}
+        </span>
+      </div>
+    </div>
+  );
 }
 
 export function ControlView({ refreshTick = 0 }: ControlViewProps) {
-  const [status, setStatus] = useState<ControlStatusResponse | null>(null);
+  const [status, setStatus] = useState<(ControlStatusResponse & { services?: unknown[] }) | null>(null);
   const [audit, setAudit] = useState<ControlAuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [waking, setWaking] = useState(false);
   const [booting, setBooting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [containerQuery, setContainerQuery] = useState('');
+  const [containerFilter, setContainerFilter] = useState<'all' | 'running' | 'issues'>('all');
 
   const pollRef = useRef<number | null>(null);
 
@@ -108,222 +339,703 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
         ? 'unknown'
         : 'offline';
 
-  const snap = status?.homelab.available ? (status.homelab.snapshot as Record<string, unknown> | null) : null;
-  const cpuVal = pickMetric(snap, ['cpu', 'cpu_percent', 'cpu_usage', 'load']);
-  const ramVal = pickMetric(snap, ['ram', 'ram_percent', 'memory', 'mem_percent']);
-  const diskVal = pickMetric(snap, ['disk', 'disk_percent', 'storage']);
-  const tempVal = pickMetric(snap, ['temp', 'temperature', 'cpu_temp', 'temp_c']);
+  const snap = (status?.homelab.available ? status.homelab.snapshot : null) as HomelabSnapshot | null;
+  const serviceGroups = useMemo(() => {
+    if (!Array.isArray(status?.services)) return [];
+    return status.services as HomelabServiceGroup[];
+  }, [status?.services]);
 
-  const extraEntries = snap
-    ? Object.entries(snap).filter(
-        ([k, v]) =>
-          (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') &&
-          !['cpu', 'cpu_percent', 'cpu_usage', 'load', 'ram', 'ram_percent', 'memory', 'mem_percent', 'disk', 'disk_percent', 'storage', 'temp', 'temperature', 'cpu_temp', 'temp_c'].includes(k)
-      )
-    : [];
+  const load1 = snap?.host?.load_avg?.[0] ?? 0;
+  const loadPct = clampPct((load1 / 8) * 100);
+  const ramTotal = snap?.memoria?.ram_total_mib ?? 0;
+  const ramUsed = snap?.memoria?.ram_usada_mib ?? 0;
+  const ramPct = ramTotal > 0 ? clampPct((ramUsed / ramTotal) * 100) : 0;
+  const swapTotal = snap?.memoria?.swap_total_mib ?? 0;
+  const swapUsed = snap?.memoria?.swap_usada_mib ?? 0;
+  const swapPct = swapTotal > 0 ? clampPct((swapUsed / swapTotal) * 100) : 0;
+  const cpuTemp = snap?.temperaturas?.[0]?.celsius ?? 0;
+  const tempPct = clampPct(cpuTemp);
+  const uptimeLabel = formatUptimeShort(snap?.host?.uptime_segundos);
+
+  const containers = snap?.docker?.contenedores ?? [];
+  const filteredContainers = useMemo(() => {
+    const q = containerQuery.trim().toLowerCase();
+    return containers.filter((c) => {
+      const isRunning = c.estado === 'running' && !(c.detalle ?? '').toLowerCase().includes('unhealthy');
+      if (containerFilter === 'running' && !isRunning) return false;
+      if (containerFilter === 'issues' && isRunning) return false;
+      if (q && !c.nombre.toLowerCase().includes(q) && !(c.detalle ?? '').toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [containers, containerFilter, containerQuery]);
+
+  const systemdEntries = useMemo(() => {
+    const map = snap?.seguridad_y_tareas?.servicios_systemd;
+    if (!map) return [];
+    return Object.entries(map);
+  }, [snap?.seguridad_y_tareas?.servicios_systemd]);
+
+  const gpu = snap?.gpu;
+  const gpuVramPct =
+    gpu && gpu.vram_total_mib && gpu.vram_total_mib > 0
+      ? clampPct(((gpu.vram_usada_mib ?? 0) / gpu.vram_total_mib) * 100)
+      : 0;
+
+  const wazuh = snap?.seguridad_y_tareas?.wazuh;
+  const suricata = snap?.seguridad_y_tareas?.suricata;
+  const antivirus = snap?.seguridad_y_tareas?.antivirus;
+  const fail2ban = snap?.seguridad_y_tareas?.fail2ban_sshd;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {error && (
-        <div className="rounded-2xl border border-rose-500/35 bg-rose-500/12 px-4 py-3 text-sm text-rose-600 dark:text-rose-300">
+        <div className="rounded-xl border border-[#dc3c3d]/40 bg-[#dc3c3d]/10 px-4 py-3 text-sm text-[#dc3c3d]">
           {error}
         </div>
       )}
 
       {message && (
-        <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/12 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-300">
+        <div className="rounded-xl border border-[#0aac23]/40 bg-[#0aac23]/10 px-4 py-3 text-sm text-[#0aac23]">
           {message}
         </div>
       )}
 
-      {/* TailDeck 2-column Liquid Glass Device Cards */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* PC Principal (Arch) */}
-        <section className="glass-panel flex flex-col justify-between p-6">
-          <div>
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3.5">
-                <div className="glass-inset flex h-12 w-12 items-center justify-center text-[#007AFF]">
-                  <Monitor className="h-6 w-6" />
+      {/* 00 — ESTADO */}
+      <section>
+        <SectionHeading
+          index="00"
+          title="Estado"
+          meta={snap?.generado_utc ? `Snapshot ${formatDateTime(snap.generado_utc)}` : undefined}
+        />
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Aperture Rings Hero */}
+          <div className="glass-panel flex flex-col items-center justify-between gap-6 p-6 sm:flex-row lg:col-span-7">
+            <ApertureRings
+              loadPct={loadPct}
+              ramPct={ramPct}
+              tempPct={tempPct}
+              uptimeLabel={uptimeLabel}
+              online={Boolean(snap)}
+            />
+
+            <div className="w-full flex-1 space-y-3">
+              <div className="flex items-center justify-between border-b border-[var(--divider)] pb-2.5">
+                <div className="flex items-center gap-2">
+                  <Server className="h-4 w-4 text-[var(--text-secondary)]" />
+                  <span className="text-sm font-semibold text-[var(--text-primary)]">
+                    homelab.akit4.com
+                  </span>
                 </div>
-                <div>
-                  <h2 className="text-lg font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                    PC Principal (Arch)
-                  </h2>
-                  <p className="font-mono text-xs text-[var(--text-secondary)]">
-                    {status?.pc.host || 'pc-principal'}
-                  </p>
-                </div>
+                <span className="font-mono text-xs text-[var(--text-tertiary)]">
+                  {snap?.docker ? `${snap.docker.running ?? 0}/${snap.docker.total ?? 0} ctr` : '—'}
+                </span>
               </div>
 
-              <span className="glass-pill inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-[var(--text-primary)]">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    pcState === 'online'
-                      ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]'
-                      : pcState === 'arrancando'
-                        ? 'animate-pulse bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.8)]'
-                        : 'bg-slate-400'
-                  }`}
-                />
-                {pcState === 'online' ? 'Online' : pcState === 'arrancando' ? 'Arrancando…' : 'Offline'}
-              </span>
-            </div>
-
-            <div className="glass-inset mt-5 grid grid-cols-2 gap-3 p-3.5 text-xs">
-              <div>
-                <div className="text-[var(--text-tertiary)]">MAC WoL</div>
-                <div className="mt-0.5 font-medium text-[var(--text-primary)]">
-                  {status?.pc.mac_configured ? 'Configurada' : 'No configurada'}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[var(--text-secondary)]">Carga CPU (1m / 5m / 15m)</span>
+                  <span className="font-mono font-medium text-[var(--text-primary)] tabular-nums">
+                    {snap?.host?.load_avg
+                      ? snap.host.load_avg.map((v) => v.toFixed(2)).join(' · ')
+                      : '—'}
+                  </span>
                 </div>
-              </div>
-              <div>
-                <div className="text-[var(--text-tertiary)]">Comprobado</div>
-                <div className="mt-0.5 font-mono text-[var(--text-primary)] tabular-nums">
-                  {formatDateTime(status?.pc.checked_at)}
+
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[var(--text-secondary)]">Memoria RAM</span>
+                  <span className="font-mono font-medium text-[var(--text-primary)] tabular-nums">
+                    {ramTotal > 0 ? `${ramPct.toFixed(0)}% · ${formatGiB(ramUsed)}` : '—'}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[var(--text-secondary)]">Temperatura CPU</span>
+                  <span className="font-mono font-medium text-[var(--text-primary)] tabular-nums">
+                    {cpuTemp > 0 ? `${cpuTemp.toFixed(0)}°C` : '—'}
+                  </span>
                 </div>
               </div>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleWakePc()}
-            disabled={waking || loading}
-            className="btn-primary mt-5 w-full py-3"
-          >
-            <Power className="h-4 w-4" />
-            {waking ? 'Enviando paquete mágico…' : 'Wake'}
-          </button>
-        </section>
+          {/* PC Principal (Arch) WoL Card */}
+          <div className="glass-panel flex flex-col justify-between p-6 lg:col-span-5">
+            <div>
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="glass-inset flex h-11 w-11 items-center justify-center text-[var(--text-primary)]">
+                    <Monitor className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+                      PC Principal (Arch)
+                    </h3>
+                    <p className="font-mono text-xs text-[var(--text-tertiary)]">
+                      {status?.pc.host || 'pc-principal'}
+                    </p>
+                  </div>
+                </div>
 
-        {/* Homelab Device Card */}
-        <section className="glass-panel flex flex-col justify-between p-6">
-          <div>
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3.5">
-                <div className="glass-inset flex h-12 w-12 items-center justify-center text-emerald-500">
-                  <Server className="h-6 w-6" />
+                <span className="glass-pill inline-flex items-center gap-1.5 px-2.5 py-1 font-mono text-[11px] font-medium text-[var(--text-primary)]">
+                  <span
+                    className={`h-2 w-2 rounded-full ${pcState === 'arrancando' ? 'animate-pulse' : ''}`}
+                    style={{
+                      backgroundColor:
+                        pcState === 'online'
+                          ? '#0aac23'
+                          : pcState === 'arrancando'
+                            ? '#fbb315'
+                            : '#787880',
+                    }}
+                  />
+                  {pcState === 'online'
+                    ? 'ONLINE'
+                    : pcState === 'arrancando'
+                      ? 'ARRANCANDO'
+                      : 'OFFLINE'}
+                </span>
+              </div>
+
+              <div className="glass-inset mt-5 grid grid-cols-2 gap-3 p-3.5 text-xs">
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">
+                    MAC WoL
+                  </div>
+                  <div className="mt-1 font-medium text-[var(--text-primary)]">
+                    {status?.pc.mac_configured ? 'Configurada' : 'No configurada'}
+                  </div>
                 </div>
                 <div>
-                  <h2 className="text-lg font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                    Homelab
-                  </h2>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Servidor local Kairos
-                  </p>
+                  <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">
+                    Comprobado
+                  </div>
+                  <div className="mt-1 font-mono text-[11px] text-[var(--text-primary)] tabular-nums">
+                    {formatDateTime(status?.pc.checked_at)}
+                  </div>
                 </div>
               </div>
-
-              <span className="glass-pill inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-[var(--text-primary)]">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    status?.homelab.available
-                      ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]'
-                      : 'bg-slate-400'
-                  }`}
-                />
-                {status?.homelab.available ? 'Activo' : 'Sin snapshot'}
-              </span>
             </div>
 
-            {status?.homelab.available && (cpuVal || ramVal || diskVal || tempVal || extraEntries.length > 0) ? (
-              <div className="mt-5 grid grid-cols-2 gap-3">
-                <div className="glass-inset p-3.5">
-                  <div className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-                    <Cpu className="h-3.5 w-3.5 text-[#007AFF]" />
-                    CPU
-                  </div>
-                  <div className="mt-1 font-mono text-base font-semibold text-[var(--text-primary)] tabular-nums">
-                    {cpuVal ?? '—'}
-                  </div>
-                </div>
-
-                <div className="glass-inset p-3.5">
-                  <div className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-                    <MemoryStick className="h-3.5 w-3.5 text-violet-500" />
-                    RAM
-                  </div>
-                  <div className="mt-1 font-mono text-base font-semibold text-[var(--text-primary)] tabular-nums">
-                    {ramVal ?? '—'}
-                  </div>
-                </div>
-
-                <div className="glass-inset p-3.5">
-                  <div className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-                    <HardDrive className="h-3.5 w-3.5 text-emerald-500" />
-                    Disco
-                  </div>
-                  <div className="mt-1 font-mono text-base font-semibold text-[var(--text-primary)] tabular-nums">
-                    {diskVal ?? '—'}
-                  </div>
-                </div>
-
-                <div className="glass-inset p-3.5">
-                  <div className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-                    <Thermometer className="h-3.5 w-3.5 text-amber-500" />
-                    Temp
-                  </div>
-                  <div className="mt-1 font-mono text-base font-semibold text-[var(--text-primary)] tabular-nums">
-                    {tempVal ?? '—'}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="glass-inset mt-5 flex flex-col items-center justify-center py-8 text-center">
-                <Activity className="h-5 w-5 text-[var(--text-tertiary)]" />
-                <p className="mt-2 text-xs font-medium text-[var(--text-primary)]">
-                  Snapshot no disponible
-                </p>
-                <p className="mt-0.5 font-mono text-[11px] text-[var(--text-tertiary)]">
-                  {status?.homelab.snapshot_path ?? '/var/lib/homelab-estado/snapshot.json'}
-                </p>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => void handleWakePc()}
+              disabled={waking || loading}
+              className="btn-primary mt-5 w-full py-2.5"
+            >
+              <Power className="h-4 w-4" />
+              {waking ? 'Enviando paquete mágico…' : 'Encender PC (WoL)'}
+            </button>
           </div>
-        </section>
-      </div>
-
-      {/* Clean Audit Log Card */}
-      <section className="glass-card overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-[var(--divider)] px-5 py-4 text-sm font-semibold text-[var(--text-primary)]">
-          <History className="h-4 w-4 text-[#007AFF]" />
-          Registro de auditoría
         </div>
+      </section>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-[var(--divider)] text-xs text-[var(--text-secondary)]">
-              <tr>
-                <th className="px-5 py-3 font-medium">Fecha</th>
-                <th className="px-4 py-3 font-medium">Acción</th>
-                <th className="px-4 py-3 font-medium">Objetivo</th>
-                <th className="px-5 py-3 font-medium">Resultado</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--divider)]">
-              {audit.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="px-5 py-8 text-center text-sm text-[var(--text-secondary)]">
-                    Sin eventos registrados todavía.
-                  </td>
-                </tr>
+      {/* 01 — ACCESOS */}
+      {serviceGroups.length > 0 && (
+        <section>
+          <SectionHeading
+            index="01"
+            title="Accesos"
+            meta={`${serviceGroups.reduce((acc, g) => acc + g.servicios.length, 0)} servicios`}
+          />
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {serviceGroups.map((group) => (
+              <div key={group.grupo} className="glass-card p-4">
+                <div className="mb-3 flex items-center justify-between border-b border-[var(--divider)] pb-2">
+                  <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-secondary)]">
+                    {group.grupo}
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--text-tertiary)] tabular-nums">
+                    {group.servicios.length}
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  {group.servicios.map((svc) => (
+                    <a
+                      key={svc.nombre}
+                      href={svc.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="pressable group flex items-center justify-between gap-3 rounded-xl border border-transparent px-3 py-2 transition-colors hover:border-[var(--glass-border)] hover:bg-[var(--glass-bg-subtle)]"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-[var(--text-primary)]">
+                          {svc.nombre}
+                        </div>
+                        {svc.que && (
+                          <div className="truncate text-xs text-[var(--text-tertiary)]">
+                            {svc.que}
+                          </div>
+                        )}
+                      </div>
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)] transition-colors group-hover:text-[var(--text-primary)]" />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* 02 — RENDIMIENTO & GPU */}
+      <section>
+        <SectionHeading index="02" title="Rendimiento & GPU" />
+
+        {snap ? (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            {/* Memoria RAM & Swap */}
+            <div className="glass-card space-y-4 p-5">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                <MemoryStick className="h-3.5 w-3.5" />
+                Memoria
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-baseline justify-between text-xs">
+                  <span className="text-[var(--text-secondary)]">RAM</span>
+                  <span className="font-mono text-[var(--text-primary)] tabular-nums">
+                    {formatGiB(ramUsed)} / {formatGiB(ramTotal)} ({ramPct.toFixed(0)}%)
+                  </span>
+                </div>
+                <ProgressBar pct={ramPct} warnAt={80} dangerAt={92} />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-baseline justify-between text-xs">
+                  <span className="text-[var(--text-secondary)]">Swap</span>
+                  <span className="font-mono text-[var(--text-primary)] tabular-nums">
+                    {formatGiB(swapUsed)} / {formatGiB(swapTotal)} ({swapPct.toFixed(0)}%)
+                  </span>
+                </div>
+                <ProgressBar pct={swapPct} warnAt={75} dangerAt={90} />
+              </div>
+            </div>
+
+            {/* Discos */}
+            <div className="glass-card space-y-4 p-5">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                <HardDrive className="h-3.5 w-3.5" />
+                Discos
+              </div>
+
+              {(snap.discos ?? []).length === 0 ? (
+                <p className="text-xs text-[var(--text-tertiary)]">Sin datos de discos.</p>
               ) : (
-                audit.map((entry) => (
-                  <tr key={entry.id}>
-                    <td className="px-5 py-3 font-mono text-xs text-[var(--text-secondary)] tabular-nums">
-                      {formatDateTime(entry.created_at)}
-                    </td>
-                    <td className="px-4 py-3 font-medium text-[var(--text-primary)]">{entry.action}</td>
-                    <td className="px-4 py-3 font-mono text-xs text-[var(--text-secondary)]">{entry.target}</td>
-                    <td className="px-5 py-3 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                      {entry.result}
-                    </td>
-                  </tr>
-                ))
+                <div className="space-y-3.5">
+                  {(snap.discos ?? []).map((disk) => (
+                    <div key={disk.punto} className="space-y-1.5">
+                      <div className="flex items-baseline justify-between gap-2 text-xs">
+                        <span className="font-mono font-medium text-[var(--text-primary)]">
+                          {disk.punto}
+                        </span>
+                        <span className="font-mono text-[var(--text-secondary)] tabular-nums">
+                          {disk.usado_gb.toFixed(1)} / {disk.total_gb.toFixed(0)} GB ({disk.pct.toFixed(1)}%)
+                        </span>
+                      </div>
+                      <ProgressBar pct={disk.pct} warnAt={80} dangerAt={92} />
+                    </div>
+                  ))}
+                </div>
               )}
-            </tbody>
-          </table>
+            </div>
+
+            {/* GPU */}
+            <div className="glass-card space-y-4 p-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  <Cpu className="h-3.5 w-3.5" />
+                  GPU
+                </div>
+                {gpu && (
+                  <span className="font-mono text-xs text-[var(--text-primary)] tabular-nums">
+                    {gpu.temp_c ?? 0}°C · {gpu.uso_pct ?? 0}%
+                  </span>
+                )}
+              </div>
+
+              {gpu ? (
+                <div className="space-y-3">
+                  <div className="truncate text-xs font-medium text-[var(--text-primary)]">
+                    {gpu.modelo ?? 'NVIDIA GPU'}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-baseline justify-between text-xs">
+                      <span className="text-[var(--text-secondary)]">VRAM</span>
+                      <span className="font-mono text-[var(--text-primary)] tabular-nums">
+                        {gpu.vram_usada_mib ?? 0} / {gpu.vram_total_mib ?? 0} MiB
+                      </span>
+                    </div>
+                    <ProgressBar pct={gpuVramPct} warnAt={80} dangerAt={92} />
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--text-tertiary)]">Sin telemetría GPU.</p>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="glass-card flex flex-col items-center justify-center py-10 text-center">
+            <Activity className="h-5 w-5 text-[var(--text-tertiary)]" />
+            <p className="mt-2 text-xs font-medium text-[var(--text-primary)]">
+              Snapshot del homelab no disponible
+            </p>
+            <p className="mt-0.5 font-mono text-[11px] text-[var(--text-tertiary)]">
+              {status?.homelab.snapshot_path ?? '/var/lib/homelab-estado/snapshot.json'}
+            </p>
+          </div>
+        )}
+      </section>
+
+      {/* 03 — SEGURIDAD */}
+      {snap?.seguridad_y_tareas && (
+        <section>
+          <SectionHeading index="03" title="Seguridad" />
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {/* Wazuh */}
+            <div className="glass-card p-5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  <Shield className="h-3.5 w-3.5" />
+                  Wazuh
+                </div>
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: wazuh?.ok ? '#0aac23' : '#dc3c3d' }}
+                />
+              </div>
+              <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                <div className="glass-inset py-2">
+                  <div className="font-mono text-[10px] text-[var(--text-tertiary)]">CIS</div>
+                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+                    {wazuh?.cis ?? '—'}%
+                  </div>
+                </div>
+                <div className="glass-inset py-2">
+                  <div className="font-mono text-[10px] text-[var(--text-tertiary)]">24h</div>
+                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+                    {wazuh?.total_24h ?? 0}
+                  </div>
+                </div>
+                <div className="glass-inset py-2">
+                  <div className="font-mono text-[10px] text-[var(--text-tertiary)]">Graves</div>
+                  <div
+                    className="mt-0.5 font-mono text-sm font-semibold tabular-nums"
+                    style={{
+                      color: (wazuh?.por_nivel?.graves ?? 0) > 0 ? '#dc3c3d' : '#0aac23',
+                    }}
+                  >
+                    {wazuh?.por_nivel?.graves ?? 0}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Suricata */}
+            <div className="glass-card p-5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  <Shield className="h-3.5 w-3.5" />
+                  Suricata
+                </div>
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{
+                    backgroundColor: suricata?.contenedor === 'running' ? '#0aac23' : '#dc3c3d',
+                  }}
+                />
+              </div>
+              <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                <div className="glass-inset py-2">
+                  <div className="font-mono text-[10px] text-[var(--text-tertiary)]">Reglas</div>
+                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+                    {suricata?.reglas ? `${Math.round(suricata.reglas / 1000)}k` : '—'}
+                  </div>
+                </div>
+                <div className="glass-inset py-2">
+                  <div className="font-mono text-[10px] text-[var(--text-tertiary)]">24h</div>
+                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+                    {suricata?.total_24h ?? 0}
+                  </div>
+                </div>
+                <div className="glass-inset py-2">
+                  <div className="font-mono text-[10px] text-[var(--text-tertiary)]">Graves</div>
+                  <div
+                    className="mt-0.5 font-mono text-sm font-semibold tabular-nums"
+                    style={{
+                      color: (suricata?.n_graves_nuevas ?? 0) > 0 ? '#dc3c3d' : '#0aac23',
+                    }}
+                  >
+                    {suricata?.n_graves_nuevas ?? 0}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* ClamAV */}
+            <div className="glass-card p-5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  <Shield className="h-3.5 w-3.5" />
+                  ClamAV
+                </div>
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: antivirus?.ok ? '#0aac23' : '#fbb315' }}
+                />
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-center">
+                <div className="glass-inset py-2">
+                  <div className="font-mono text-[10px] text-[var(--text-tertiary)]">Archivos</div>
+                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+                    {antivirus?.archivos ?? 0}
+                  </div>
+                </div>
+                <div className="glass-inset py-2">
+                  <div className="font-mono text-[10px] text-[var(--text-tertiary)]">Infectados</div>
+                  <div
+                    className="mt-0.5 font-mono text-sm font-semibold tabular-nums"
+                    style={{
+                      color: (antivirus?.n_infectados ?? 0) > 0 ? '#dc3c3d' : '#0aac23',
+                    }}
+                  >
+                    {antivirus?.n_infectados ?? 0}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Fail2ban */}
+            <div className="glass-card p-5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  <Shield className="h-3.5 w-3.5" />
+                  Fail2ban
+                </div>
+                <span className="h-2 w-2 rounded-full bg-[#0aac23]" />
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-center">
+                <div className="glass-inset py-2">
+                  <div className="font-mono text-[10px] text-[var(--text-tertiary)]">Activos</div>
+                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+                    {fail2ban?.activos ?? 0}
+                  </div>
+                </div>
+                <div className="glass-inset py-2">
+                  <div className="font-mono text-[10px] text-[var(--text-tertiary)]">Totales</div>
+                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+                    {fail2ban?.totales ?? 0}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 04 — CONTENEDORES */}
+      {snap?.docker && (
+        <section>
+          <SectionHeading
+            index="04"
+            title="Contenedores"
+            meta={`${snap.docker.running ?? 0}/${snap.docker.total ?? 0}`}
+          />
+
+          <div className="glass-card overflow-hidden">
+            <div className="flex flex-col gap-3 border-b border-[var(--divider)] p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative flex-1 sm:max-w-xs">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]" />
+                <input
+                  type="text"
+                  value={containerQuery}
+                  onChange={(e) => setContainerQuery(e.target.value)}
+                  placeholder="Buscar contenedor…"
+                  className="input-field py-2 pl-9 text-sm"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: 'Todos' },
+                    { id: 'running', label: 'En marcha' },
+                    { id: 'issues', label: 'Problemas' },
+                  ] as const
+                ).map((tab) => {
+                  const active = containerFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setContainerFilter(tab.id)}
+                      className={`pressable rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
+                        active
+                          ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                          : 'border border-[var(--glass-border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-[var(--divider)] font-mono text-[11px] uppercase tracking-wider text-[var(--text-tertiary)]">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Contenedor</th>
+                    <th className="px-4 py-3 font-medium">CPU</th>
+                    <th className="px-4 py-3 font-medium">RAM</th>
+                    <th className="px-4 py-3 font-medium">Uptime</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--divider)]">
+                  {filteredContainers.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="px-4 py-8 text-center text-xs text-[var(--text-tertiary)]">
+                        <Box className="mx-auto mb-1.5 h-4 w-4" />
+                        No hay contenedores que coincidan con el filtro.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredContainers.map((ctr) => {
+                      const unhealthy = (ctr.detalle ?? '').toLowerCase().includes('unhealthy');
+                      const ok = ctr.estado === 'running' && !unhealthy;
+                      return (
+                        <tr key={ctr.nombre} className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
+                          <td className="px-4 py-2.5">
+                            <div className="flex items-center gap-2.5">
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: ok ? '#0aac23' : '#dc3c3d' }}
+                              />
+                              <span className="font-mono text-xs font-medium text-[var(--text-primary)]">
+                                {ctr.nombre}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-[var(--text-secondary)] tabular-nums">
+                            {ctr.cpu ?? '—'}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-[var(--text-secondary)] tabular-nums">
+                            {ctr.mem ? ctr.mem.split('/')[0].trim() : '—'}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-[var(--text-tertiary)]">
+                            {ctr.detalle ?? ctr.estado}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 05 — TAREAS & AUDITORÍA */}
+      <section>
+        <SectionHeading index="05" title="Tareas & Auditoría" />
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Systemd Services */}
+          <div className="glass-card overflow-hidden lg:col-span-5">
+            <div className="flex items-center gap-2 border-b border-[var(--divider)] px-5 py-3.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              <Terminal className="h-3.5 w-3.5" />
+              Servicios systemd
+            </div>
+            <div className="divide-y divide-[var(--divider)]">
+              {systemdEntries.length === 0 ? (
+                <div className="px-5 py-6 text-center text-xs text-[var(--text-tertiary)]">
+                  Sin servicios registrados.
+                </div>
+              ) : (
+                systemdEntries.map(([name, info]) => {
+                  const ok = info.resultado === 'success' || info.estado === 'active';
+                  return (
+                    <div key={name} className="flex items-center justify-between gap-3 px-5 py-3">
+                      <div className="min-w-0">
+                        <div className="truncate font-mono text-xs font-medium text-[var(--text-primary)]">
+                          {name}
+                        </div>
+                        {info.ultima_salida && (
+                          <div className="truncate font-mono text-[11px] text-[var(--text-tertiary)]">
+                            {info.ultima_salida}
+                          </div>
+                        )}
+                      </div>
+                      <span
+                        className="shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase"
+                        style={{
+                          color: ok ? '#0aac23' : '#dc3c3d',
+                          backgroundColor: ok ? 'rgba(10,172,35,0.12)' : 'rgba(220,60,61,0.12)',
+                        }}
+                      >
+                        {info.estado ?? info.resultado ?? '—'}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* WoL Audit Log */}
+          <div className="glass-card overflow-hidden lg:col-span-7">
+            <div className="flex items-center gap-2 border-b border-[var(--divider)] px-5 py-3.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              <History className="h-3.5 w-3.5" />
+              Auditoría Wake-on-LAN
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-[var(--divider)] font-mono text-[11px] uppercase tracking-wider text-[var(--text-tertiary)]">
+                  <tr>
+                    <th className="px-5 py-3 font-medium">Fecha</th>
+                    <th className="px-4 py-3 font-medium">Acción</th>
+                    <th className="px-4 py-3 font-medium">Objetivo</th>
+                    <th className="px-5 py-3 font-medium">Resultado</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--divider)]">
+                  {audit.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="px-5 py-8 text-center text-xs text-[var(--text-tertiary)]">
+                        Sin eventos registrados todavía.
+                      </td>
+                    </tr>
+                  ) : (
+                    audit.map((entry) => (
+                      <tr key={entry.id}>
+                        <td className="px-5 py-3 font-mono text-xs text-[var(--text-secondary)] tabular-nums">
+                          {formatDateTime(entry.created_at)}
+                        </td>
+                        <td className="px-4 py-3 text-xs font-medium text-[var(--text-primary)]">
+                          {entry.action}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs text-[var(--text-secondary)]">
+                          {entry.target}
+                        </td>
+                        <td className="px-5 py-3 font-mono text-xs text-[#0aac23]">
+                          {entry.result}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </section>
     </div>

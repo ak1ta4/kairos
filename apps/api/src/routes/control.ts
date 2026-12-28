@@ -84,7 +84,7 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
 
   app.post('/wol', requireAuth(db, ['wol', 'full', 'mcp']), requireAdmin(), async (c) => {
     const auth = c.get('auth');
-    const mac = config.wolMac ?? process.env.WOL_MAC ?? '';
+    const mac = config.wolMac ?? process.env.WOL_MAC ?? process.env.WOL_TARGET_MAC ?? '';
     const broadcastIp = config.wolBroadcastIp ?? process.env.WOL_BROADCAST_IP ?? '255.255.255.255';
     const port = config.wolPort ?? Number(process.env.WOL_PORT || 9);
     const sender = config.sendMagicPacketImpl ?? sendMagicPacket;
@@ -116,13 +116,13 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
   });
 
   app.get('/status', requireAuth(db, ['full', 'wol']), requireAdmin(), async (c) => {
-    const mac = config.wolMac ?? process.env.WOL_MAC ?? '';
+    const mac = config.wolMac ?? process.env.WOL_MAC ?? process.env.WOL_TARGET_MAC ?? '';
     const host = config.wolCheckHost ?? process.env.WOL_CHECK_HOST ?? '';
     const port = config.wolCheckPort ?? Number(process.env.WOL_CHECK_PORT || 22);
     const snapshotPath =
       config.homelabSnapshotPath ??
       process.env.HOMELAB_SNAPSHOT_PATH ??
-      './data/homelab-snapshot.json';
+      '/var/lib/homelab-estado/snapshot.json';
     const checkTcp = config.checkTcpImpl ?? checkTcpReachable;
 
     let online = false;
@@ -146,7 +146,20 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
       snapshot = null;
     }
 
-    const response: ControlStatusResponse = {
+    const serviciosPath =
+      process.env.HOMELAB_SERVICES_PATH ??
+      '/home/orca/proyectos/homelab-debian-server/stacks/panel/servicios.json';
+    const domain = process.env.HOMELAB_DOMAIN ?? 'akit4.com';
+    let services: unknown[] = [];
+    try {
+      const rawSvc = readFileSync(serviciosPath, 'utf8').replaceAll('{dominio}', domain);
+      const parsedSvc = JSON.parse(rawSvc) as unknown;
+      if (Array.isArray(parsedSvc)) services = parsedSvc;
+    } catch {
+      services = [];
+    }
+
+    const response: ControlStatusResponse & { services?: unknown[] } = {
       pc: {
         host,
         mac_configured: Boolean(mac),
@@ -159,6 +172,7 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
         snapshot_path: snapshotPath,
         snapshot,
       },
+      services,
     };
 
     return c.json(response);
