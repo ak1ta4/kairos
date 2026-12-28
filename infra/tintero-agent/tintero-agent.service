@@ -1,0 +1,16 @@
+[Unit]
+Description=Kairos Tintero Remote Control Agent (no SSH)
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=HOST=0.0.0.0
+Environment=PORT=8086
+Environment=TINTERO_SERVICE_NAME=tintero.service
+EnvironmentFile=%h/.config/tintero-agent.env
+ExecStart=/usr/bin/node %h/bin/tintero-agent.mjs
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

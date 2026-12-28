@@ -7,6 +7,7 @@ import {
 } from '@kairos/shared';
 import { requireAuth, type AppEnv } from '../auth.js';
 import { toReminder, toSubscription } from '../db.js';
+import { computeWeakEtag, jsonWithEtag, matchesIfNoneMatch } from '../etag.js';
 
 export function createRemindersRoutes(db: DatabaseSync): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -27,7 +28,7 @@ export function createRemindersRoutes(db: DatabaseSync): Hono<AppEnv> {
 
     sql += ' ORDER BY done ASC, priority DESC, due_at ASC, id DESC';
     const rows = db.prepare(sql).all(...params) as Record<string, unknown>[];
-    return c.json({ reminders: rows.map(toReminder) });
+    return jsonWithEtag(c, { reminders: rows.map(toReminder) });
   });
 
   app.post('/', async (c) => {
@@ -146,6 +147,68 @@ export function createRemindersRoutes(db: DatabaseSync): Hono<AppEnv> {
   return app;
 }
 
+export interface QuickNotePayload {
+  text: string;
+  pinned: boolean;
+  updated_at: string | null;
+}
+
+function getQuickNote(db: DatabaseSync, userId: number): QuickNotePayload {
+  const row = db
+    .prepare('SELECT text, pinned, updated_at FROM quick_notes WHERE user_id = ?')
+    .get(userId) as Record<string, unknown> | undefined;
+  if (!row) {
+    return { text: '', pinned: true, updated_at: null };
+  }
+  return {
+    text: String(row.text ?? ''),
+    pinned: Boolean(row.pinned),
+    updated_at: row.updated_at == null ? null : String(row.updated_at),
+  };
+}
+
+export function createNoteRoutes(db: DatabaseSync): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+
+  app.get('/', requireAuth(db, ['feed', 'full', 'mcp']), (c) => {
+    const auth = c.get('auth');
+    return c.json(getQuickNote(db, auth.user.id));
+  });
+
+  app.put('/', requireAuth(db, ['full', 'mcp']), async (c) => {
+    const auth = c.get('auth');
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ error: 'Invalid note payload' }, 400);
+    }
+    const obj = body as Record<string, unknown>;
+    if (typeof obj.text !== 'string' || obj.text.length > 500) {
+      return c.json({ error: 'text must be a string with at most 500 characters' }, 400);
+    }
+    if (obj.pinned !== undefined && typeof obj.pinned !== 'boolean') {
+      return c.json({ error: 'pinned must be a boolean' }, 400);
+    }
+
+    const existing = getQuickNote(db, auth.user.id);
+    const text = obj.text;
+    const pinned = obj.pinned !== undefined ? obj.pinned : existing.pinned;
+    const updated_at = new Date().toISOString();
+
+    db.prepare(
+      `INSERT INTO quick_notes (user_id, text, pinned, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         text = excluded.text,
+         pinned = excluded.pinned,
+         updated_at = excluded.updated_at`
+    ).run(auth.user.id, text, pinned ? 1 : 0, updated_at);
+
+    return c.json({ text, pinned, updated_at });
+  });
+
+  return app;
+}
+
 export function createFeedRoutes(db: DatabaseSync): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
@@ -157,6 +220,7 @@ export function createFeedRoutes(db: DatabaseSync): Hono<AppEnv> {
     const subscriptionRows = db
       .prepare('SELECT * FROM subscriptions WHERE user_id = ?')
       .all(auth.user.id) as Record<string, unknown>[];
+    const note = getQuickNote(db, auth.user.id);
 
     const maxCharsParam = Number(c.req.query('maxChars'));
     const maxChars =
@@ -170,16 +234,38 @@ export function createFeedRoutes(db: DatabaseSync): Hono<AppEnv> {
       { maxChars }
     );
 
+    const pinnedNoteText = note.pinned ? note.text.trim() : '';
+    let finalText = feed.text;
+    if (pinnedNoteText) {
+      const combined = feed.items.length > 0 ? `${pinnedNoteText} · ${feed.text}` : pinnedNoteText;
+      finalText = combined.length > maxChars ? `${combined.slice(0, maxChars - 1)}…` : combined;
+    }
+
     const format = c.req.query('format');
     const accept = c.req.header('accept') || '';
     if (format === 'text' || accept.includes('text/plain')) {
-      return c.text(feed.text, 200, {
+      const etag = computeWeakEtag(finalText);
+      if (matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
+        return c.body(null, 304, { ETag: etag, 'Cache-Control': 'no-store' });
+      }
+      return c.text(finalText, 200, {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'no-store',
+        ETag: etag,
       });
     }
 
-    return c.json(feed);
+    const payload = { ...feed, text: finalText, note };
+    const etag = computeWeakEtag(
+      JSON.stringify({ text: finalText, items: feed.items, note })
+    );
+    if (matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
+      return c.body(null, 304, { ETag: etag });
+    }
+    return c.body(JSON.stringify(payload), 200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      ETag: etag,
+    });
   });
 
   return app;

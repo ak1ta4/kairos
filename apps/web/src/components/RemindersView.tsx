@@ -7,12 +7,15 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Pin,
   Plus,
+  Save,
+  StickyNote,
   Trash2,
 } from 'lucide-react';
 import type { FeedResponse, Reminder } from '@kairos/shared';
 import { api, ApiError } from '../lib/api';
-import { formatShortDate } from '../lib/format';
+import { formatDateTime, formatShortDate } from '../lib/format';
 
 interface RemindersViewProps {
   refreshTick?: number;
@@ -34,15 +37,31 @@ export function RemindersView({ refreshTick = 0 }: RemindersViewProps) {
 
   const [copiedUrl, setCopiedUrl] = useState(false);
 
+  // Quick Note state
+  const [noteText, setNoteText] = useState('');
+  const [notePinned, setNotePinned] = useState(false);
+  const [noteUpdatedAt, setNoteUpdatedAt] = useState<string | null>(null);
+  const [noteSaving, setNoteSaving] = useState(false);
+  const [noteSaved, setNoteSaved] = useState(false);
+
   const feedUrl = `${window.location.origin}/api/feed/text?format=text`;
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [remList, feedRes] = await Promise.all([api.listReminders(), api.getFeed()]);
+      const [remList, feedRes, noteRes] = await Promise.all([
+        api.listReminders(),
+        api.getFeed(),
+        api.getNote().catch(() => null),
+      ]);
       setReminders(remList);
       setFeed(feedRes);
+      if (noteRes) {
+        setNoteText(noteRes.text);
+        setNotePinned(noteRes.pinned);
+        setNoteUpdatedAt(noteRes.updated_at ?? null);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Error al cargar recordatorios.');
     } finally {
@@ -105,6 +124,26 @@ export function RemindersView({ refreshTick = 0 }: RemindersViewProps) {
     }
   }
 
+  async function handleSaveNote(e: FormEvent) {
+    e.preventDefault();
+    setNoteSaving(true);
+    setError(null);
+    try {
+      const saved = await api.saveNote(noteText.trim(), notePinned);
+      setNoteText(saved.text);
+      setNotePinned(saved.pinned);
+      setNoteUpdatedAt(saved.updated_at ?? new Date().toISOString());
+      setNoteSaved(true);
+      setTimeout(() => setNoteSaved(false), 2000);
+      const feedRes = await api.getFeed().catch(() => null);
+      if (feedRes) setFeed(feedRes);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'No se pudo guardar la nota.');
+    } finally {
+      setNoteSaving(false);
+    }
+  }
+
   async function copyFeedUrl() {
     try {
       await navigator.clipboard.writeText(feedUrl);
@@ -148,6 +187,63 @@ export function RemindersView({ refreshTick = 0 }: RemindersViewProps) {
           </button>
         </div>
       </div>
+
+      {/* Quick Note Card (Mado & Arch) */}
+      <form onSubmit={handleSaveNote} className="glass-card space-y-3 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <StickyNote className="h-4 w-4 text-[var(--text-secondary)]" />
+            <h2 className="text-sm font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+              Nota única (Mado &amp; Arch)
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {noteUpdatedAt && (
+              <span className="font-mono text-[11px] text-[var(--text-tertiary)] tabular-nums">
+                {formatDateTime(noteUpdatedAt)}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setNotePinned((p) => !p)}
+              aria-pressed={notePinned}
+              className={`pressable inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                notePinned
+                  ? 'bg-[#007AFF]/15 text-[#007AFF] dark:text-sky-300'
+                  : 'border border-[var(--glass-border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Pin className="h-3.5 w-3.5" />
+              {notePinned ? 'Fijada' : 'Fijar'}
+            </button>
+          </div>
+        </div>
+
+        <textarea
+          rows={2}
+          value={noteText}
+          onChange={(e) => setNoteText(e.target.value)}
+          placeholder="Escribe una nota rápida sincronizada con Mado Notch y Arch…"
+          className="input-field min-h-[68px] resize-y text-sm"
+        />
+
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs text-[var(--text-tertiary)]">
+            {noteSaved ? (
+              <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                Nota guardada
+              </span>
+            ) : (
+              'Se muestra en el feed de texto si está fijada'
+            )}
+          </span>
+          <button type="submit" disabled={noteSaving} className="btn-primary py-2 text-xs">
+            <Save className="h-3.5 w-3.5" />
+            {noteSaving ? 'Guardando…' : 'Guardar nota'}
+          </button>
+        </div>
+      </form>
 
       {/* Quick Add Form */}
       <form onSubmit={handleCreate} className="glass-card space-y-3 p-4 sm:p-5">

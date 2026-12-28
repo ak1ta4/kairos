@@ -242,12 +242,37 @@ export interface ControlStatusResponse {
     checked_at: string;
     state: 'online' | 'offline' | 'unknown';
   };
+  tintero?: {
+    online: boolean;
+    active?: boolean;
+    model?: string | null;
+    status?: string;
+    url?: string;
+    checked_at?: string;
+  };
   homelab: {
     available: boolean;
     snapshot_path: string;
     snapshot: HomelabSnapshot | null;
   };
   services?: HomelabServiceGroup[];
+}
+
+export type ContainerAction = 'restart' | 'stop' | 'start';
+export type TinteroAction = 'start' | 'stop';
+
+export interface ControlActionResponse {
+  ok: boolean;
+  message?: string;
+  output?: string;
+  action?: string;
+  target?: string;
+}
+
+export interface QuickNote {
+  text: string;
+  pinned?: boolean;
+  updated_at?: string | null;
 }
 
 export interface ControlAuditEntry {

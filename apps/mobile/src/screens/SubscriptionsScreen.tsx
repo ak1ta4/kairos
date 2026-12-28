@@ -17,6 +17,7 @@ import * as Haptics from 'expo-haptics';
 import Svg, { Circle, Defs, G, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../lib/api';
+import { cache } from '../lib/cache';
 import { useTheme } from '../theme';
 import {
   GlassButton,
@@ -208,6 +209,7 @@ export function SubscriptionsScreen({
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [offline, setOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [selectedDay, setSelectedDay] = useState<CalendarDayBucket | null>(null);
@@ -296,6 +298,22 @@ export function SubscriptionsScreen({
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError(null);
+    let hasCached = false;
+    if (!isRefresh) {
+      const [cachedCal, cachedSubs] = await Promise.all([
+        cache.getCalendar(targetMonth),
+        cache.getSubscriptions(),
+      ]);
+      if (cachedCal) {
+        setCalendar(cachedCal);
+        hasCached = true;
+      }
+      if (cachedSubs) {
+        setSubscriptions(cachedSubs);
+        hasCached = true;
+      }
+      if (hasCached) setLoading(false);
+    }
     try {
       const [cal, subs] = await Promise.all([
         api.getCalendar(targetMonth),
@@ -303,8 +321,14 @@ export function SubscriptionsScreen({
       ]);
       setCalendar(cal);
       setSubscriptions(subs);
+      setOffline(false);
+      cache.setCalendar(targetMonth, cal).catch(() => {});
+      cache.setSubscriptions(subs).catch(() => {});
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al cargar suscripciones');
+      setOffline(true);
+      if (!hasCached) {
+        setError(err instanceof Error ? err.message : 'Error al cargar suscripciones');
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -483,6 +507,26 @@ export function SubscriptionsScreen({
       >
         {/* 1. Top Total Block */}
         <View style={styles.topTotalBlock}>
+          {offline && (
+            <View
+              style={[
+                styles.offlineBadge,
+                {
+                  backgroundColor: theme.glassFillSubtle,
+                  borderColor: theme.glassBorder,
+                },
+              ]}
+            >
+              <Ionicons
+                name="cloud-offline-outline"
+                size={12}
+                color={theme.warning}
+              />
+              <Text style={[styles.offlineBadgeText, { color: theme.textSecondary }]}>
+                Offline · caché local
+              </Text>
+            </View>
+          )}
           <Text style={[styles.heroAmount, { color: theme.text }]}>
             {formatEurEs(heroAmount)}
           </Text>
@@ -1447,5 +1491,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 14,
     fontSize: 16,
+  },
+  offlineBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginBottom: 6,
+  },
+  offlineBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
 });

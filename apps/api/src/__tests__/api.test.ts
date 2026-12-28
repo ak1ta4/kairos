@@ -360,6 +360,112 @@ describe('Kairos API', () => {
       const audit = await jsonRequest(app, '/api/control/audit', { token: adminToken });
       assert.equal(audit.res.status, 200);
       assert.equal((audit.data as { entries: unknown[] }).entries.length, 1);
+
+      // Container actions: 403 for non-admin, 400 for invalid action
+      assert.equal(
+        (
+          await jsonRequest(app, '/api/control/containers/nginx/restart', {
+            method: 'POST',
+            token: userToken,
+          })
+        ).res.status,
+        403
+      );
+      assert.equal(
+        (
+          await jsonRequest(app, '/api/control/containers/nginx/destroy', {
+            method: 'POST',
+            token: adminToken,
+          })
+        ).res.status,
+        400
+      );
+
+      // Tintero: 403 for non-admin
+      assert.equal(
+        (await jsonRequest(app, '/api/control/tintero/status', { token: userToken })).res.status,
+        403
+      );
+      assert.equal(
+        (
+          await jsonRequest(app, '/api/control/tintero/start', {
+            method: 'POST',
+            token: userToken,
+          })
+        ).res.status,
+        403
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it('supports GET/PUT /api/note, pinned feed prepend, and ETag 304 on feed, reminders, and subscriptions', async () => {
+    const { app, db } = createApp({
+      dbPath: ':memory:',
+      seedAdmin: { username: 'admin', password: 'AdminPassword123!' },
+    });
+
+    try {
+      const login = await jsonRequest(app, '/api/auth/login', {
+        method: 'POST',
+        body: { username: 'admin', password: 'AdminPassword123!' },
+      });
+      const token = (login.data as { token: string }).token;
+
+      // Default empty note
+      const emptyNote = await jsonRequest(app, '/api/note', { token });
+      assert.equal(emptyNote.res.status, 200);
+      assert.equal((emptyNote.data as { text: string; pinned: boolean }).text, '');
+      assert.equal((emptyNote.data as { text: string; pinned: boolean }).pinned, true);
+
+      // Update note
+      const putNote = await jsonRequest(app, '/api/note', {
+        method: 'PUT',
+        token,
+        body: { text: 'Comprar café', pinned: true },
+      });
+      assert.equal(putNote.res.status, 200);
+      assert.equal((putNote.data as { text: string }).text, 'Comprar café');
+      assert.ok((putNote.data as { updated_at: string }).updated_at);
+
+      // Feed includes note and prepends it
+      const feed1 = await jsonRequest(app, '/api/feed/text', { token });
+      assert.equal(feed1.res.status, 200);
+      const feedData = feed1.data as { text: string; note: { text: string; pinned: boolean } };
+      assert.ok(feedData.text.startsWith('Comprar café'));
+      assert.equal(feedData.note.text, 'Comprar café');
+      const feedEtag = feed1.res.headers.get('etag');
+      assert.ok(feedEtag?.startsWith('W/"'));
+
+      // ETag 304 on /api/feed/text
+      const feed304 = await jsonRequest(app, '/api/feed/text', {
+        token,
+        headers: { 'If-None-Match': feedEtag! },
+      });
+      assert.equal(feed304.res.status, 304);
+
+      // ETag 304 on /api/reminders
+      const rem1 = await jsonRequest(app, '/api/reminders', { token });
+      assert.equal(rem1.res.status, 200);
+      const remEtag = rem1.res.headers.get('etag');
+      assert.ok(remEtag?.startsWith('W/"'));
+      const rem304 = await jsonRequest(app, '/api/reminders', {
+        token,
+        headers: { 'If-None-Match': remEtag! },
+      });
+      assert.equal(rem304.res.status, 304);
+
+      // ETag 304 on /api/subscriptions
+      const sub1 = await jsonRequest(app, '/api/subscriptions', { token });
+      assert.equal(sub1.res.status, 200);
+      const subEtag = sub1.res.headers.get('etag');
+      assert.ok(subEtag?.startsWith('W/"'));
+      const sub304 = await jsonRequest(app, '/api/subscriptions', {
+        token,
+        headers: { 'If-None-Match': subEtag! },
+      });
+      assert.equal(sub304.res.status, 304);
     } finally {
       db.close();
     }

@@ -127,6 +127,37 @@ export interface WolResponse {
   target?: string;
 }
 
+export interface QuickNote {
+  text: string;
+  pinned: boolean;
+  updated_at?: string | null;
+}
+
+export interface TinteroStatus {
+  online?: boolean;
+  running?: boolean;
+  active?: boolean;
+  model?: string | null;
+  active_model?: string | null;
+  url?: string;
+  port?: number;
+  checked_at?: string;
+}
+
+export type ControlStatusExtended = ControlStatusResponse & {
+  services?: unknown[];
+  tintero?: TinteroStatus | null;
+};
+
+export interface ControlActionResponse {
+  ok?: boolean;
+  status?: string;
+  message?: string;
+  output?: string;
+  container?: string;
+  action?: string;
+}
+
 export const api = {
   // Auth
   async me(): Promise<UserPublic> {
@@ -276,6 +307,35 @@ export const api = {
     });
   },
 
+  async getNote(): Promise<QuickNote> {
+    const data = await request<{ note?: QuickNote } | QuickNote>('/api/note');
+    const note =
+      data && typeof data === 'object' && 'note' in data && data.note
+        ? data.note
+        : (data as Partial<QuickNote>);
+    return {
+      text: typeof note?.text === 'string' ? note.text : '',
+      pinned: Boolean(note?.pinned),
+      updated_at: note?.updated_at ?? null,
+    };
+  },
+
+  async saveNote(text: string, pinned: boolean): Promise<QuickNote> {
+    const data = await request<{ note?: QuickNote } | QuickNote>('/api/note', {
+      method: 'PUT',
+      body: JSON.stringify({ text, pinned }),
+    });
+    const note =
+      data && typeof data === 'object' && 'note' in data && data.note
+        ? data.note
+        : (data as Partial<QuickNote>);
+    return {
+      text: typeof note?.text === 'string' ? note.text : text,
+      pinned: typeof note?.pinned === 'boolean' ? note.pinned : pinned,
+      updated_at: note?.updated_at ?? new Date().toISOString(),
+    };
+  },
+
   // AI Assistant
   async askAi(question: string): Promise<AiAskResponse> {
     return request<AiAskResponse>('/api/ai/ask', {
@@ -285,12 +345,28 @@ export const api = {
   },
 
   // Control (Admin only)
-  async getControlStatus(): Promise<ControlStatusResponse & { services?: unknown[] }> {
-    return request<ControlStatusResponse & { services?: unknown[] }>('/api/control/status');
+  async getControlStatus(): Promise<ControlStatusExtended> {
+    return request<ControlStatusExtended>('/api/control/status');
   },
 
   async sendWol(): Promise<WolResponse> {
     return request<WolResponse>('/api/control/wol', { method: 'POST' });
+  },
+
+  async controlContainer(
+    name: string,
+    action: 'restart' | 'stop' | 'start'
+  ): Promise<ControlActionResponse> {
+    return request<ControlActionResponse>(
+      `/api/control/containers/${encodeURIComponent(name)}/${action}`,
+      { method: 'POST' }
+    );
+  },
+
+  async controlTintero(action: 'start' | 'stop'): Promise<ControlActionResponse> {
+    return request<ControlActionResponse>(`/api/control/tintero/${action}`, {
+      method: 'POST',
+    });
   },
 
   async getControlAudit(): Promise<ControlAuditEntry[]> {

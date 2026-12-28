@@ -1,13 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Animated,
-  Easing,
   Pressable,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { StatusBar } from 'expo-status-bar';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
@@ -19,6 +22,10 @@ import { api, getStoredToken } from './src/lib/api';
 import { ThemeProvider, useTheme } from './src/theme';
 import { LiquidBackdrop } from './src/components/LiquidBackdrop';
 import { GlassIconButton } from './src/components/Glass';
+import {
+  LiquidTabBar,
+  type LiquidDockTab,
+} from './src/components/LiquidTabBar';
 import type { UserPublic } from './src/types';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { SubscriptionsScreen } from './src/screens/SubscriptionsScreen';
@@ -27,13 +34,10 @@ import { AiScreen } from './src/screens/AiScreen';
 import { ControlScreen } from './src/screens/ControlScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 
-type TabKey = 'subscriptions' | 'reminders' | 'control' | 'ai' | 'settings';
+type TabKey = 'control' | 'subscriptions' | 'reminders' | 'ai' | 'settings';
 
-interface DockTab {
-  key: 'subscriptions' | 'reminders' | 'control';
-  label: string;
-  icon: keyof typeof Ionicons.glyphMap;
-  activeIcon: keyof typeof Ionicons.glyphMap;
+function defaultTabForUser(u: UserPublic): TabKey {
+  return u.role === 'admin' ? 'control' : 'subscriptions';
 }
 
 function KairosShell() {
@@ -44,9 +48,11 @@ function KairosShell() {
   const [activeTab, setActiveTab] = useState<TabKey>('subscriptions');
   const [quickAddSignal, setQuickAddSignal] = useState(0);
 
-  // Silky-smooth 180ms tab transition (opacity 0.82 -> 1, translateY 6 -> 0)
-  const screenOpacity = useRef(new Animated.Value(1)).current;
-  const screenTranslateY = useRef(new Animated.Value(0)).current;
+  // Smooth 160ms Reanimated fade on tab content change
+  const screenOpacity = useSharedValue(1);
+  const screenAnimStyle = useAnimatedStyle(() => ({
+    opacity: screenOpacity.value,
+  }));
 
   useEffect(() => {
     let mounted = true;
@@ -55,7 +61,10 @@ function KairosShell() {
         const token = await getStoredToken();
         if (token) {
           const me = await api.getMe();
-          if (mounted) setUser(me);
+          if (mounted) {
+            setUser(me);
+            setActiveTab(defaultTabForUser(me));
+          }
         }
       } catch {
         // invalid or expired session -> show login
@@ -89,14 +98,24 @@ function KairosShell() {
         <LoginScreen
           onLoggedIn={(u) => {
             setUser(u);
-            setActiveTab('subscriptions');
+            setActiveTab(defaultTabForUser(u));
           }}
         />
       </View>
     );
   }
 
-  const dockTabs: DockTab[] = [
+  const dockTabs: LiquidDockTab[] = [
+    ...(user.role === 'admin'
+      ? [
+          {
+            key: 'control' as const,
+            label: 'Homelab',
+            icon: 'hardware-chip-outline' as const,
+            activeIcon: 'hardware-chip' as const,
+          },
+        ]
+      : []),
     {
       key: 'subscriptions',
       label: 'Pagos',
@@ -109,16 +128,6 @@ function KairosShell() {
       icon: 'checkmark-circle-outline',
       activeIcon: 'checkmark-circle',
     },
-    ...(user.role === 'admin'
-      ? [
-          {
-            key: 'control' as const,
-            label: 'Homelab',
-            icon: 'hardware-chip-outline' as const,
-            activeIcon: 'hardware-chip' as const,
-          },
-        ]
-      : []),
   ];
 
   const currentTab: TabKey =
@@ -126,24 +135,12 @@ function KairosShell() {
 
   const selectTab = (tab: TabKey) => {
     if (tab === currentTab) return;
-    Haptics.selectionAsync().catch(() => {});
-    screenOpacity.setValue(0.82);
-    screenTranslateY.setValue(6);
+    screenOpacity.value = 0.72;
     setActiveTab(tab);
-    Animated.parallel([
-      Animated.timing(screenOpacity, {
-        toValue: 1,
-        duration: 180,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(screenTranslateY, {
-        toValue: 0,
-        duration: 180,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]).start();
+    screenOpacity.value = withTiming(1, {
+      duration: 160,
+      easing: Easing.out(Easing.cubic),
+    });
   };
 
   const handleQuickAdd = () => {
@@ -162,18 +159,20 @@ function KairosShell() {
       <LiquidBackdrop />
       <StatusBar style={theme.isDark ? 'light' : 'dark'} />
 
-      {/* Main Screen Area with smooth 180ms transition */}
+      {/* Main Screen Area with smooth 160ms Reanimated fade */}
       <Animated.View
         style={[
           styles.screenContainer,
           {
             paddingTop: topChromeHeight,
             paddingBottom: currentTab === 'ai' ? bottomChromeHeight : 0,
-            opacity: screenOpacity,
-            transform: [{ translateY: screenTranslateY }],
           },
+          screenAnimStyle,
         ]}
       >
+        {currentTab === 'control' && user.role === 'admin' && (
+          <ControlScreen bottomInset={bottomChromeHeight} />
+        )}
         {currentTab === 'subscriptions' && (
           <SubscriptionsScreen
             quickAddSignal={quickAddSignal}
@@ -185,9 +184,6 @@ function KairosShell() {
             quickAddSignal={quickAddSignal}
             bottomInset={bottomChromeHeight}
           />
-        )}
-        {currentTab === 'control' && user.role === 'admin' && (
-          <ControlScreen bottomInset={bottomChromeHeight} />
         )}
         {currentTab === 'ai' && <AiScreen user={user} />}
         {currentTab === 'settings' && (
@@ -211,7 +207,9 @@ function KairosShell() {
           icon={currentTab === 'settings' ? 'chevron-back' : 'settings-outline'}
           active={currentTab === 'settings'}
           onPress={() =>
-            selectTab(currentTab === 'settings' ? 'subscriptions' : 'settings')
+            selectTab(
+              currentTab === 'settings' ? defaultTabForUser(user) : 'settings'
+            )
           }
           accessibilityLabel="Ajustes"
         />
@@ -260,80 +258,15 @@ function KairosShell() {
         </View>
       </View>
 
-      {/* Floating Bottom Tab Bar + Detached Circular IA Button */}
-      <View
-        pointerEvents="box-none"
-        style={[styles.bottomBarWrap, { bottom: Math.max(insets.bottom, 8) + 8 }]}
-      >
-        <View
-          style={[
-            styles.dockPill,
-            {
-              backgroundColor: theme.glassFillStrong,
-              borderColor: theme.glassBorder,
-              shadowColor: theme.shadowColor,
-              shadowOpacity: theme.isDark ? 0.42 : 0.1,
-            },
-          ]}
-        >
-          {dockTabs.map((tab) => {
-            const isActive = currentTab === tab.key;
-            return (
-              <Pressable
-                key={tab.key}
-                onPress={() => selectTab(tab.key)}
-                style={({ pressed }) => [
-                  styles.dockItem,
-                  isActive && { backgroundColor: theme.accentSoft },
-                  pressed && !isActive && { opacity: 0.72 },
-                ]}
-              >
-                <Ionicons
-                  name={isActive ? tab.activeIcon : tab.icon}
-                  size={20}
-                  color={isActive ? theme.text : theme.textSecondary}
-                />
-                <Text
-                  style={[
-                    styles.dockLabel,
-                    {
-                      color: isActive ? theme.text : theme.textSecondary,
-                      fontWeight: isActive ? '700' : '600',
-                    },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {tab.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <Pressable
-          onPress={() => selectTab('ai')}
-          accessibilityLabel="Asistente IA"
-          style={({ pressed }) => [
-            styles.aiOrb,
-            {
-              backgroundColor:
-                currentTab === 'ai' ? theme.accent : theme.glassFillStrong,
-              borderColor:
-                currentTab === 'ai' ? theme.accent : theme.glassBorder,
-              shadowColor: theme.shadowColor,
-              shadowOpacity: theme.isDark ? 0.42 : 0.1,
-              transform: [{ scale: pressed ? 0.94 : 1 }],
-              opacity: pressed ? 0.88 : 1,
-            },
-          ]}
-        >
-          <Ionicons
-            name={currentTab === 'ai' ? 'sparkles' : 'sparkles-outline'}
-            size={22}
-            color={currentTab === 'ai' ? theme.accentText : theme.text}
-          />
-        </Pressable>
-      </View>
+      {/* Liquid Glass Sliding Droplet Bottom Tab Bar + Detached Circular IA Button */}
+      <LiquidTabBar
+        tabs={dockTabs}
+        activeTab={currentTab}
+        onSelectTab={(key) => selectTab(key)}
+        onSelectAi={() => selectTab('ai')}
+        aiActive={currentTab === 'ai'}
+        bottomOffset={Math.max(insets.bottom, 8) + 8}
+      />
     </View>
   );
 }
@@ -389,53 +322,5 @@ const styles = StyleSheet.create({
   capsuleDivider: {
     width: 1,
     height: 20,
-  },
-  bottomBarWrap: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    zIndex: 20,
-  },
-  dockPill: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 62,
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 6,
-    gap: 4,
-    overflow: 'hidden',
-    shadowOffset: { width: 0, height: 12 },
-    shadowRadius: 24,
-    elevation: 10,
-  },
-  dockItem: {
-    flex: 1,
-    height: 50,
-    borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 8,
-    gap: 2,
-  },
-  dockLabel: {
-    fontSize: 11,
-    letterSpacing: -0.1,
-  },
-  aiOrb: {
-    width: 62,
-    height: 62,
-    borderRadius: 31,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-    shadowOffset: { width: 0, height: 12 },
-    shadowRadius: 24,
-    elevation: 10,
   },
 });

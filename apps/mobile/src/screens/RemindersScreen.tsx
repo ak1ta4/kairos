@@ -12,10 +12,11 @@ import {
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../lib/api';
+import { cache } from '../lib/cache';
 import { scheduleLocalNotifications } from '../lib/notifications';
 import { useTheme } from '../theme';
 import { GlassButton, GlassCard } from '../components/Glass';
-import type { FeedResponse, Reminder } from '../types';
+import type { FeedResponse, QuickNote, Reminder } from '../types';
 
 interface RemindersScreenProps {
   quickAddSignal?: number;
@@ -29,6 +30,11 @@ export function RemindersScreen({
   const { theme } = useTheme();
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [feed, setFeed] = useState<FeedResponse | null>(null);
+  const [noteText, setNoteText] = useState('');
+  const [savedNoteText, setSavedNoteText] = useState('');
+  const [noteSaving, setNoteSaving] = useState(false);
+  const [noteFeedback, setNoteFeedback] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [newText, setNewText] = useState('');
@@ -48,18 +54,70 @@ export function RemindersScreen({
   const loadData = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
+    if (!isRefresh) {
+      const [cachedRem, cachedFeed, cachedNote] = await Promise.all([
+        cache.getReminders(),
+        cache.getFeed(),
+        cache.getNote(),
+      ]);
+      if (cachedRem) {
+        setReminders(cachedRem);
+        setLoading(false);
+      }
+      if (cachedFeed) setFeed(cachedFeed);
+      if (cachedNote) {
+        setNoteText(cachedNote.text ?? '');
+        setSavedNoteText(cachedNote.text ?? '');
+      }
+    }
     try {
-      const [remList, feedData] = await Promise.all([
+      const [remList, feedData, noteData] = await Promise.all([
         api.getReminders(),
         api.getFeed().catch(() => null),
+        api.getNote().catch(() => null),
       ]);
       setReminders(remList);
       setFeed(feedData);
+      if (noteData) {
+        setNoteText(noteData.text ?? '');
+        setSavedNoteText(noteData.text ?? '');
+        cache.setNote(noteData).catch(() => {});
+      }
+      setOffline(false);
+      cache.setReminders(remList).catch(() => {});
+      if (feedData) cache.setFeed(feedData).catch(() => {});
+    } catch {
+      setOffline(true);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
+
+  async function handleSaveNote() {
+    if (noteSaving) return;
+    setNoteSaving(true);
+    setNoteFeedback(null);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    try {
+      const saved: QuickNote = await api.saveNote(noteText);
+      const next = saved.text ?? noteText;
+      setNoteText(next);
+      setSavedNoteText(next);
+      cache.setNote(saved).catch(() => {});
+      setNoteFeedback('Nota guardada');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      api.getFeed().then((f) => {
+        setFeed(f);
+        cache.setFeed(f).catch(() => {});
+      }).catch(() => {});
+    } catch {
+      setNoteFeedback('No se pudo guardar (sin conexión)');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+    } finally {
+      setNoteSaving(false);
+    }
+  }
 
   useEffect(() => {
     loadData();
@@ -145,7 +203,29 @@ export function RemindersScreen({
         />
       }
     >
-      <Text style={[styles.largeTitle, { color: theme.text }]}>Avisos</Text>
+      <View style={styles.titleRow}>
+        <Text style={[styles.largeTitle, { color: theme.text }]}>Avisos</Text>
+        {offline && (
+          <View
+            style={[
+              styles.offlineBadge,
+              {
+                backgroundColor: theme.glassFillSubtle,
+                borderColor: theme.glassBorder,
+              },
+            ]}
+          >
+            <Ionicons
+              name="cloud-offline-outline"
+              size={12}
+              color={theme.warning}
+            />
+            <Text style={[styles.offlineBadgeText, { color: theme.textSecondary }]}>
+              Offline · caché local
+            </Text>
+          </View>
+        )}
+      </View>
 
       {/* Live Mado Feed Pill */}
       <GlassCard radius={22} contentStyle={styles.feedCard}>
@@ -161,6 +241,56 @@ export function RemindersScreen({
         >
           {feed?.text?.trim() || 'Sin elementos activos en el feed.'}
         </Text>
+      </GlassCard>
+
+      {/* Quick Note (Mado & Arch) */}
+      <GlassCard radius={22} contentStyle={styles.noteCard}>
+        <View style={styles.noteHeader}>
+          <View style={styles.noteTitleRow}>
+            <Ionicons
+              name="document-text-outline"
+              size={15}
+              color={theme.textSecondary}
+            />
+            <Text style={[styles.feedTitle, { color: theme.textSecondary }]}>
+              Nota única (Mado & Arch)
+            </Text>
+          </View>
+          {noteFeedback ? (
+            <Text style={[styles.noteFeedback, { color: theme.textTertiary }]}>
+              {noteFeedback}
+            </Text>
+          ) : null}
+        </View>
+        <TextInput
+          value={noteText}
+          onChangeText={(t) => {
+            setNoteText(t);
+            if (noteFeedback) setNoteFeedback(null);
+          }}
+          placeholder="Escribe una nota rápida compartida..."
+          placeholderTextColor={theme.textTertiary}
+          multiline
+          textAlignVertical="top"
+          style={[
+            styles.noteInput,
+            {
+              color: theme.text,
+              backgroundColor: theme.inputFill,
+              borderColor: theme.glassBorderSubtle,
+            },
+          ]}
+        />
+        <View style={styles.noteFooter}>
+          <GlassButton
+            label={noteSaving ? 'Guardando...' : 'Guardar nota'}
+            icon="checkmark"
+            variant="primary"
+            compact
+            disabled={noteSaving || noteText === savedNoteText}
+            onPress={handleSaveNote}
+          />
+        </View>
       </GlassCard>
 
       {/* Quick-add Bar */}
@@ -286,11 +416,62 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     gap: 14,
   },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  offlineBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  offlineBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
   largeTitle: {
     fontSize: 34,
     fontWeight: '700',
     letterSpacing: -0.7,
     marginBottom: 2,
+  },
+  noteCard: {
+    padding: 14,
+    gap: 10,
+  },
+  noteHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  noteTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  noteFeedback: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  noteInput: {
+    minHeight: 72,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  noteFooter: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
   },
   feedCard: {
     padding: 14,

@@ -2,13 +2,17 @@ import * as SecureStore from 'expo-secure-store';
 import type {
   AiAskResponse,
   BillingCycle,
+  ContainerAction,
+  ControlActionResponse,
   ControlAuditEntry,
   ControlStatusResponse,
   FeedResponse,
+  QuickNote,
   Reminder,
   Subscription,
   SubscriptionCalendarResponse,
   SubscriptionSummaryResponse,
+  TinteroAction,
   UserPublic,
 } from '../types';
 
@@ -285,5 +289,49 @@ export const api = {
       { entries?: ControlAuditEntry[]; items?: ControlAuditEntry[] } | ControlAuditEntry[]
     >('/api/control/audit');
     return Array.isArray(data) ? data : data.entries ?? data.items ?? [];
+  },
+
+  async controlContainer(
+    name: string,
+    action: ContainerAction
+  ): Promise<ControlActionResponse> {
+    return request<ControlActionResponse>(
+      `/api/control/containers/${encodeURIComponent(name)}/${encodeURIComponent(action)}`,
+      { method: 'POST' }
+    );
+  },
+
+  async controlTintero(action: TinteroAction): Promise<ControlActionResponse> {
+    return request<ControlActionResponse>(
+      `/api/control/tintero/${encodeURIComponent(action)}`,
+      { method: 'POST' }
+    );
+  },
+
+  async getNote(): Promise<QuickNote> {
+    const data = await request<{ note?: QuickNote } & Partial<QuickNote>>('/api/note');
+    if (data.note) return data.note;
+    return {
+      text: data.text ?? '',
+      pinned: data.pinned,
+      updated_at: data.updated_at ?? null,
+    };
+  },
+
+  async saveNote(text: string, pinned?: boolean): Promise<QuickNote> {
+    const body: { text: string; pinned?: boolean } = { text };
+    if (typeof pinned === 'boolean') {
+      body.pinned = pinned;
+    }
+    const data = await request<{ note?: QuickNote } & Partial<QuickNote>>('/api/note', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+    if (data.note) return data.note;
+    return {
+      text: data.text ?? text,
+      pinned: data.pinned ?? pinned,
+      updated_at: data.updated_at ?? new Date().toISOString(),
+    };
   },
 };

@@ -7,7 +7,7 @@ import { createDatabase, seedInitialAdmin } from './db.js';
 import { createAiRoutes, type AiConfig } from './routes/ai.js';
 import { createAuthRoutes } from './routes/auth.js';
 import { createControlRoutes, type ControlConfig } from './routes/control.js';
-import { createFeedRoutes, createRemindersRoutes } from './routes/reminders.js';
+import { createFeedRoutes, createNoteRoutes, createRemindersRoutes } from './routes/reminders.js';
 import { createSubscriptionsRoutes } from './routes/subscriptions.js';
 import { createTokensRoutes } from './routes/tokens.js';
 import { createUsersRoutes } from './routes/users.js';
@@ -62,6 +62,7 @@ export function createApp(options: CreateAppOptions = {}): {
   app.route('/api/users', createUsersRoutes(db));
   app.route('/api/tokens', createTokensRoutes(db));
   app.route('/api/reminders', createRemindersRoutes(db));
+  app.route('/api/note', createNoteRoutes(db));
   app.route('/api/feed', createFeedRoutes(db));
   app.route('/api/subscriptions', createSubscriptionsRoutes(db));
   app.route('/api/ai', createAiRoutes(db, options.ai));

@@ -22,6 +22,7 @@ import {
 } from '@kairos/shared';
 import { requireAuth, type AppEnv } from '../auth.js';
 import { toSubscription } from '../db.js';
+import { jsonWithEtag } from '../etag.js';
 
 function currentMonthYm(now = new Date()): string {
   const y = now.getUTCFullYear();
@@ -185,7 +186,7 @@ export function createSubscriptionsRoutes(db: DatabaseSync): Hono<AppEnv> {
     }
     sql += ' ORDER BY next_charge_date ASC, name ASC';
     const rows = db.prepare(sql).all(...params) as Record<string, unknown>[];
-    return c.json({ subscriptions: rows.map(toSubscription) });
+    return jsonWithEtag(c, { subscriptions: rows.map(toSubscription) });
   });
 
   app.get('/calendar', (c) => {

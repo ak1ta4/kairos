@@ -14,12 +14,15 @@ import * as Haptics from 'expo-haptics';
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../lib/api';
+import { cache } from '../lib/cache';
 import { useTheme } from '../theme';
-import { GlassButton, GlassCard } from '../components/Glass';
+import { GlassButton, GlassCard, GlassSheetModal } from '../components/Glass';
 import type {
+  ContainerAction,
   ControlAuditEntry,
   ControlStatusResponse,
   HomelabContainer,
+  TinteroAction,
 } from '../types';
 
 interface ControlScreenProps {
@@ -238,16 +241,36 @@ export function ControlScreen({ bottomInset = 96 }: ControlScreenProps) {
   const [audit, setAudit] = useState<ControlAuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [offline, setOffline] = useState(false);
   const [waking, setWaking] = useState(false);
   const [wolMsg, setWolMsg] = useState<string | null>(null);
+  const [tinteroBusy, setTinteroBusy] = useState(false);
+  const [tinteroMsg, setTinteroMsg] = useState<string | null>(null);
 
-  // Container search & filter
+  // Container search & filter + action sheet
   const [containerQuery, setContainerQuery] = useState('');
   const [containerFilter, setContainerFilter] = useState<ContainerFilter>('all');
+  const [selectedContainer, setSelectedContainer] = useState<HomelabContainer | null>(null);
+  const [pendingAction, setPendingAction] = useState<ContainerAction | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionResult, setActionResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   const loadData = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
+    if (!isRefresh) {
+      const [cachedStatus, cachedAudit] = await Promise.all([
+        cache.getControlStatus(),
+        cache.getControlAudit(),
+      ]);
+      if (cachedStatus) {
+        setStatus(cachedStatus);
+        setLoading(false);
+      }
+      if (cachedAudit) {
+        setAudit(cachedAudit);
+      }
+    }
     try {
       const [st, aud] = await Promise.all([
         api.getControlStatus(),
@@ -255,6 +278,11 @@ export function ControlScreen({ bottomInset = 96 }: ControlScreenProps) {
       ]);
       setStatus(st);
       setAudit(aud);
+      setOffline(false);
+      cache.setControlStatus(st).catch(() => {});
+      cache.setControlAudit(aud).catch(() => {});
+    } catch {
+      setOffline(true);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -283,9 +311,79 @@ export function ControlScreen({ bottomInset = 96 }: ControlScreenProps) {
     }
   }
 
+  async function handleTintero(action: TinteroAction) {
+    if (tinteroBusy) return;
+    setTinteroBusy(true);
+    setTinteroMsg(null);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    try {
+      const res = await api.controlTintero(action);
+      setTinteroMsg(
+        res.message ||
+          (action === 'start'
+            ? 'Motor Tintero iniciado.'
+            : 'Motor Tintero detenido.')
+      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      await loadData(true);
+    } catch (err) {
+      setTinteroMsg(
+        err instanceof Error ? err.message : 'Error al controlar Tintero.'
+      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+    } finally {
+      setTinteroBusy(false);
+    }
+  }
+
+  function openContainerSheet(c: HomelabContainer) {
+    Haptics.selectionAsync().catch(() => {});
+    setSelectedContainer(c);
+    setPendingAction(null);
+    setActionResult(null);
+  }
+
+  function closeContainerSheet() {
+    setSelectedContainer(null);
+    setPendingAction(null);
+    setActionResult(null);
+  }
+
+  async function executeContainerAction(action: ContainerAction) {
+    if (!selectedContainer || actionBusy) return;
+    setActionBusy(true);
+    setActionResult(null);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    try {
+      const res = await api.controlContainer(selectedContainer.nombre, action);
+      setActionResult({
+        ok: true,
+        text:
+          res.message ||
+          res.output ||
+          `Acción "${action}" completada en ${selectedContainer.nombre}.`,
+      });
+      setPendingAction(null);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      loadData(true).catch(() => {});
+    } catch (err) {
+      setActionResult({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Error ejecutando acción.',
+      });
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
   const snap = status?.homelab.snapshot ?? null;
   const homelabUp = Boolean(status?.homelab.available && snap);
   const pcOnline = Boolean(status?.pc.online);
+  const tinteroOnline = Boolean(
+    status?.tintero?.online ?? status?.tintero?.active
+  );
+  const tinteroModel = status?.tintero?.model || null;
 
   // Derived metrics
   const load1m = snap?.host?.load_avg?.[0] ?? 0;
@@ -358,7 +456,29 @@ export function ControlScreen({ bottomInset = 96 }: ControlScreenProps) {
       >
         {/* Header */}
         <View style={styles.headerBlock}>
-          <Text style={[styles.largeTitle, { color: theme.text }]}>Homelab</Text>
+          <View style={styles.headerTitleRow}>
+            <Text style={[styles.largeTitle, { color: theme.text }]}>Homelab</Text>
+            {offline && (
+              <View
+                style={[
+                  styles.offlineBadge,
+                  {
+                    backgroundColor: theme.glassFillSubtle,
+                    borderColor: theme.glassBorder,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="cloud-offline-outline"
+                  size={12}
+                  color={theme.warning}
+                />
+                <Text style={[styles.offlineBadgeText, { color: theme.textSecondary }]}>
+                  Offline · caché local
+                </Text>
+              </View>
+            )}
+          </View>
           <Text style={[styles.subMono, { color: theme.textTertiary }]}>
             {snap?.generado_utc
               ? `snapshot · ${snap.generado_utc.slice(11, 16)} UTC`
@@ -437,36 +557,86 @@ export function ControlScreen({ bottomInset = 96 }: ControlScreenProps) {
               </View>
             </GlassCard>
 
-            {/* PC Principal (Arch) WoL Card */}
-            <GlassCard radius={20} contentStyle={styles.wolCard}>
-              <View style={styles.wolLeft}>
-                <View style={styles.wolTitleRow}>
-                  <View
-                    style={[
-                      styles.statusDot,
-                      {
-                        backgroundColor: pcOnline
-                          ? theme.success
-                          : theme.textTertiary,
-                      },
-                    ]}
-                  />
-                  <Text style={[styles.wolTitle, { color: theme.text }]}>
-                    PC Principal (Arch)
+            {/* PC Principal (Arch) + Motor Tintero (:8085) Card */}
+            <GlassCard radius={20} contentStyle={styles.remoteCard}>
+              <View style={styles.remoteRow}>
+                <View style={styles.wolLeft}>
+                  <View style={styles.wolTitleRow}>
+                    <View
+                      style={[
+                        styles.statusDot,
+                        {
+                          backgroundColor: pcOnline
+                            ? theme.success
+                            : theme.textTertiary,
+                        },
+                      ]}
+                    />
+                    <Text style={[styles.wolTitle, { color: theme.text }]}>
+                      PC Principal (Arch)
+                    </Text>
+                  </View>
+                  <Text style={[styles.wolSub, { color: theme.textSecondary }]}>
+                    {pcOnline ? 'Online' : 'Offline'} · {status?.pc.host || 'LAN'}
                   </Text>
                 </View>
-                <Text style={[styles.wolSub, { color: theme.textSecondary }]}>
-                  {pcOnline ? 'Online' : 'Offline'} · {status?.pc.host || 'LAN'}
-                </Text>
+                <GlassButton
+                  label={waking ? 'Enviando...' : 'Encender PC (WoL)'}
+                  icon="power"
+                  variant="primary"
+                  compact
+                  disabled={waking}
+                  onPress={handleWake}
+                />
               </View>
-              <GlassButton
-                label={waking ? 'Enviando...' : 'Encender PC'}
-                icon="power"
-                variant="primary"
-                compact
-                disabled={waking}
-                onPress={handleWake}
+
+              <View
+                style={[
+                  styles.remoteDivider,
+                  { backgroundColor: theme.separator },
+                ]}
               />
+
+              <View style={styles.remoteRow}>
+                <View style={styles.wolLeft}>
+                  <View style={styles.wolTitleRow}>
+                    <View
+                      style={[
+                        styles.statusDot,
+                        {
+                          backgroundColor: tinteroOnline
+                            ? theme.success
+                            : theme.textTertiary,
+                        },
+                      ]}
+                    />
+                    <Text style={[styles.wolTitle, { color: theme.text }]}>
+                      Motor Tintero (:8085)
+                    </Text>
+                  </View>
+                  <Text
+                    style={[styles.wolSub, { color: theme.textSecondary }]}
+                    numberOfLines={1}
+                  >
+                    {tinteroOnline ? 'Activo' : 'Apagado'}
+                    {tinteroModel ? ` · ${tinteroModel}` : ''}
+                  </Text>
+                </View>
+                <GlassButton
+                  label={
+                    tinteroBusy
+                      ? 'Procesando...'
+                      : tinteroOnline
+                        ? 'Parar Tintero'
+                        : 'Encender Tintero'
+                  }
+                  icon={tinteroOnline ? 'stop-circle-outline' : 'play-circle-outline'}
+                  variant={tinteroOnline ? 'danger' : 'success'}
+                  compact
+                  disabled={tinteroBusy}
+                  onPress={() => handleTintero(tinteroOnline ? 'stop' : 'start')}
+                />
+              </View>
             </GlassCard>
 
             {wolMsg ? (
@@ -474,6 +644,15 @@ export function ControlScreen({ bottomInset = 96 }: ControlScreenProps) {
                 <Ionicons name="radio-outline" size={16} color={theme.text} />
                 <Text style={[styles.noticeText, { color: theme.text }]}>
                   {wolMsg}
+                </Text>
+              </GlassCard>
+            ) : null}
+
+            {tinteroMsg ? (
+              <GlassCard radius={16} contentStyle={styles.noticeCard}>
+                <Ionicons name="hardware-chip-outline" size={16} color={theme.text} />
+                <Text style={[styles.noticeText, { color: theme.text }]}>
+                  {tinteroMsg}
                 </Text>
               </GlassCard>
             ) : null}
@@ -754,77 +933,113 @@ export function ControlScreen({ bottomInset = 96 }: ControlScreenProps) {
                   Sin contenedores que coincidan.
                 </Text>
               ) : (
-                <ScrollView
-                  style={styles.containerScroll}
-                  nestedScrollEnabled
-                  showsVerticalScrollIndicator={false}
-                >
-                  {filteredContainers.map((c, idx) => {
+                <View style={styles.containerList}>
+                  {filteredContainers.map((c) => {
                     const issue = isContainerIssue(c);
+                    const statusLabel = (c.estado || (issue ? 'issue' : 'running')).toLowerCase();
+                    const cpuText =
+                      c.cpu !== undefined && c.cpu !== ''
+                        ? `CPU ${c.cpu}`
+                        : null;
+                    const memText = c.mem ? `RAM ${c.mem}` : null;
+                    const uptimeText = c.detalle ? c.detalle : null;
                     return (
-                      <View
+                      <Pressable
                         key={c.nombre}
-                        style={[
-                          styles.containerRow,
-                          idx < filteredContainers.length - 1 && {
-                            borderBottomWidth: StyleSheet.hairlineWidth,
-                            borderBottomColor: theme.separator,
+                        onPress={() => openContainerSheet(c)}
+                        style={({ pressed }) => [
+                          styles.containerCard,
+                          {
+                            backgroundColor: theme.glassFillSubtle,
+                            borderColor: theme.glassBorderSubtle,
+                            opacity: pressed ? 0.78 : 1,
+                            transform: [{ scale: pressed ? 0.99 : 1 }],
                           },
                         ]}
                       >
-                        <View
-                          style={[
-                            styles.statusDot,
-                            {
-                              backgroundColor: issue
-                                ? theme.danger
-                                : theme.success,
-                            },
-                          ]}
-                        />
-                        <View style={styles.containerMain}>
+                        {/* Top Row: dot + 15px bold name + status pill + chevron */}
+                        <View style={styles.containerTopRow}>
+                          <View
+                            style={[
+                              styles.statusDotLg,
+                              {
+                                backgroundColor: issue ? theme.danger : '#0aac23',
+                              },
+                            ]}
+                          />
                           <Text
                             style={[styles.containerName, { color: theme.text }]}
                             numberOfLines={1}
                           >
                             {c.nombre}
                           </Text>
-                          <Text
+                          <View
                             style={[
-                              styles.containerDetail,
-                              { color: theme.textTertiary },
+                              styles.statusPill,
+                              {
+                                backgroundColor: issue
+                                  ? 'rgba(220, 60, 61, 0.16)'
+                                  : 'rgba(10, 172, 35, 0.16)',
+                              },
                             ]}
-                            numberOfLines={1}
                           >
-                            {c.detalle || c.estado}
-                          </Text>
-                        </View>
-                        <View style={styles.containerStats}>
-                          {c.cpu !== undefined && (
                             <Text
                               style={[
-                                styles.containerMono,
+                                styles.statusPillText,
+                                { color: issue ? theme.danger : '#0aac23' },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {statusLabel}
+                            </Text>
+                          </View>
+                          <Ionicons
+                            name="chevron-forward"
+                            size={16}
+                            color={theme.textTertiary}
+                          />
+                        </View>
+
+                        {/* Bottom Row: well-spaced 13px tabular-nums stats */}
+                        <View style={styles.containerBottomRow}>
+                          {cpuText && (
+                            <Text
+                              style={[
+                                styles.containerStatText,
                                 { color: theme.textSecondary },
                               ]}
+                              numberOfLines={1}
                             >
-                              {c.cpu}
+                              {cpuText}
                             </Text>
                           )}
-                          {c.mem ? (
+                          {memText && (
                             <Text
                               style={[
-                                styles.containerMonoSub,
+                                styles.containerStatText,
+                                { color: theme.textSecondary },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {memText}
+                            </Text>
+                          )}
+                          {uptimeText && (
+                            <Text
+                              style={[
+                                styles.containerStatUptime,
                                 { color: theme.textTertiary },
                               ]}
+                              numberOfLines={1}
                             >
-                              {c.mem}
+                              {uptimeText}
                             </Text>
-                          ) : null}
+                          )}
                         </View>
-                      </View>
+                      </Pressable>
                     );
                   })}
-                </ScrollView>
+                </View>
               )}
             </GlassCard>
 
@@ -1002,6 +1217,189 @@ export function ControlScreen({ bottomInset = 96 }: ControlScreenProps) {
           </>
         )}
       </ScrollView>
+
+      {/* Container Detail & Action Sheet */}
+      <GlassSheetModal
+        visible={Boolean(selectedContainer)}
+        onClose={closeContainerSheet}
+        title={selectedContainer?.nombre ?? 'Contenedor'}
+        subtitle={
+          selectedContainer
+            ? `${selectedContainer.estado}${selectedContainer.detalle ? ` · ${selectedContainer.detalle}` : ''}`
+            : undefined
+        }
+      >
+        {selectedContainer && (
+          <>
+            <View
+              style={[
+                styles.sheetInfoGrid,
+                {
+                  backgroundColor: theme.glassFillSubtle,
+                  borderColor: theme.glassBorderSubtle,
+                },
+              ]}
+            >
+              <View style={styles.sheetInfoRow}>
+                <Text style={[styles.sheetInfoLabel, { color: theme.textTertiary }]}>
+                  Estado
+                </Text>
+                <Text
+                  style={[
+                    styles.sheetInfoVal,
+                    {
+                      color: isContainerIssue(selectedContainer)
+                        ? theme.danger
+                        : '#0aac23',
+                    },
+                  ]}
+                >
+                  {selectedContainer.estado}
+                </Text>
+              </View>
+              <View style={styles.sheetInfoRow}>
+                <Text style={[styles.sheetInfoLabel, { color: theme.textTertiary }]}>
+                  CPU
+                </Text>
+                <Text style={[styles.sheetInfoVal, { color: theme.text }]}>
+                  {selectedContainer.cpu !== undefined && selectedContainer.cpu !== ''
+                    ? String(selectedContainer.cpu)
+                    : '—'}
+                </Text>
+              </View>
+              <View style={styles.sheetInfoRow}>
+                <Text style={[styles.sheetInfoLabel, { color: theme.textTertiary }]}>
+                  RAM
+                </Text>
+                <Text style={[styles.sheetInfoVal, { color: theme.text }]}>
+                  {selectedContainer.mem || '—'}
+                </Text>
+              </View>
+              <View style={styles.sheetInfoRow}>
+                <Text style={[styles.sheetInfoLabel, { color: theme.textTertiary }]}>
+                  Uptime / Detalle
+                </Text>
+                <Text
+                  style={[styles.sheetInfoVal, { color: theme.text }]}
+                  numberOfLines={2}
+                >
+                  {selectedContainer.detalle || '—'}
+                </Text>
+              </View>
+            </View>
+
+            {pendingAction ? (
+              <View
+                style={[
+                  styles.confirmBox,
+                  {
+                    backgroundColor: theme.glassFillSubtle,
+                    borderColor: theme.glassBorder,
+                  },
+                ]}
+              >
+                <Text style={[styles.confirmText, { color: theme.text }]}>
+                  ¿Confirmar{' '}
+                  {pendingAction === 'restart'
+                    ? 'reiniciar'
+                    : pendingAction === 'stop'
+                      ? 'parar'
+                      : 'arrancar'}{' '}
+                  {selectedContainer.nombre}?
+                </Text>
+                <View style={styles.confirmRow}>
+                  <GlassButton
+                    label="Cancelar"
+                    variant="glass"
+                    compact
+                    disabled={actionBusy}
+                    onPress={() => setPendingAction(null)}
+                    style={{ flex: 1 }}
+                  />
+                  <GlassButton
+                    label={actionBusy ? 'Ejecutando...' : 'Confirmar'}
+                    variant={
+                      pendingAction === 'stop'
+                        ? 'danger'
+                        : pendingAction === 'start'
+                          ? 'success'
+                          : 'primary'
+                    }
+                    compact
+                    disabled={actionBusy}
+                    onPress={() => executeContainerAction(pendingAction)}
+                    style={{ flex: 1 }}
+                  />
+                </View>
+              </View>
+            ) : (
+              <View style={styles.sheetActionRow}>
+                <GlassButton
+                  label="Reiniciar"
+                  icon="refresh"
+                  variant="primary"
+                  compact
+                  disabled={actionBusy}
+                  onPress={() => {
+                    setActionResult(null);
+                    setPendingAction('restart');
+                  }}
+                  style={{ flex: 1 }}
+                />
+                <GlassButton
+                  label="Parar"
+                  icon="stop"
+                  variant="danger"
+                  compact
+                  disabled={actionBusy}
+                  onPress={() => {
+                    setActionResult(null);
+                    setPendingAction('stop');
+                  }}
+                  style={{ flex: 1 }}
+                />
+                <GlassButton
+                  label="Arrancar"
+                  icon="play"
+                  variant="success"
+                  compact
+                  disabled={actionBusy}
+                  onPress={() => {
+                    setActionResult(null);
+                    setPendingAction('start');
+                  }}
+                  style={{ flex: 1 }}
+                />
+              </View>
+            )}
+
+            {actionResult && (
+              <View
+                style={[
+                  styles.resultBox,
+                  {
+                    backgroundColor: actionResult.ok
+                      ? 'rgba(10, 172, 35, 0.14)'
+                      : 'rgba(220, 60, 61, 0.14)',
+                    borderColor: actionResult.ok
+                      ? 'rgba(10, 172, 35, 0.35)'
+                      : 'rgba(220, 60, 61, 0.35)',
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={actionResult.ok ? 'checkmark-circle' : 'alert-circle'}
+                  size={18}
+                  color={actionResult.ok ? '#0aac23' : theme.danger}
+                />
+                <Text style={[styles.resultText, { color: theme.text }]}>
+                  {actionResult.text}
+                </Text>
+              </View>
+            )}
+          </>
+        )}
+      </GlassSheetModal>
     </View>
   );
 }
@@ -1290,8 +1688,10 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   containerName: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 15,
+    fontWeight: '700',
+    flex: 1,
+    letterSpacing: -0.2,
   },
   containerDetail: {
     fontSize: 11,
@@ -1359,5 +1759,139 @@ const styles = StyleSheet.create({
   auditTime: {
     fontSize: 12,
     fontVariant: ['tabular-nums'],
+  },
+  headerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  offlineBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  offlineBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  remoteCard: {
+    gap: 14,
+  },
+  remoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  remoteDivider: {
+    height: StyleSheet.hairlineWidth,
+  },
+  containerList: {
+    gap: 0,
+  },
+  containerCard: {
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    marginBottom: 10,
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 8,
+  },
+  containerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  statusDotLg: {
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+  },
+  statusPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  statusPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
+  containerBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 14,
+    paddingLeft: 19,
+  },
+  containerStatText: {
+    fontSize: 13,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  containerStatUptime: {
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+  },
+  sheetInfoGrid: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    gap: 10,
+  },
+  sheetInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  sheetInfoLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  sheetInfoVal: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+    textAlign: 'right',
+  },
+  confirmBox: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    gap: 12,
+  },
+  confirmText: {
+    fontSize: 15,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  confirmRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  sheetActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  resultBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+  },
+  resultText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '500',
   },
 });

@@ -33,9 +33,9 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
+  { id: 'control', label: 'Homelab', shortLabel: 'Homelab', title: 'Homelab', icon: Power, adminOnly: true },
   { id: 'dashboard', label: 'Suscripciones', shortLabel: 'Pagos', title: 'Suscripciones', icon: CalendarDays },
   { id: 'reminders', label: 'Recordatorios', shortLabel: 'Avisos', title: 'Recordatorios', icon: Bell },
-  { id: 'control', label: 'Homelab', shortLabel: 'Homelab', title: 'Homelab', icon: Power, adminOnly: true },
   { id: 'ai', label: 'Asistente IA', shortLabel: 'IA', title: 'Asistente IA', icon: Bot },
   { id: 'settings', label: 'Ajustes', shortLabel: 'Ajustes', title: 'Ajustes', icon: Settings },
 ];
@@ -55,7 +55,10 @@ function AppShell() {
 
     api
       .me()
-      .then((u) => setUser(u))
+      .then((u) => {
+        setUser(u);
+        setActiveTab(u.role === 'admin' ? 'control' : 'dashboard');
+      })
       .catch(() => setUser(null))
       .finally(() => setCheckingAuth(false));
 
@@ -88,7 +91,14 @@ function AppShell() {
   }
 
   if (!user) {
-    return <LoginScreen onSuccess={(u) => setUser(u)} />;
+    return (
+      <LoginScreen
+        onSuccess={(u) => {
+          setUser(u);
+          setActiveTab(u.role === 'admin' ? 'control' : 'dashboard');
+        }}
+      />
+    );
   }
 
   const visibleNav = NAV_ITEMS.filter((item) => !item.adminOnly || user.role === 'admin');
@@ -209,7 +219,16 @@ function AppShell() {
         aria-label="Navegación móvil"
         className="fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-[max(12px,env(safe-area-inset-bottom,0px))] pt-2 lg:hidden"
       >
-        <div className="glass-pill flex w-full max-w-md items-center justify-around gap-1 px-2 py-1.5">
+        <div className="glass-pill relative flex w-full max-w-md items-center p-1.5">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-1.5 left-1.5 top-1.5 rounded-full bg-[var(--accent)] shadow-[0_4px_14px_-2px_rgba(0,0,0,0.22)]"
+            style={{
+              width: `calc((100% - 12px) / ${visibleNav.length})`,
+              transform: `translate3d(${Math.max(0, visibleNav.findIndex((item) => item.id === currentTab)) * 100}%, 0, 0)`,
+              transition: 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+          />
           {visibleNav.map((item) => {
             const Icon = item.icon;
             const active = currentTab === item.id;
@@ -219,10 +238,8 @@ function AppShell() {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`pressable flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
-                  active
-                    ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
-                    : 'text-[var(--text-secondary)]'
+                className={`pressable relative z-10 flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-1.5 py-1.5 text-[11px] font-medium transition-colors duration-200 ${
+                  active ? 'text-[var(--accent-ink)]' : 'text-[var(--text-secondary)]'
                 }`}
               >
                 <Icon className="h-[18px] w-[18px]" />

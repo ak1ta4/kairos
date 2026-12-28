@@ -8,14 +8,18 @@ import {
   History,
   MemoryStick,
   Monitor,
+  Play,
   Power,
+  RotateCw,
   Search,
   Server,
   Shield,
+  Sparkles,
+  Square,
   Terminal,
 } from 'lucide-react';
-import type { ControlAuditEntry, ControlStatusResponse } from '@kairos/shared';
-import { api, ApiError } from '../lib/api';
+import type { ControlAuditEntry } from '@kairos/shared';
+import { api, ApiError, type ControlStatusExtended } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 
 interface ControlViewProps {
@@ -258,11 +262,17 @@ function ApertureRings({
 }
 
 export function ControlView({ refreshTick = 0 }: ControlViewProps) {
-  const [status, setStatus] = useState<(ControlStatusResponse & { services?: unknown[] }) | null>(null);
+  const [status, setStatus] = useState<ControlStatusExtended | null>(null);
   const [audit, setAudit] = useState<ControlAuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [waking, setWaking] = useState(false);
   const [booting, setBooting] = useState(false);
+  const [tinteroBusy, setTinteroBusy] = useState(false);
+  const [containerBusy, setContainerBusy] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<{
+    name: string;
+    action: 'restart' | 'stop' | 'start';
+  } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -330,6 +340,55 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
       setWaking(false);
     }
   }
+
+  async function handleTintero(action: 'start' | 'stop') {
+    setTinteroBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await api.controlTintero(action);
+      setMessage(
+        res.message ??
+          (action === 'start'
+            ? 'Motor Tintero (:8085) iniciado correctamente.'
+            : 'Motor Tintero (:8085) detenido correctamente.')
+      );
+      await loadData(true);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : `No se pudo ${action === 'start' ? 'encender' : 'parar'} Motor Tintero.`
+      );
+    } finally {
+      setTinteroBusy(false);
+    }
+  }
+
+  async function executeContainerAction(name: string, action: 'restart' | 'stop' | 'start') {
+    setPendingAction(null);
+    setContainerBusy(name);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await api.controlContainer(name, action);
+      const label =
+        action === 'restart' ? 'reiniciado' : action === 'stop' ? 'detenido' : 'arrancado';
+      setMessage(res.message ?? `Contenedor ${name} ${label} correctamente.`);
+      await loadData(true);
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : `No se pudo ejecutar ${action} en ${name}.`
+      );
+    } finally {
+      setContainerBusy(null);
+    }
+  }
+
+  const tinteroOnline = Boolean(
+    status?.tintero?.online ?? status?.tintero?.running ?? status?.tintero?.active
+  );
+  const tinteroModel = status?.tintero?.model ?? status?.tintero?.active_model ?? null;
 
   const pcState = booting
     ? 'arrancando'
@@ -461,73 +520,123 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
             </div>
           </div>
 
-          {/* PC Principal (Arch) WoL Card */}
-          <div className="glass-panel flex flex-col justify-between p-6 lg:col-span-5">
-            <div>
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="glass-inset flex h-11 w-11 items-center justify-center text-[var(--text-primary)]">
-                    <Monitor className="h-5 w-5" />
+          {/* PC Principal (Arch) WoL + Motor Tintero (:8085) */}
+          <div className="flex flex-col gap-4 lg:col-span-5">
+            {/* PC Principal (Arch) WoL Card */}
+            <div className="glass-panel flex flex-col justify-between p-5">
+              <div>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="glass-inset flex h-10 w-10 items-center justify-center text-[var(--text-primary)]">
+                      <Monitor className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+                        PC Principal (Arch)
+                      </h3>
+                      <p className="font-mono text-xs text-[var(--text-tertiary)]">
+                        {status?.pc.host || 'pc-principal'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <span className="glass-pill inline-flex items-center gap-1.5 px-2.5 py-1 font-mono text-[11px] font-medium text-[var(--text-primary)]">
+                    <span
+                      className={`h-2 w-2 rounded-full ${pcState === 'arrancando' ? 'animate-pulse' : ''}`}
+                      style={{
+                        backgroundColor:
+                          pcState === 'online'
+                            ? '#0aac23'
+                            : pcState === 'arrancando'
+                              ? '#fbb315'
+                              : '#787880',
+                      }}
+                    />
+                    {pcState === 'online'
+                      ? 'ONLINE'
+                      : pcState === 'arrancando'
+                        ? 'ARRANCANDO'
+                        : 'OFFLINE'}
+                  </span>
+                </div>
+
+                <div className="glass-inset mt-4 grid grid-cols-2 gap-3 p-3 text-xs">
+                  <div>
+                    <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">
+                      MAC WoL
+                    </div>
+                    <div className="mt-0.5 font-medium text-[var(--text-primary)]">
+                      {status?.pc.mac_configured ? 'Configurada' : 'No configurada'}
+                    </div>
                   </div>
                   <div>
-                    <h3 className="text-base font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
-                      PC Principal (Arch)
+                    <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">
+                      Comprobado
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px] text-[var(--text-primary)] tabular-nums">
+                      {formatDateTime(status?.pc.checked_at)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleWakePc()}
+                disabled={waking || loading}
+                className="btn-primary mt-4 w-full py-2.5"
+              >
+                <Power className="h-4 w-4" />
+                {waking ? 'Enviando paquete mágico…' : 'Encender PC (WoL)'}
+              </button>
+            </div>
+
+            {/* Motor Tintero (:8085) Card */}
+            <div className="glass-panel flex flex-col justify-between p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="glass-inset flex h-10 w-10 items-center justify-center text-[var(--text-primary)]">
+                    <Sparkles className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+                      Motor Tintero (:8085)
                     </h3>
-                    <p className="font-mono text-xs text-[var(--text-tertiary)]">
-                      {status?.pc.host || 'pc-principal'}
+                    <p className="truncate font-mono text-xs text-[var(--text-tertiary)]">
+                      {tinteroModel ? tinteroModel : 'LLM local homelab'}
                     </p>
                   </div>
                 </div>
 
                 <span className="glass-pill inline-flex items-center gap-1.5 px-2.5 py-1 font-mono text-[11px] font-medium text-[var(--text-primary)]">
                   <span
-                    className={`h-2 w-2 rounded-full ${pcState === 'arrancando' ? 'animate-pulse' : ''}`}
-                    style={{
-                      backgroundColor:
-                        pcState === 'online'
-                          ? '#0aac23'
-                          : pcState === 'arrancando'
-                            ? '#fbb315'
-                            : '#787880',
-                    }}
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: tinteroOnline ? '#0aac23' : '#787880' }}
                   />
-                  {pcState === 'online'
-                    ? 'ONLINE'
-                    : pcState === 'arrancando'
-                      ? 'ARRANCANDO'
-                      : 'OFFLINE'}
+                  {tinteroOnline ? 'ACTIVO' : 'APAGADO'}
                 </span>
               </div>
 
-              <div className="glass-inset mt-5 grid grid-cols-2 gap-3 p-3.5 text-xs">
-                <div>
-                  <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">
-                    MAC WoL
-                  </div>
-                  <div className="mt-1 font-medium text-[var(--text-primary)]">
-                    {status?.pc.mac_configured ? 'Configurada' : 'No configurada'}
-                  </div>
-                </div>
-                <div>
-                  <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">
-                    Comprobado
-                  </div>
-                  <div className="mt-1 font-mono text-[11px] text-[var(--text-primary)] tabular-nums">
-                    {formatDateTime(status?.pc.checked_at)}
-                  </div>
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() => void handleTintero(tinteroOnline ? 'stop' : 'start')}
+                disabled={tinteroBusy || loading}
+                className={`pressable mt-4 inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium transition-colors disabled:opacity-50 ${
+                  tinteroOnline
+                    ? 'border border-[#dc3c3d]/40 bg-[#dc3c3d]/10 text-[#dc3c3d] hover:bg-[#dc3c3d]/20'
+                    : 'btn-primary'
+                }`}
+              >
+                {tinteroOnline ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                {tinteroBusy
+                  ? tinteroOnline
+                    ? 'Deteniendo Tintero…'
+                    : 'Iniciando Tintero…'
+                  : tinteroOnline
+                    ? 'Parar Tintero'
+                    : 'Encender Tintero'}
+              </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => void handleWakePc()}
-              disabled={waking || loading}
-              className="btn-primary mt-5 w-full py-2.5"
-            >
-              <Power className="h-4 w-4" />
-              {waking ? 'Enviando paquete mágico…' : 'Encender PC (WoL)'}
-            </button>
           </div>
         </div>
       </section>
@@ -892,45 +1001,90 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-[var(--divider)] font-mono text-[11px] uppercase tracking-wider text-[var(--text-tertiary)]">
                   <tr>
-                    <th className="px-4 py-3 font-medium">Contenedor</th>
-                    <th className="px-4 py-3 font-medium">CPU</th>
-                    <th className="px-4 py-3 font-medium">RAM</th>
-                    <th className="px-4 py-3 font-medium">Uptime</th>
+                    <th className="px-4 py-3.5 font-medium">Contenedor</th>
+                    <th className="px-4 py-3.5 font-medium">CPU</th>
+                    <th className="px-4 py-3.5 font-medium">RAM</th>
+                    <th className="px-4 py-3.5 font-medium">Uptime</th>
+                    <th className="px-4 py-3.5 text-right font-medium">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--divider)]">
                   {filteredContainers.length === 0 ? (
                     <tr>
-                      <td colSpan={4} className="px-4 py-8 text-center text-xs text-[var(--text-tertiary)]">
-                        <Box className="mx-auto mb-1.5 h-4 w-4" />
+                      <td colSpan={5} className="px-4 py-10 text-center text-sm text-[var(--text-tertiary)]">
+                        <Box className="mx-auto mb-2 h-5 w-5" />
                         No hay contenedores que coincidan con el filtro.
                       </td>
                     </tr>
                   ) : (
                     filteredContainers.map((ctr) => {
                       const unhealthy = (ctr.detalle ?? '').toLowerCase().includes('unhealthy');
-                      const ok = ctr.estado === 'running' && !unhealthy;
+                      const isRunning = ctr.estado === 'running';
+                      const ok = isRunning && !unhealthy;
+                      const isBusy = containerBusy === ctr.nombre;
                       return (
                         <tr key={ctr.nombre} className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
-                          <td className="px-4 py-2.5">
-                            <div className="flex items-center gap-2.5">
+                          <td className="px-4 py-3.5">
+                            <div className="flex items-center gap-3">
                               <span
-                                className="h-2 w-2 shrink-0 rounded-full"
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
                                 style={{ backgroundColor: ok ? '#0aac23' : '#dc3c3d' }}
                               />
-                              <span className="font-mono text-xs font-medium text-[var(--text-primary)]">
+                              <span className="font-mono text-[15px] font-medium text-[var(--text-primary)]">
                                 {ctr.nombre}
                               </span>
                             </div>
                           </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-[var(--text-secondary)] tabular-nums">
+                          <td className="px-4 py-3.5 font-mono text-[13px] text-[var(--text-secondary)] tabular-nums">
                             {ctr.cpu ?? '—'}
                           </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-[var(--text-secondary)] tabular-nums">
+                          <td className="px-4 py-3.5 font-mono text-[13px] text-[var(--text-secondary)] tabular-nums">
                             {ctr.mem ? ctr.mem.split('/')[0].trim() : '—'}
                           </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-[var(--text-tertiary)]">
+                          <td className="px-4 py-3.5 font-mono text-[13px] text-[var(--text-tertiary)]">
                             {ctr.detalle ?? ctr.estado}
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {isRunning ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      setPendingAction({ name: ctr.nombre, action: 'restart' })
+                                    }
+                                    className="pressable inline-flex items-center gap-1 rounded-full border border-[var(--glass-border)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10"
+                                  >
+                                    <RotateCw className={`h-3.5 w-3.5 ${isBusy ? 'animate-spin' : ''}`} />
+                                    Reiniciar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      setPendingAction({ name: ctr.nombre, action: 'stop' })
+                                    }
+                                    className="pressable inline-flex items-center gap-1 rounded-full border border-[#dc3c3d]/35 bg-[#dc3c3d]/10 px-3 py-1.5 text-xs font-medium text-[#dc3c3d] transition-colors hover:bg-[#dc3c3d]/20 disabled:opacity-50"
+                                  >
+                                    <Square className="h-3.5 w-3.5" />
+                                    Parar
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    setPendingAction({ name: ctr.nombre, action: 'start' })
+                                  }
+                                  className="pressable inline-flex items-center gap-1 rounded-full border border-[#0aac23]/35 bg-[#0aac23]/10 px-3 py-1.5 text-xs font-medium text-[#0aac23] transition-colors hover:bg-[#0aac23]/20 disabled:opacity-50"
+                                >
+                                  <Play className="h-3.5 w-3.5" />
+                                  Arrancar
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1038,6 +1192,63 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
           </div>
         </div>
       </section>
+      {/* Container Action Confirmation Dialog */}
+      {pendingAction && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="container-confirm-title"
+          onClick={() => setPendingAction(null)}
+        >
+          <div
+            className="glass-panel w-full max-w-sm space-y-4 p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3
+              id="container-confirm-title"
+              className="text-base font-semibold tracking-[-0.01em] text-[var(--text-primary)]"
+            >
+              Confirmar acción en contenedor
+            </h3>
+            <p className="text-sm text-[var(--text-secondary)]">
+              ¿Seguro que quieres{' '}
+              <span className="font-semibold text-[var(--text-primary)]">
+                {pendingAction.action === 'restart'
+                  ? 'reiniciar'
+                  : pendingAction.action === 'stop'
+                    ? 'parar'
+                    : 'arrancar'}
+              </span>{' '}
+              el contenedor{' '}
+              <span className="font-mono font-semibold text-[var(--text-primary)]">
+                {pendingAction.name}
+              </span>
+              ?
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingAction(null)}
+                className="pressable rounded-full border border-[var(--glass-border)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => void executeContainerAction(pendingAction.name, pendingAction.action)}
+                className={`pressable rounded-full px-4 py-2 text-xs font-semibold transition-colors ${
+                  pendingAction.action === 'stop'
+                    ? 'bg-[#dc3c3d] text-white hover:bg-[#dc3c3d]/90'
+                    : 'bg-[var(--accent)] text-[var(--accent-ink)] hover:bg-[var(--accent-hover)]'
+                }`}
+              >
+                Confirmar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

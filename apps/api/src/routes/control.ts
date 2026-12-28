@@ -14,8 +14,111 @@ export interface ControlConfig {
   wolCheckHost?: string;
   wolCheckPort?: number;
   homelabSnapshotPath?: string;
+  ayudanteSocketPath?: string;
+  tinteroUrl?: string;
+  tinteroAgentUrl?: string;
+  tinteroAgentToken?: string;
   sendMagicPacketImpl?: (mac: string, broadcastIp: string, port: number) => Promise<void>;
   checkTcpImpl?: (host: string, port: number, timeoutMs: number) => Promise<boolean>;
+}
+
+export interface TinteroStatus {
+  running: boolean;
+  models: string[];
+  url: string;
+  agent_configured: boolean;
+}
+
+const CONTAINER_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
+const CONTAINER_ACTION_MAP: Record<string, string> = {
+  restart: 'reiniciar',
+  stop: 'parar',
+  start: 'arrancar',
+};
+
+function sendAyudanteRequest(
+  socketPath: string,
+  payload: Record<string, unknown>,
+  timeoutMs = 30_000
+): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(socketPath);
+    let settled = false;
+    let buffer = '';
+
+    const finish = (err: Error | null, data?: Record<string, unknown>) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      if (err) reject(err);
+      else resolve(data ?? {});
+    };
+
+    socket.setTimeout(timeoutMs);
+    socket.once('timeout', () => {
+      const err = new Error('Timeout esperando respuesta del ayudante');
+      (err as NodeJS.ErrnoException).code = 'ETIMEDOUT';
+      finish(err);
+    });
+    socket.once('error', (err) => finish(err));
+    socket.once('connect', () => {
+      socket.write(`${JSON.stringify(payload)}\n`);
+    });
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      const nlIdx = buffer.indexOf('\n');
+      if (nlIdx !== -1) {
+        const line = buffer.slice(0, nlIdx).trim();
+        try {
+          const parsed = JSON.parse(line) as Record<string, unknown>;
+          finish(null, parsed);
+        } catch {
+          finish(new Error(`Respuesta JSON inválida del ayudante: ${line.slice(0, 120)}`));
+        }
+      }
+    });
+    socket.once('end', () => {
+      if (!settled) {
+        const trimmed = buffer.trim();
+        if (trimmed) {
+          try {
+            finish(null, JSON.parse(trimmed) as Record<string, unknown>);
+            return;
+          } catch {
+            // fall through
+          }
+        }
+        finish(new Error('El ayudante cerró la conexión sin respuesta'));
+      }
+    });
+  });
+}
+
+export async function checkTinteroStatus(config: ControlConfig = {}): Promise<TinteroStatus> {
+  const url = (config.tinteroUrl ?? process.env.TINTERO_URL ?? '').trim();
+  const agentUrl = (config.tinteroAgentUrl ?? process.env.TINTERO_AGENT_URL ?? '').trim();
+  const agentToken = (config.tinteroAgentToken ?? process.env.TINTERO_AGENT_TOKEN ?? '').trim();
+  const agent_configured = Boolean(agentUrl && agentToken);
+
+  if (!url) {
+    return { running: false, models: [], url: '', agent_configured };
+  }
+
+  try {
+    const res = await fetch(`${url.replace(/\/+$/, '')}/v1/models`, {
+      signal: AbortSignal.timeout(800),
+    });
+    if (!res.ok) {
+      return { running: false, models: [], url, agent_configured };
+    }
+    const json = (await res.json()) as { data?: Array<{ id?: unknown }> };
+    const models = Array.isArray(json.data)
+      ? json.data.map((m) => (typeof m?.id === 'string' ? m.id : '')).filter(Boolean)
+      : [];
+    return { running: true, models, url, agent_configured };
+  } catch {
+    return { running: false, models: [], url, agent_configured };
+  }
 }
 
 export function buildMagicPacket(mac: string): Buffer {
@@ -159,7 +262,9 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
       services = [];
     }
 
-    const response: ControlStatusResponse & { services?: unknown[] } = {
+    const tintero = await checkTinteroStatus(config);
+
+    const response: ControlStatusResponse & { services?: unknown[]; tintero?: TinteroStatus } = {
       pc: {
         host,
         mac_configured: Boolean(mac),
@@ -173,10 +278,169 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
         snapshot,
       },
       services,
+      tintero,
     };
 
     return c.json(response);
   });
+
+  app.post(
+    '/containers/:name/:action',
+    requireAuth(db, ['full', 'wol', 'mcp']),
+    requireAdmin(),
+    async (c) => {
+      const auth = c.get('auth');
+      const name = c.req.param('name');
+      const action = c.req.param('action');
+
+      if (!CONTAINER_NAME_RE.test(name)) {
+        return c.json({ error: 'Invalid container name' }, 400);
+      }
+
+      const tipo = CONTAINER_ACTION_MAP[action];
+      if (!tipo) {
+        return c.json({ error: 'Invalid action; expected restart, stop, or start' }, 400);
+      }
+
+      const socketPath =
+        config.ayudanteSocketPath ??
+        process.env.AYUDANTE_SOCKET_PATH ??
+        '/run/homelab-panel-ayudante/ayudante.sock';
+      const now = new Date().toISOString();
+
+      try {
+        const result = await sendAyudanteRequest(socketPath, {
+          verbo: 'accion',
+          tipo,
+          contenedor: name,
+          quien: `kairos:${auth.user.username}`,
+        });
+        const ok = result.ok !== false;
+        db.prepare(
+          `INSERT INTO control_audit (user_id, action, target, result, created_at)
+           VALUES (?, ?, ?, ?, ?)`
+        ).run(
+          auth.user.id,
+          `container:${action}`,
+          name,
+          ok ? 'ok' : `error: ${String(result.error ?? result.mensaje ?? 'unknown')}`,
+          now
+        );
+        return c.json({ ok, container: name, action, response: result }, ok ? 200 : 502);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        const detail = err instanceof Error ? err.message : 'Socket error';
+        db.prepare(
+          `INSERT INTO control_audit (user_id, action, target, result, created_at)
+           VALUES (?, ?, ?, ?, ?)`
+        ).run(auth.user.id, `container:${action}`, name, `error: ${code ?? detail}`, now);
+
+        if (code === 'ENOENT' || code === 'EACCES') {
+          return c.json(
+            { error: 'Ayudante del panel no accesible desde Kairos', detail },
+            503
+          );
+        }
+        return c.json({ error: 'Error comunicando con el ayudante del panel', detail }, 502);
+      }
+    }
+  );
+
+  app.get(
+    '/tintero/status',
+    requireAuth(db, ['full', 'wol', 'mcp']),
+    requireAdmin(),
+    async (c) => {
+      const status = await checkTinteroStatus(config);
+      return c.json(status);
+    }
+  );
+
+  app.post(
+    '/tintero/:action',
+    requireAuth(db, ['full', 'wol', 'mcp']),
+    requireAdmin(),
+    async (c) => {
+      const auth = c.get('auth');
+      const action = c.req.param('action');
+      if (action !== 'start' && action !== 'stop') {
+        return c.json({ error: 'Invalid tintero action; expected start or stop' }, 400);
+      }
+
+      const agentUrl = (config.tinteroAgentUrl ?? process.env.TINTERO_AGENT_URL ?? '').trim();
+      const agentToken = (config.tinteroAgentToken ?? process.env.TINTERO_AGENT_TOKEN ?? '').trim();
+      const now = new Date().toISOString();
+
+      if (!agentUrl || !agentToken) {
+        db.prepare(
+          `INSERT INTO control_audit (user_id, action, target, result, created_at)
+           VALUES (?, ?, 'tintero', 'error: TINTERO_AGENT not configured', ?)`
+        ).run(auth.user.id, `tintero:${action}`, now);
+        return c.json({ error: 'TINTERO_AGENT_URL o TINTERO_AGENT_TOKEN no configurados' }, 400);
+      }
+
+      const targetUrl = `${agentUrl.replace(/\/+$/, '')}/${action}`;
+      try {
+        const res = await fetch(targetUrl, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${agentToken}` },
+          signal: AbortSignal.timeout(15_000),
+        });
+        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!res.ok) {
+          db.prepare(
+            `INSERT INTO control_audit (user_id, action, target, result, created_at)
+             VALUES (?, ?, ?, ?, ?)`
+          ).run(auth.user.id, `tintero:${action}`, agentUrl, `error: HTTP ${res.status}`, now);
+          return c.json({ ok: false, error: `Tintero agent HTTP ${res.status}`, detail: data }, 502);
+        }
+
+        db.prepare(
+          `INSERT INTO control_audit (user_id, action, target, result, created_at)
+           VALUES (?, ?, ?, 'ok', ?)`
+        ).run(auth.user.id, `tintero:${action}`, agentUrl, now);
+        return c.json({ ok: true, action, agent: data });
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : 'Agent unreachable';
+        const mac = config.wolMac ?? process.env.WOL_MAC ?? process.env.WOL_TARGET_MAC ?? '';
+        if (action === 'start' && mac) {
+          const broadcastIp =
+            config.wolBroadcastIp ?? process.env.WOL_BROADCAST_IP ?? '255.255.255.255';
+          const port = config.wolPort ?? Number(process.env.WOL_PORT || 9);
+          const sender = config.sendMagicPacketImpl ?? sendMagicPacket;
+          try {
+            await sender(mac, broadcastIp, port);
+            db.prepare(
+              `INSERT INTO control_audit (user_id, action, target, result, created_at)
+               VALUES (?, 'tintero:start', ?, 'waking_pc', ?)`
+            ).run(auth.user.id, `${mac}@${broadcastIp}:${port}`, now);
+            return c.json({
+              ok: true,
+              status: 'waking_pc',
+              message:
+                'PC apagado: WoL enviado, vuelve a pulsar en 20s si no arranca automático.',
+            });
+          } catch (wolErr) {
+            const wolMsg = wolErr instanceof Error ? wolErr.message : 'WoL failed';
+            db.prepare(
+              `INSERT INTO control_audit (user_id, action, target, result, created_at)
+               VALUES (?, 'tintero:start', ?, ?, ?)`
+            ).run(auth.user.id, agentUrl, `error: agent unreachable & WoL failed: ${wolMsg}`, now);
+            return c.json(
+              { error: 'Agente Tintero inaccesible y fallo al enviar WoL', detail: wolMsg },
+              502
+            );
+          }
+        }
+
+        db.prepare(
+          `INSERT INTO control_audit (user_id, action, target, result, created_at)
+           VALUES (?, ?, ?, ?, ?)`
+        ).run(auth.user.id, `tintero:${action}`, agentUrl, `error: ${detail}`, now);
+        return c.json({ error: 'Agente Tintero no accesible', detail }, 502);
+      }
+    }
+  );
 
   app.get('/audit', requireAuth(db, ['full', 'wol']), requireAdmin(), (c) => {
     const limitParam = Number(c.req.query('limit'));
