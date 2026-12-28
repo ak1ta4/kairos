@@ -520,11 +520,11 @@ export function DevicesScreen({
                 </Text>
               </Pressable>
 
-              <Pressable
-                onPress={() => {
-                  const pc = devices.find((d) => d.kind === 'desktop' || d.id === 'pc');
-                  if (pc) handleOpenScreen(pc);
-                }}
+                <Pressable
+                  onPress={() => {
+                    const pc = devices.find((d) => d.kind === 'desktop' || d.id === 'pc-principal' || d.id === 'pc');
+                    if (pc) handleOpenScreen(pc);
+                  }}
                 style={({ pressed }) => [
                   styles.quickTile,
                   {

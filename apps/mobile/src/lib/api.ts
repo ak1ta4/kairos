@@ -498,9 +498,101 @@ export const api = {
 
   async getDevices(): Promise<DeviceSummary[]> {
     const data = await request<
-      { devices?: DeviceSummary[]; items?: DeviceSummary[] } | DeviceSummary[]
+      { devices?: Array<Record<string, unknown>>; items?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>
     >('/api/devices');
-    return Array.isArray(data) ? data : data.devices ?? data.items ?? [];
+    const rawList = Array.isArray(data) ? data : data.devices ?? data.items ?? [];
+    return rawList.map((raw): DeviceSummary => {
+      const id = String(raw.id ?? '');
+      const role = typeof raw.role === 'string' ? raw.role : undefined;
+      const kind: 'server' | 'desktop' | 'other' =
+        raw.kind === 'server' || role === 'server' || id === 'homelab'
+          ? 'server'
+          : 'desktop';
+      const online =
+        typeof raw.online === 'boolean'
+          ? raw.online
+          : raw.status === 'online';
+      const ramUsed = typeof raw.ram_used_mib === 'number' ? raw.ram_used_mib : null;
+      const ramTotal = typeof raw.ram_total_mib === 'number' ? raw.ram_total_mib : null;
+      const ramPct =
+        ramUsed != null && ramTotal != null && ramTotal > 0
+          ? Math.round((ramUsed / ramTotal) * 100)
+          : null;
+      const cpuLoad = typeof raw.cpu_load === 'number' ? raw.cpu_load : null;
+      const diskPct = typeof raw.disk_pct === 'number' ? raw.disk_pct : null;
+      const gpuModel = typeof raw.gpu === 'string' ? raw.gpu : null;
+      const gpuTemp = typeof raw.gpu_temp_c === 'number' ? raw.gpu_temp_c : null;
+      const gpuUtil = typeof raw.gpu_util_pct === 'number' ? raw.gpu_util_pct : null;
+      const dockerRun = typeof raw.docker_running === 'number' ? raw.docker_running : null;
+      const dockerTot = typeof raw.docker_total === 'number' ? raw.docker_total : null;
+      const existingMetrics =
+        raw.metrics && typeof raw.metrics === 'object'
+          ? (raw.metrics as DeviceSummary['metrics'])
+          : undefined;
+      const existingTintero =
+        raw.tintero && typeof raw.tintero === 'object'
+          ? (raw.tintero as DeviceSummary['tintero'])
+          : undefined;
+
+      return {
+        id,
+        name: String(raw.name ?? id),
+        kind,
+        os: typeof raw.os === 'string' ? raw.os : undefined,
+        host: typeof raw.host === 'string' ? raw.host : undefined,
+        online,
+        state:
+          raw.status === 'online' || raw.status === 'offline' || raw.status === 'unknown'
+            ? raw.status
+            : online
+              ? 'online'
+              : 'offline',
+        can_wake:
+          typeof raw.can_wake === 'boolean'
+            ? raw.can_wake
+            : typeof raw.can_wol === 'boolean'
+              ? raw.can_wol || kind === 'desktop'
+              : kind === 'desktop',
+        moonlight_url: typeof raw.moonlight_url === 'string' ? raw.moonlight_url : null,
+        metrics: {
+          ...existingMetrics,
+          load_avg: existingMetrics?.load_avg ?? (cpuLoad != null ? [cpuLoad] : undefined),
+          ram_used_mib: existingMetrics?.ram_used_mib ?? ramUsed,
+          ram_total_mib: existingMetrics?.ram_total_mib ?? ramTotal,
+          ram_pct: existingMetrics?.ram_pct ?? ramPct,
+          disk_label:
+            existingMetrics?.disk_label ??
+            (diskPct != null ? `${diskPct.toFixed(1)}% usado` : undefined),
+          gpu_model: existingMetrics?.gpu_model ?? gpuModel,
+          gpu_temp_c: existingMetrics?.gpu_temp_c ?? gpuTemp,
+          gpu_label:
+            existingMetrics?.gpu_label ??
+            (gpuModel
+              ? `${gpuModel.replace(/^NVIDIA\s+(GeForce\s+)?/i, '')}${
+                  gpuTemp != null ? ` · ${gpuTemp}°C` : ''
+                }${gpuUtil != null ? ` · ${gpuUtil}%` : ''}`
+              : undefined),
+          network_label:
+            existingMetrics?.network_label ??
+            (dockerRun != null && dockerTot != null
+              ? `Docker ${dockerRun}/${dockerTot} · Tailscale`
+              : typeof raw.host === 'string' && raw.host
+                ? raw.host
+                : 'Tailscale / LAN'),
+        },
+        tintero:
+          existingTintero ??
+          (raw.tintero_running != null
+            ? {
+                running: Boolean(raw.tintero_running),
+                model:
+                  Array.isArray(raw.tintero_models) && raw.tintero_models.length > 0
+                    ? String(raw.tintero_models[0])
+                    : null,
+              }
+            : null),
+      };
+    });
   },
 
   async devicePower(
