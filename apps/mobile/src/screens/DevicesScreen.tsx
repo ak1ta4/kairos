@@ -454,21 +454,15 @@ export function DevicesScreen({
                           style={[
                             styles.devicePhotoWrap,
                             {
-                              borderColor: isTablet
-                                ? 'rgba(255,255,255,0.16)'
-                                : theme.glassBorderSubtle,
-                              backgroundColor: isTablet ? '#2B2B33' : '#1C1C21',
+                              borderColor: theme.glassBorderSubtle,
+                              backgroundColor: '#1C1C21',
                             },
                           ]}
                         >
                           <Image
                             source={getDeviceImage(device)}
-                            style={
-                              isTablet
-                                ? [styles.devicePhoto, { transform: [{ scale: 0.96 }] }]
-                                : styles.devicePhoto
-                            }
-                            resizeMode={isTablet ? 'contain' : 'cover'}
+                            style={styles.devicePhoto}
+                            resizeMode="cover"
                           />
                         </View>
 
@@ -614,30 +608,13 @@ export function DevicesScreen({
               <View
                 style={[
                   styles.sheetHeroPhotoWrap,
-                  {
-                    borderColor:
-                      selectedDevice.kind === 'tablet' || selectedDevice.id === 'ipad-air-m2'
-                        ? 'rgba(255,255,255,0.18)'
-                        : theme.glassBorderSubtle,
-                    backgroundColor:
-                      selectedDevice.kind === 'tablet' || selectedDevice.id === 'ipad-air-m2'
-                        ? '#2B2B33'
-                        : '#1C1C21',
-                  },
+                  { borderColor: theme.glassBorderSubtle, backgroundColor: '#1C1C21' },
                 ]}
               >
                 <Image
                   source={getDeviceImage(selectedDevice)}
-                  style={
-                    selectedDevice.kind === 'tablet' || selectedDevice.id === 'ipad-air-m2'
-                      ? [styles.sheetHeroPhoto, { transform: [{ scale: 0.94 }] }]
-                      : styles.sheetHeroPhoto
-                  }
-                  resizeMode={
-                    selectedDevice.kind === 'tablet' || selectedDevice.id === 'ipad-air-m2'
-                      ? 'contain'
-                      : 'cover'
-                  }
+                  style={styles.sheetHeroPhoto}
+                  resizeMode="cover"
                 />
               </View>
             </View>
