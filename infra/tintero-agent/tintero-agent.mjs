@@ -19,6 +19,9 @@ const PORT = Number(process.env.PORT || 8086);
 const TOKEN = (process.env.TINTERO_AGENT_TOKEN || '').trim();
 const SERVICE_NAME = process.env.TINTERO_SERVICE_NAME || 'tintero.service';
 const CLANKER_SCRIPT = path.join(os.homedir(), '.local/bin/clanker-tintero.sh');
+const WIN_TINTERO_SCRIPT =
+  process.env.WIN_TINTERO_SCRIPT ||
+  'C:\\Users\\akita\\Documents\\Proyectos\\agente-w11\\scripts\\tintero-qwen4.ps1';
 const WIN_QWEN_SCRIPT =
   process.env.WIN_QWEN_SCRIPT ||
   'C:\\Users\\akita\\Documents\\Proyectos\\agente-w11\\scripts\\qwen4.ps1';
@@ -114,20 +117,29 @@ function readWinProfile() {
 }
 
 async function getFullStatusWindows() {
-  const [tinteroRunning, strataRunning, ollamaRunning, ollamaInstalled, strataInstalled] = await Promise.all([
+  const [tinteroProc, strataRunning, ollamaRunning, ollamaInstalled, strataInstalled] = await Promise.all([
     checkWinProcess(['tintero.exe', 'llama-server.exe']),
     checkWinProcess(['strata.exe']),
     checkWinProcess(['ollama.exe', 'ollama app.exe']),
     checkWinCommand('ollama'),
     checkWinCommand('strata'),
   ]);
-  const tinteroInstalled = existsSync(WIN_QWEN_SCRIPT) || (await checkWinCommand('tintero'));
+  let tinteroHttpUp = false;
+  try {
+    const r = await fetch('http://127.0.0.1:8085/v1/models', { signal: AbortSignal.timeout(700) });
+    tinteroHttpUp = r.ok;
+  } catch {
+    tinteroHttpUp = false;
+  }
+  const tinteroRunning = tinteroProc || tinteroHttpUp;
+  const tinteroInstalled =
+    existsSync(WIN_TINTERO_SCRIPT) || existsSync(WIN_QWEN_SCRIPT) || (await checkWinCommand('tintero'));
   const profile = readWinProfile();
 
   return {
     ok: true,
     os: 'windows',
-    service: 'qwen4.ps1',
+    service: existsSync(WIN_TINTERO_SCRIPT) ? 'tintero-qwen4.ps1' : 'qwen4.ps1',
     active: tinteroRunning,
     state: tinteroRunning ? 'active' : 'inactive',
     profile,
@@ -136,8 +148,8 @@ async function getFullStatusWindows() {
     gen_tps: '0.0',
     mtp_pct: 0,
     models: [
-      { id: 'iq3', label: 'IQ3_XXS', desc: 'Rápido · ~130-167 tok/s' },
-      { id: 'q4', label: 'Q4_K_M', desc: 'Alta calidad · Q4' },
+      { id: 'iq3', label: 'IQ3_XXS', desc: 'Turbo (-Turbo) · DFlash2' },
+      { id: 'q4', label: 'Q4_K_M', desc: 'Alta calidad · DFlash2' },
     ],
     engines: [
       { id: 'tintero', label: 'Tintero', installed: tinteroInstalled, active: tinteroRunning },
@@ -149,29 +161,62 @@ async function getFullStatusWindows() {
 
 async function runWinEngineAction(engine, action) {
   if (engine === 'tintero') {
-    if (existsSync(WIN_QWEN_SCRIPT)) {
-      const psAction = action === 'stop' ? 'stop' : 'start';
-      if (psAction === 'start') {
-        // Launch detached so 35B model load (~20-30s) never times out the HTTP response
-        const child = spawn(
-          'powershell.exe',
-          ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', WIN_QWEN_SCRIPT, 'start'],
-          { detached: true, stdio: 'ignore', windowsHide: true }
-        );
+    const profile = readWinProfile();
+    if (existsSync(WIN_TINTERO_SCRIPT)) {
+      if (action === 'start') {
+        const psArgs = [
+          '-NoProfile',
+          '-WindowStyle',
+          'Hidden',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-File',
+          WIN_TINTERO_SCRIPT,
+          'on',
+          ...(profile === 'iq3' ? ['-Turbo'] : []),
+        ];
+        const child = spawn('powershell.exe', psArgs, {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
         child.unref();
-        return { ok: true, stdout: 'Tintero iniciándose en segundo plano…', stderr: '' };
+        return {
+          ok: true,
+          stdout: `Iniciando tintero-qwen4.ps1 on${profile === 'iq3' ? ' -Turbo' : ''}…`,
+          stderr: '',
+        };
       }
       return runCmd(
         'powershell.exe',
-        ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', WIN_QWEN_SCRIPT, 'stop'],
+        [
+          '-NoProfile',
+          '-WindowStyle',
+          'Hidden',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-File',
+          WIN_TINTERO_SCRIPT,
+          'off',
+        ],
         15_000
       );
+    }
+    if (existsSync(WIN_QWEN_SCRIPT)) {
+      const psAction = action === 'stop' ? 'off' : 'on';
+      const child = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', WIN_QWEN_SCRIPT, psAction],
+        { detached: true, stdio: 'ignore', windowsHide: true }
+      );
+      child.unref();
+      return { ok: true, stdout: `qwen4.ps1 ${psAction}`, stderr: '' };
     }
     if (action === 'stop') {
       await runCmd('taskkill', ['/F', '/IM', 'tintero.exe'], 5000);
       return runCmd('taskkill', ['/F', '/IM', 'llama-server.exe'], 5000);
     }
-    return { ok: false, stderr: `Script ${WIN_QWEN_SCRIPT} no encontrado en Windows.` };
+    return { ok: false, stderr: `Script ${WIN_TINTERO_SCRIPT} no encontrado en Windows.` };
   }
 
   if (engine === 'ollama') {
