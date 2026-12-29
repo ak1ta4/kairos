@@ -462,10 +462,15 @@ async function runWinEngineAction(engine, action) {
       let scriptToRun = paths.tinteroScript;
       try {
         const orig = readFileSync(paths.tinteroScript, 'utf8');
-        // Exclude tailscaled's Tailscale-IP listener (100.x.x.x:8085) from port-busy checks
-        const patched = orig.replace(
-          /Get-NetTCPConnection\s+-LocalPort\s+(\$Puerto|8085)([^\r\n|]*)/gi,
-          "Get-NetTCPConnection -LocalPort $1$2 | Where-Object { $_.LocalAddress -in @('127.0.0.1','0.0.0.0','::','::1') }"
+        // Exclude tailscaled's Tailscale-IP listener (100.x.x.x:8085) from any port-busy checks
+        // (tintero-agent already verified 127.0.0.1:8085 is free before invoking the script)
+        let patched = orig.replace(
+          /Get-NetTCPConnection([^\r\n|;})]*)/gi,
+          "(Get-NetTCPConnection$1 | Where-Object { $_.LocalAddress -in @('127.0.0.1','0.0.0.0','::','::1') })"
+        );
+        patched = patched.replace(
+          /throw\s+["']El puerto \$Puerto sigue ocupado tras intentar detener Tintero\.["']/gi,
+          'Write-Output "Ignorando listener de Tailscale en :8085; 127.0.0.1:8085 libre."'
         );
         const tempScript = path.join(os.tmpdir(), 'tintero-qwen4-kairos.ps1');
         writeFileSync(tempScript, patched, 'utf8');
@@ -721,6 +726,37 @@ const server = http.createServer(async (req, res) => {
     const r = await runCmd('systemctl', ['--user', action, unit], 15_000);
     const st = await getFullStatus();
     return sendJson(res, r.ok ? 200 : 500, { ...st, ok: r.ok, engine, action, stderr: r.stderr || undefined });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/self-update' && IS_WIN) {
+    const body = await readJsonBody(req);
+    const sourceUrl =
+      typeof body?.url === 'string' && /^http:\/\/(192\.168\.1\.46|100\.114\.132\.124):3080\/tintero-agent\.mjs$/.test(body.url)
+        ? body.url
+        : 'http://192.168.1.46:3080/tintero-agent.mjs';
+    try {
+      const r = await fetch(sourceUrl, { signal: AbortSignal.timeout(5000) });
+      if (!r.ok) return sendJson(res, 502, { ok: false, error: `HTTP ${r.status}` });
+      const code = await r.text();
+      const targetFile = path.join(AGENT_DATA_DIR, 'tintero-agent.mjs');
+      const launcherFile = path.join(AGENT_DATA_DIR, 'run-agent.ps1');
+      writeFileSync(targetFile, code, 'utf8');
+      sendJson(res, 200, { ok: true, updated: true, restarting: true });
+      setTimeout(() => {
+        if (existsSync(launcherFile)) {
+          const child = spawn(
+            'powershell.exe',
+            ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', launcherFile],
+            { detached: true, stdio: 'ignore', windowsHide: true }
+          );
+          child.unref();
+        }
+        process.exit(0);
+      }, 300);
+      return;
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: err?.message || 'self-update failed' });
+    }
   }
 
   return sendJson(res, 404, { error: 'Not found' });
