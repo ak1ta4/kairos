@@ -14,7 +14,6 @@ Environment=WEB_DIST_DIR=/home/orca/orca/workspaces/recordatorios-suscripciones/
 ExecStart=/usr/local/bin/node /home/orca/orca/workspaces/recordatorios-suscripciones/main/apps/api/dist/index.js
 Restart=always
 RestartSec=3
-NoNewPrivileges=true
 PrivateTmp=true
 
 [Install]
