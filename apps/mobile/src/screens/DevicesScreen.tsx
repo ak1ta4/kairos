@@ -439,9 +439,10 @@ export function DevicesScreen({
     if (!d.online) {
       return 'Dormido · Listo para Wake-on-LAN';
     }
+    const osLabel = d.os || 'Arch Linux';
     return tinteroOn
-      ? 'Arch Linux · Tintero :8085 activo'
-      : 'Arch Linux · Tintero en espera';
+      ? `${osLabel} · Tintero :8085 activo`
+      : `${osLabel} · Tintero en espera`;
   };
 
   return (
