@@ -310,6 +310,33 @@ export interface ControlStatusResponse {
 export type ContainerAction = 'restart' | 'stop' | 'start';
 export type TinteroAction = 'start' | 'stop';
 
+export interface QbitTorrentItem {
+  hash: string;
+  name: string;
+  state: string;
+  progress: number;
+  size: number;
+  dlspeed: number;
+  upspeed: number;
+  eta: number;
+  category: string;
+  added_on: number;
+  num_seeds: number;
+  num_leechs: number;
+}
+
+export interface QbitQueueResponse {
+  available: boolean;
+  error?: string;
+  transfer: {
+    dl_speed: number;
+    up_speed: number;
+    dht_nodes: number;
+    connection_status: string;
+  } | null;
+  torrents: QbitTorrentItem[];
+}
+
 export interface ControlActionResponse {
   ok: boolean;
   message?: string;

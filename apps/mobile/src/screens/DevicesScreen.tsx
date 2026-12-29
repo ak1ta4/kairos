@@ -212,9 +212,11 @@ export function DevicesScreen({
       try {
         await Linking.openURL(url);
       } catch {
+        const hostInfo = device.host || '192.168.1.38';
         Alert.alert(
-          'Moonlight no disponible',
-          'No se pudo abrir Moonlight automáticamente. Comprueba que la app esté instalada.'
+          'Abrir Moonlight en iOS',
+          `La app oficial de Moonlight en iOS no permite abrirse mediante enlace directo desde otras apps.\n\nAbre Moonlight manualmente y conéctate a:\n• LAN: ${hostInfo}\n• Estado: ${device.online ? 'Encendido y listo' : 'Dormido (usa Wake primero)'}`,
+          [{ text: 'Entendido' }]
         );
       }
     },
@@ -224,29 +226,58 @@ export function DevicesScreen({
   const handleAiGpuAction = useCallback(
     async (device: DeviceSummary) => {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      const isPc = device.kind === 'desktop' || device.id === 'pc';
+      const isPc =
+        device.kind === 'desktop' ||
+        device.id === 'pc' ||
+        device.id === 'pc-principal';
       if (isPc) {
         const running = Boolean(
           device.tintero?.running ?? device.tintero?.online ?? device.tintero?.active
         );
+        const modelText = device.tintero?.model ? `\nModelo activo: ${device.tintero.model}` : '';
         const nextAction = running ? 'stop' : 'start';
-        setBusyAction(`tintero:${device.id}`);
-        try {
-          await api.controlTintero(nextAction);
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-          showFeedback(
-            nextAction === 'start'
-              ? 'Tintero (:8085) iniciado en PC'
-              : 'Tintero (:8085) detenido'
-          );
-          await loadDevices(false);
-        } catch (err) {
-          showFeedback(
-            err instanceof Error ? err.message : 'No se pudo controlar Tintero.'
-          );
-        } finally {
-          setBusyAction(null);
-        }
+        const actionLabel = running ? 'Detener Tintero' : 'Iniciar Tintero';
+
+        Alert.alert(
+          'Motor IA · Tintero (:8085)',
+          `Equipo: ${device.name}\nGPU: NVIDIA RTX 4070 (12 GB)\nEstado: ${
+            running ? 'Activo en :8085' : 'Detenido'
+          }${modelText}`,
+          [
+            { text: 'Cerrar', style: 'cancel' },
+            {
+              text: actionLabel,
+              style: running ? 'destructive' : 'default',
+              onPress: async () => {
+                setBusyAction(`tintero:${device.id}`);
+                try {
+                  await api.controlTintero(nextAction);
+                  Haptics.notificationAsync(
+                    Haptics.NotificationFeedbackType.Success
+                  ).catch(() => {});
+                  showFeedback(
+                    nextAction === 'start'
+                      ? 'Tintero (:8085) iniciado en PC'
+                      : 'Tintero (:8085) detenido'
+                  );
+                  await loadDevices(false);
+                } catch (err) {
+                  Haptics.notificationAsync(
+                    Haptics.NotificationFeedbackType.Error
+                  ).catch(() => {});
+                  Alert.alert(
+                    'Agente Tintero no instalado aún',
+                    err instanceof Error
+                      ? err.message
+                      : 'Para encender/apagar Tintero remotamente sin SSH hay que activar tintero-agent en Arch Linux.'
+                  );
+                } finally {
+                  setBusyAction(null);
+                }
+              },
+            },
+          ]
+        );
         return;
       }
 
@@ -254,9 +285,14 @@ export function DevicesScreen({
       const vram =
         m?.vram_used_mib != null && m?.vram_total_mib != null
           ? `${mibToGb(m.vram_used_mib)} / ${mibToGb(m.vram_total_mib)}`
-          : 'Sin lectura VRAM';
-      const temp = m?.gpu_temp_c != null ? ` · ${m.gpu_temp_c}°C` : '';
-      showFeedback(`${formatGpuShort(m?.gpu_model)}: ${vram}${temp}`);
+          : 'En reposo (0 MB)';
+      const temp = m?.gpu_temp_c != null ? `${m.gpu_temp_c} °C` : '—';
+      const usage = m?.gpu_usage_pct != null ? `${Math.round(m.gpu_usage_pct)}%` : '0%';
+      Alert.alert(
+        `GPU · ${formatGpuShort(m?.gpu_model || 'RTX 3050')}`,
+        `Temperatura: ${temp}\nUso GPU: ${usage}\nVRAM: ${vram}\n\nReservada libre para futuro stack de voz local (sin LLM residente).`,
+        [{ text: 'Cerrar' }]
+      );
     },
     [loadDevices, showFeedback]
   );

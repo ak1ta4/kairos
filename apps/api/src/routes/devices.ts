@@ -287,6 +287,8 @@ export function createDevicesRoutes(
       disk_pct: asNumber(rootDisk?.pct),
       gpu_temp_c: homelabGpuTemp,
       gpu_util_pct: asNumber(gpuObj.uso_pct),
+      vram_used_mib: asNumber(gpuObj.vram_usada_mib),
+      vram_total_mib: asNumber(gpuObj.vram_total_mib),
       docker_running: homelabDockerRun,
       docker_total: homelabDockerTot,
       tintero_running: null,

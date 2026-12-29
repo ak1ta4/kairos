@@ -224,6 +224,8 @@ export interface DeviceSummary {
   disk_pct: number | null;
   gpu_temp_c: number | null;
   gpu_util_pct: number | null;
+  vram_used_mib?: number | null;
+  vram_total_mib?: number | null;
   docker_running: number | null;
   docker_total: number | null;
   tintero_running: boolean | null;

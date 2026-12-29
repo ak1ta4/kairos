@@ -19,6 +19,7 @@ import type {
   FileListResponse,
   FileRoot,
   FileTextResponse,
+  QbitQueueResponse,
   QuickExpense,
   QuickNote,
   Reminder,
@@ -473,6 +474,20 @@ export const api = {
     );
   },
 
+  async getQbitQueue(): Promise<QbitQueueResponse> {
+    return request<QbitQueueResponse>('/api/control/qbittorrent');
+  },
+
+  async controlQbitTorrent(
+    hash: string,
+    action: 'pause' | 'resume'
+  ): Promise<ControlActionResponse> {
+    return request<ControlActionResponse>(
+      `/api/control/qbittorrent/${encodeURIComponent(hash)}/${encodeURIComponent(action)}`,
+      { method: 'POST' }
+    );
+  },
+
   async getNote(): Promise<QuickNote> {
     const data = await request<{ note?: QuickNote } & Partial<QuickNote>>('/api/note');
     if (data.note) return data.note;
@@ -529,6 +544,8 @@ export const api = {
       const gpuModel = typeof raw.gpu === 'string' ? raw.gpu : null;
       const gpuTemp = typeof raw.gpu_temp_c === 'number' ? raw.gpu_temp_c : null;
       const gpuUtil = typeof raw.gpu_util_pct === 'number' ? raw.gpu_util_pct : null;
+      const vramUsed = typeof raw.vram_used_mib === 'number' ? raw.vram_used_mib : null;
+      const vramTotal = typeof raw.vram_total_mib === 'number' ? raw.vram_total_mib : null;
       const dockerRun = typeof raw.docker_running === 'number' ? raw.docker_running : null;
       const dockerTot = typeof raw.docker_total === 'number' ? raw.docker_total : null;
       const existingMetrics =
@@ -589,6 +606,9 @@ export const api = {
                 : undefined),
           gpu_model: existingMetrics?.gpu_model ?? gpuModel,
           gpu_temp_c: existingMetrics?.gpu_temp_c ?? gpuTemp,
+          gpu_usage_pct: existingMetrics?.gpu_usage_pct ?? gpuUtil,
+          vram_used_mib: existingMetrics?.vram_used_mib ?? vramUsed,
+          vram_total_mib: existingMetrics?.vram_total_mib ?? vramTotal,
           gpu_label:
             existingMetrics?.gpu_label ??
             (typeof raw.gpu_label === 'string'

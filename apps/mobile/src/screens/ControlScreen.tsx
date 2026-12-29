@@ -36,6 +36,8 @@ import type {
   ControlStatusResponse,
   HomelabContainer,
   HomelabServiceItem,
+  QbitQueueResponse,
+  QbitTorrentItem,
   TinteroAction,
 } from '../types';
 
@@ -44,14 +46,58 @@ interface ControlScreenProps {
   bottomInset?: number;
 }
 
-type SubTabKey = 'resumen' | 'contenedores' | 'seguridad';
+type SubTabKey = 'resumen' | 'contenedores' | 'descargas' | 'seguridad';
 type ContainerFilter = 'all' | 'running' | 'issues';
+type QbitFilter = 'all' | 'active' | 'completed';
 
 const SUB_TABS: ReadonlyArray<{ key: SubTabKey; label: string }> = [
   { key: 'resumen', label: 'Resumen' },
-  { key: 'contenedores', label: 'Contenedores' },
+  { key: 'contenedores', label: 'Docker' },
+  { key: 'descargas', label: 'Descargas' },
   { key: 'seguridad', label: 'Seguridad' },
 ];
+
+function formatSpeed(bytesPerSec: number): string {
+  if (!bytesPerSec || bytesPerSec <= 0) return '0 B/s';
+  if (bytesPerSec >= 1024 * 1024) return `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`;
+  if (bytesPerSec >= 1024) return `${(bytesPerSec / 1024).toFixed(0)} KB/s`;
+  return `${bytesPerSec} B/s`;
+}
+
+function formatSizeBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(0)} MB`;
+  return `${(bytes / 1024).toFixed(0)} KB`;
+}
+
+function formatEta(etaSec: number): string {
+  if (!etaSec || etaSec < 0 || etaSec >= 8640000) return '∞';
+  const h = Math.floor(etaSec / 3600);
+  const m = Math.floor((etaSec % 3600) / 60);
+  const s = etaSec % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+function isTorrentPaused(state: string): boolean {
+  const s = state.toLowerCase();
+  return s.includes('paused') || s.includes('stopped');
+}
+
+function formatTorrentState(state: string): string {
+  const s = state.toLowerCase();
+  if (s === 'downloading' || s === 'forceddl' || s === 'metadl') return 'Descargando';
+  if (s === 'stalleddl') return 'Esperando peers';
+  if (s === 'queueddl') return 'En cola';
+  if (s === 'pauseddl' || s === 'stoppeddl') return 'Pausado';
+  if (s === 'uploading' || s === 'forcedup' || s === 'stalledup') return 'Sembrando';
+  if (s === 'pausedup' || s === 'stoppedup') return 'Completado';
+  if (s.includes('checking')) return 'Verificando';
+  if (s === 'error' || s === 'missingfiles') return 'Error';
+  return state;
+}
 
 const SYSTEMD_LABELS: Record<string, string> = {
   'homelab-antivirus.service': 'Antivirus nocturno',
@@ -165,6 +211,9 @@ export function ControlScreen({
 
   const [status, setStatus] = useState<ControlStatusResponse | null>(null);
   const [audit, setAudit] = useState<ControlAuditEntry[]>([]);
+  const [qbit, setQbit] = useState<QbitQueueResponse | null>(null);
+  const [qbitFilter, setQbitFilter] = useState<QbitFilter>('all');
+  const [qbitBusyHash, setQbitBusyHash] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [offline, setOffline] = useState(false);
@@ -255,13 +304,15 @@ export function ControlScreen({
       }
     }
     try {
-      const [st, aud, prefs] = await Promise.all([
+      const [st, aud, prefs, qb] = await Promise.all([
         api.getControlStatus(),
         api.getControlAudit().catch(() => []),
         api.getPreferences().catch(() => null),
+        api.getQbitQueue().catch(() => null),
       ]);
       setStatus(st);
       setAudit(aud);
+      if (qb) setQbit(qb);
       if (prefs) {
         setShortcutOrder(prefs.shortcut_order ?? []);
         cache.setPreferences(prefs).catch(() => {});
@@ -331,6 +382,35 @@ export function ControlScreen({
       setTinteroBusy(false);
     }
   }
+
+  async function handleToggleTorrent(item: QbitTorrentItem) {
+    if (qbitBusyHash) return;
+    const paused = isTorrentPaused(item.state);
+    const nextAction = paused ? 'resume' : 'pause';
+    setQbitBusyHash(item.hash);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    try {
+      await api.controlQbitTorrent(item.hash, nextAction);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      const updated = await api.getQbitQueue().catch(() => null);
+      if (updated) setQbit(updated);
+    } catch {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+    } finally {
+      setQbitBusyHash(null);
+    }
+  }
+
+  const filteredTorrents = useMemo(() => {
+    const list = qbit?.torrents ?? [];
+    if (qbitFilter === 'active') {
+      return list.filter((t) => t.progress < 1 || t.dlspeed > 0 || t.upspeed > 0);
+    }
+    if (qbitFilter === 'completed') {
+      return list.filter((t) => t.progress >= 1);
+    }
+    return list;
+  }, [qbit?.torrents, qbitFilter]);
 
   function openContainerSheet(c: HomelabContainer) {
     Haptics.selectionAsync().catch(() => {});
@@ -1302,7 +1382,189 @@ export function ControlScreen({
             </GlassCard>
           </ScrollView>
 
-          {/* ==================== PAGE 3: SEGURIDAD ==================== */}
+          {/* ==================== PAGE 3: DESCARGAS (QBITTORRENT) ==================== */}
+          <ScrollView
+            style={{ width: pageWidth }}
+            contentContainerStyle={[
+              styles.pageContent,
+              { paddingBottom: bottomInset + 24 },
+            ]}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => loadData(true)}
+                tintColor={theme.accent}
+              />
+            }
+          >
+            {/* Transfer Summary Card */}
+            <GlassCard radius={20} contentStyle={styles.qbitHeroCard}>
+              <View style={styles.qbitHeroRow}>
+                <View style={styles.qbitStatCol}>
+                  <Text style={[styles.qbitStatLabel, { color: theme.textTertiary }]}>
+                    ↓ BAJADA
+                  </Text>
+                  <Text style={[styles.qbitStatVal, { color: theme.gruvGreen }]}>
+                    {formatSpeed(qbit?.transfer?.dl_speed ?? 0)}
+                  </Text>
+                </View>
+                <View style={[styles.qbitDivider, { backgroundColor: theme.separator }]} />
+                <View style={styles.qbitStatCol}>
+                  <Text style={[styles.qbitStatLabel, { color: theme.textTertiary }]}>
+                    ↑ SUBIDA
+                  </Text>
+                  <Text style={[styles.qbitStatVal, { color: theme.accent }]}>
+                    {formatSpeed(qbit?.transfer?.up_speed ?? 0)}
+                  </Text>
+                </View>
+                <View style={[styles.qbitDivider, { backgroundColor: theme.separator }]} />
+                <View style={styles.qbitStatCol}>
+                  <Text style={[styles.qbitStatLabel, { color: theme.textTertiary }]}>
+                    COLA
+                  </Text>
+                  <Text style={[styles.qbitStatVal, { color: theme.text }]}>
+                    {qbit?.torrents?.length ?? 0}
+                  </Text>
+                </View>
+              </View>
+            </GlassCard>
+
+            {/* Filter Pills */}
+            <View style={styles.filterRow}>
+              {(
+                [
+                  { key: 'all', label: `Todos (${qbit?.torrents?.length ?? 0})` },
+                  {
+                    key: 'active',
+                    label: `Activos (${
+                      (qbit?.torrents ?? []).filter(
+                        (t) => t.progress < 1 || t.dlspeed > 0 || t.upspeed > 0
+                      ).length
+                    })`,
+                  },
+                  {
+                    key: 'completed',
+                    label: `Listos (${
+                      (qbit?.torrents ?? []).filter((t) => t.progress >= 1).length
+                    })`,
+                  },
+                ] as const
+              ).map((f) => {
+                const active = qbitFilter === f.key;
+                return (
+                  <Pressable
+                    key={f.key}
+                    onPress={() => {
+                      Haptics.selectionAsync().catch(() => {});
+                      setQbitFilter(f.key);
+                    }}
+                    style={[
+                      styles.filterPill,
+                      {
+                        backgroundColor: active ? theme.accent : theme.glassFillSubtle,
+                        borderColor: active ? theme.accent : theme.glassBorder,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.filterPillText,
+                        { color: active ? theme.accentText : theme.textSecondary },
+                      ]}
+                    >
+                      {f.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {/* Torrent List */}
+            <GlassCard radius={20} contentStyle={styles.listCardPad}>
+              {!qbit?.available ? (
+                <Text style={[styles.emptyMsg, { color: theme.textSecondary }]}>
+                  {qbit?.error
+                    ? `qBittorrent no disponible (${qbit.error})`
+                    : 'qBittorrent no conectado.'}
+                </Text>
+              ) : filteredTorrents.length === 0 ? (
+                <Text style={[styles.emptyMsg, { color: theme.textSecondary }]}>
+                  No hay descargas en esta vista.
+                </Text>
+              ) : (
+                filteredTorrents.map((t, idx) => {
+                  const pct = clampPct(t.progress * 100);
+                  const paused = isTorrentPaused(t.state);
+                  const done = pct >= 100;
+                  const busy = qbitBusyHash === t.hash;
+                  const barColor = done
+                    ? theme.gruvGreen
+                    : paused
+                      ? theme.textTertiary
+                      : theme.accent;
+                  return (
+                    <View
+                      key={t.hash}
+                      style={[
+                        styles.qbitRow,
+                        idx > 0 && {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: theme.separator,
+                        },
+                      ]}
+                    >
+                      <View style={styles.qbitRowTop}>
+                        <View style={styles.qbitTitleWrap}>
+                          <Text
+                            style={[styles.qbitName, { color: theme.text }]}
+                            numberOfLines={2}
+                          >
+                            {t.name}
+                          </Text>
+                          <Text
+                            style={[styles.qbitMeta, { color: theme.textTertiary }]}
+                            numberOfLines={1}
+                          >
+                            {formatTorrentState(t.state)} · {formatSizeBytes(t.size)} ·{' '}
+                            {pct.toFixed(0)}%
+                            {t.dlspeed > 0 ? ` · ↓ ${formatSpeed(t.dlspeed)}` : ''}
+                            {!done && t.dlspeed > 0 ? ` · ETA ${formatEta(t.eta)}` : ''}
+                          </Text>
+                        </View>
+
+                        <Pressable
+                          onPress={() => handleToggleTorrent(t)}
+                          disabled={busy}
+                          style={({ pressed }) => [
+                            styles.qbitToggleBtn,
+                            {
+                              backgroundColor: theme.glassFillSubtle,
+                              borderColor: theme.glassBorder,
+                              opacity: busy ? 0.5 : pressed ? 0.75 : 1,
+                            },
+                          ]}
+                        >
+                          {busy ? (
+                            <ActivityIndicator size="small" color={theme.accent} />
+                          ) : (
+                            <Ionicons
+                              name={paused ? 'play' : 'pause'}
+                              size={15}
+                              color={paused ? theme.gruvGreen : theme.text}
+                            />
+                          )}
+                        </Pressable>
+                      </View>
+                      <AnimatedBar pct={pct} color={barColor} height={4} />
+                    </View>
+                  );
+                })
+              )}
+            </GlassCard>
+          </ScrollView>
+
+          {/* ==================== PAGE 4: SEGURIDAD ==================== */}
           <ScrollView
             style={{ width: pageWidth }}
             contentContainerStyle={[
@@ -2472,5 +2734,87 @@ const styles = StyleSheet.create({
   resultText: {
     fontSize: 13,
     flex: 1,
+  },
+  qbitHeroCard: {
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+  },
+  qbitHeroRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  qbitStatCol: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 3,
+  },
+  qbitStatLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.7,
+  },
+  qbitStatVal: {
+    fontSize: 16,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  qbitDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 28,
+  },
+  qbitRow: {
+    paddingVertical: 12,
+    gap: 8,
+  },
+  qbitRowTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  qbitTitleWrap: {
+    flex: 1,
+    gap: 3,
+  },
+  qbitName: {
+    fontSize: 14,
+    fontWeight: '600',
+    lineHeight: 18,
+  },
+  qbitMeta: {
+    fontSize: 11,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+  },
+  qbitToggleBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  filterPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  filterPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  listCardPad: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  emptyMsg: {
+    fontSize: 13,
+    textAlign: 'center',
+    paddingVertical: 18,
   },
 });

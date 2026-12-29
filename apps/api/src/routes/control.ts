@@ -442,6 +442,121 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
     }
   );
 
+  app.get('/qbittorrent', requireAuth(db, ['full']), requireAdmin(), async (c) => {
+    const baseUrl = (process.env.QBITTORRENT_URL || 'http://172.30.0.13:8080').replace(/\/+$/, '');
+    try {
+      const [transferRes, torrentsRes] = await Promise.all([
+        fetch(`${baseUrl}/api/v2/transfer/info`, { signal: AbortSignal.timeout(3000) }),
+        fetch(`${baseUrl}/api/v2/torrents/info?sort=added_on&reverse=true`, {
+          signal: AbortSignal.timeout(3000),
+        }),
+      ]);
+      if (!transferRes.ok || !torrentsRes.ok) {
+        return c.json({
+          available: false,
+          error: `qBittorrent HTTP ${transferRes.status}/${torrentsRes.status}`,
+          transfer: null,
+          torrents: [],
+        });
+      }
+      const transferRaw = (await transferRes.json()) as Record<string, unknown>;
+      const torrentsRaw = (await torrentsRes.json()) as Array<Record<string, unknown>>;
+      const torrents = Array.isArray(torrentsRaw)
+        ? torrentsRaw.slice(0, 60).map((t) => ({
+            hash: String(t.hash ?? ''),
+            name: String(t.name ?? 'Sin nombre'),
+            state: String(t.state ?? 'unknown'),
+            progress: typeof t.progress === 'number' ? t.progress : 0,
+            size: typeof t.size === 'number' ? t.size : 0,
+            dlspeed: typeof t.dlspeed === 'number' ? t.dlspeed : 0,
+            upspeed: typeof t.upspeed === 'number' ? t.upspeed : 0,
+            eta: typeof t.eta === 'number' ? t.eta : 8640000,
+            category: String(t.category ?? ''),
+            added_on: typeof t.added_on === 'number' ? t.added_on : 0,
+            num_seeds: typeof t.num_seeds === 'number' ? t.num_seeds : 0,
+            num_leechs: typeof t.num_leechs === 'number' ? t.num_leechs : 0,
+          }))
+        : [];
+
+      return c.json({
+        available: true,
+        transfer: {
+          dl_speed: typeof transferRaw.dl_info_speed === 'number' ? transferRaw.dl_info_speed : 0,
+          up_speed: typeof transferRaw.up_info_speed === 'number' ? transferRaw.up_info_speed : 0,
+          dht_nodes: typeof transferRaw.dht_nodes === 'number' ? transferRaw.dht_nodes : 0,
+          connection_status: String(transferRaw.connection_status ?? 'unknown'),
+        },
+        torrents,
+      });
+    } catch (err) {
+      return c.json({
+        available: false,
+        error: err instanceof Error ? err.message : 'qBittorrent inaccesible',
+        transfer: null,
+        torrents: [],
+      });
+    }
+  });
+
+  app.post(
+    '/qbittorrent/:hash/:action',
+    requireAuth(db, ['full']),
+    requireAdmin(),
+    async (c) => {
+      const auth = c.get('auth');
+      const hash = (c.req.param('hash') ?? '').trim();
+      const action = c.req.param('action');
+      if (!/^[a-fA-F0-9]{16,64}$/.test(hash) && hash !== 'all') {
+        return c.json({ error: 'Invalid torrent hash' }, 400);
+      }
+      if (action !== 'pause' && action !== 'resume') {
+        return c.json({ error: 'Action must be pause or resume' }, 400);
+      }
+
+      const baseUrl = (process.env.QBITTORRENT_URL || 'http://172.30.0.13:8080').replace(/\/+$/, '');
+      const now = new Date().toISOString();
+      const v5Endpoint = action === 'pause' ? 'stop' : 'start';
+      const v4Endpoint = action === 'pause' ? 'pause' : 'resume';
+
+      try {
+        let res = await fetch(`${baseUrl}/api/v2/torrents/${v5Endpoint}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: `hashes=${encodeURIComponent(hash)}`,
+          signal: AbortSignal.timeout(4000),
+        });
+        if (res.status === 404) {
+          res = await fetch(`${baseUrl}/api/v2/torrents/${v4Endpoint}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `hashes=${encodeURIComponent(hash)}`,
+            signal: AbortSignal.timeout(4000),
+          });
+        }
+        if (!res.ok) {
+          db.prepare(
+            `INSERT INTO control_audit (user_id, action, target, result, created_at)
+             VALUES (?, ?, ?, ?, ?)`
+          ).run(auth.user.id, `qbit:${action}`, hash.slice(0, 12), `error: HTTP ${res.status}`, now);
+          return c.json({ error: `qBittorrent HTTP ${res.status}` }, 502);
+        }
+
+        db.prepare(
+          `INSERT INTO control_audit (user_id, action, target, result, created_at)
+           VALUES (?, ?, ?, 'ok', ?)`
+        ).run(auth.user.id, `qbit:${action}`, hash.slice(0, 12), now);
+        return c.json({
+          ok: true,
+          action,
+          message: action === 'pause' ? 'Torrent pausado' : 'Torrent reanudado',
+        });
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : 'qBittorrent unreachable';
+        return c.json({ error: 'No se pudo contactar con qBittorrent', detail }, 502);
+      }
+    }
+  );
+
   app.get('/audit', requireAuth(db, ['full']), requireAdmin(), (c) => {
     const limitParam = Number(c.req.query('limit'));
     const limit =
