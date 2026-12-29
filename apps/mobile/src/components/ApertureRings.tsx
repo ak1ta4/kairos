@@ -31,17 +31,15 @@ export function getApertureRingColors(
   tempPct: number,
   isDark: boolean
 ): { cpu: string; ram: string; temp: string } {
-  const cpuOk = isDark ? '#34C759' : '#248A3D';
-  const ramOk = isDark ? '#63D471' : '#2F9E59';
-  const tempOk = isDark ? '#8EC07C' : '#427B58';
-  const amber = isDark ? '#FABD2F' : '#D97706';
+  const green = isDark ? '#34C759' : '#248A3D';
+  const amber = isDark ? '#FABD2F' : '#D79921';
   const orange = isDark ? '#FE8019' : '#D65D0E';
   const red = isDark ? '#FF453A' : '#DC2626';
 
   return {
-    cpu: cpuPct >= 88 ? red : cpuPct >= 70 ? amber : cpuOk,
-    ram: ramPct >= 90 ? red : ramPct >= 78 ? amber : ramOk,
-    temp: tempPct >= 84 ? red : tempPct >= 68 ? orange : tempOk,
+    cpu: cpuPct >= 88 ? red : green,
+    ram: ramPct >= 92 ? red : amber,
+    temp: tempPct >= 80 ? red : orange,
   };
 }
 
@@ -80,7 +78,7 @@ function AnimatedRing({
         cy={cy}
         r={r}
         stroke={trackColor}
-        strokeWidth={2.5}
+        strokeWidth={5}
         fill="none"
       />
       <AnimatedCircle
@@ -88,7 +86,7 @@ function AnimatedRing({
         cy={cy}
         r={r}
         stroke={color}
-        strokeWidth={3.2}
+        strokeWidth={5.5}
         strokeLinecap="round"
         strokeDasharray={`${circumference} ${circumference}`}
         animatedProps={animatedProps}
@@ -176,7 +174,7 @@ export function ApertureRings({
           </RadialGradient>
         </Defs>
 
-        {/* Outer: CPU (Intuitive Green -> Amber -> Red) */}
+        {/* Outer: CPU (Apple Green #34C759) */}
         <AnimatedRing
           cx={cx}
           cy={cy}
@@ -186,7 +184,7 @@ export function ApertureRings({
           trackColor={trackColor}
         />
 
-        {/* Middle: RAM (Intuitive Cyan-Blue -> Amber -> Red) */}
+        {/* Middle: RAM (Gruvbox Amber #FABD2F) */}
         <AnimatedRing
           cx={cx}
           cy={cy}
@@ -196,7 +194,7 @@ export function ApertureRings({
           trackColor={trackColor}
         />
 
-        {/* Inner: Temp (Intuitive Emerald -> Amber -> Red) */}
+        {/* Inner: Temp (Gruvbox Orange #FE8019) */}
         <AnimatedRing
           cx={cx}
           cy={cy}
