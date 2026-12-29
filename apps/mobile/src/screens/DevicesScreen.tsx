@@ -155,6 +155,29 @@ export function DevicesScreen({
     port: number;
     gen_tps: string;
     mtp_pct: number;
+    telemetry?: {
+      state: string;
+      phase: string | null;
+      tok_s: number;
+      tok_s_mean: number;
+      prefill_tok_s: number;
+      peak_decode: number | null;
+      prompt_read: number;
+      prompt_total: number;
+      generated: number;
+      max_context: number;
+      speculation: string | null;
+      gpu_util: number | null;
+      gpu_temp: number | null;
+      gpu_power_w: number | null;
+      gpu_power_limit_w: number | null;
+      vram_used_gb: number | null;
+      vram_total_gb: number | null;
+      cpu_pct: number | null;
+      ram_used_gb: number | null;
+      ram_total_gb: number | null;
+      requests: number;
+    } | null;
     last_error?: string | null;
     models: Array<{ id: 'iq3' | 'q4'; label: string; desc: string }>;
     engines: Array<{ id: 'tintero' | 'llama' | 'strata' | 'ollama'; label: string; installed: boolean; active: boolean }>;
@@ -290,6 +313,7 @@ export function DevicesScreen({
         port: st.port || 8085,
         gen_tps: st.gen_tps || '0.0',
         mtp_pct: st.mtp_pct || 0,
+        telemetry: st.telemetry ?? null,
         last_error: st.last_error ?? null,
         models: st.models?.length
           ? st.models
@@ -337,6 +361,15 @@ export function DevicesScreen({
       if (!silent) setAiLoading(false);
     }
   }, [devices]);
+
+  // Live telemetry polling (every 2.5s) while IA/GPU sheet is open and Tintero is active
+  useEffect(() => {
+    if (!aiSheetOpen || !aiAgentState?.active || aiBusy) return;
+    const id = setInterval(() => {
+      loadAiAgentStatus(true);
+    }, 2500);
+    return () => clearInterval(id);
+  }, [aiSheetOpen, aiAgentState?.active, aiBusy, loadAiAgentStatus]);
 
   const handleSelectModelProfile = useCallback(
     async (profile: 'iq3' | 'q4') => {
@@ -1066,19 +1099,96 @@ export function DevicesScreen({
                 </View>
 
                 {aiAgentState ? (
-                  <View
-                    style={[
-                      styles.aiTelemetryRow,
-                      {
-                        backgroundColor: theme.glassFillSubtle,
-                        borderColor: theme.glassBorder,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.aiEngineSub, { color: theme.textSecondary }]}>
-                      Puerto :{aiAgentState.port} · {aiAgentState.gen_tps} tok/s · MTP {aiAgentState.mtp_pct}%
-                    </Text>
-                  </View>
+                  aiAgentState.telemetry ? (
+                    <View style={styles.aiTelemetryBlock}>
+                      <View style={styles.aiTelemetryHeader}>
+                        <View style={styles.aiEngineTop}>
+                          <View
+                            style={[
+                              styles.liveDot,
+                              {
+                                backgroundColor:
+                                  aiAgentState.telemetry.state === 'reading' ||
+                                  aiAgentState.telemetry.state === 'writing'
+                                    ? theme.accent
+                                    : theme.gruvGreen,
+                              },
+                            ]}
+                          />
+                          <Text style={[styles.aiEngineSub, { color: theme.text, fontWeight: '600' }]}>
+                            {aiAgentState.telemetry.state === 'reading'
+                              ? `Leyendo prompt (${Math.round(aiAgentState.telemetry.prompt_read / 1000)}k / ${Math.round(aiAgentState.telemetry.prompt_total / 1000)}k)`
+                              : aiAgentState.telemetry.state === 'writing'
+                                ? `Generando (${aiAgentState.telemetry.generated} toks)`
+                                : 'En espera · Listo'}
+                          </Text>
+                        </View>
+                        <Text style={[styles.aiEngineSub, { color: theme.textTertiary }]}>
+                          :{aiAgentState.port} · {Math.round(aiAgentState.telemetry.max_context / 1024)}K
+                          {aiAgentState.telemetry.speculation ? ` · ${aiAgentState.telemetry.speculation}` : ''}
+                        </Text>
+                      </View>
+                      <View style={styles.aiTelemetryGrid}>
+                        <View style={[styles.aiStatTile, { backgroundColor: theme.glassFillSubtle, borderColor: theme.glassBorder }]}>
+                          <Text style={[styles.aiStatLbl, { color: theme.textTertiary }]}>DECODE</Text>
+                          <Text style={[styles.aiStatVal, { color: theme.accent }]}>
+                            {(aiAgentState.telemetry.tok_s || aiAgentState.telemetry.tok_s_mean || 0).toFixed(1)} tok/s
+                          </Text>
+                          {aiAgentState.telemetry.peak_decode != null ? (
+                            <Text style={[styles.aiStatSub, { color: theme.textTertiary }]}>
+                              Pico {aiAgentState.telemetry.peak_decode.toFixed(1)}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <View style={[styles.aiStatTile, { backgroundColor: theme.glassFillSubtle, borderColor: theme.glassBorder }]}>
+                          <Text style={[styles.aiStatLbl, { color: theme.textTertiary }]}>PREFILL</Text>
+                          <Text style={[styles.aiStatVal, { color: theme.text }]}>
+                            {Math.round(aiAgentState.telemetry.prefill_tok_s || 0)} tok/s
+                          </Text>
+                          <Text style={[styles.aiStatSub, { color: theme.textTertiary }]}>
+                            Req {aiAgentState.telemetry.requests}
+                          </Text>
+                        </View>
+                        <View style={[styles.aiStatTile, { backgroundColor: theme.glassFillSubtle, borderColor: theme.glassBorder }]}>
+                          <Text style={[styles.aiStatLbl, { color: theme.textTertiary }]}>VRAM</Text>
+                          <Text style={[styles.aiStatVal, { color: theme.text }]}>
+                            {aiAgentState.telemetry.vram_used_gb != null && aiAgentState.telemetry.vram_total_gb != null
+                              ? `${aiAgentState.telemetry.vram_used_gb} / ${aiAgentState.telemetry.vram_total_gb} GB`
+                              : '—'}
+                          </Text>
+                          <Text style={[styles.aiStatSub, { color: theme.textTertiary }]}>
+                            RAM {aiAgentState.telemetry.ram_used_gb ?? '—'} GB
+                          </Text>
+                        </View>
+                        <View style={[styles.aiStatTile, { backgroundColor: theme.glassFillSubtle, borderColor: theme.glassBorder }]}>
+                          <Text style={[styles.aiStatLbl, { color: theme.textTertiary }]}>GPU</Text>
+                          <Text style={[styles.aiStatVal, { color: theme.text }]}>
+                            {aiAgentState.telemetry.gpu_util != null ? `${aiAgentState.telemetry.gpu_util}%` : '—'}
+                            {aiAgentState.telemetry.gpu_temp != null ? ` · ${aiAgentState.telemetry.gpu_temp}°C` : ''}
+                          </Text>
+                          <Text style={[styles.aiStatSub, { color: theme.textTertiary }]}>
+                            {aiAgentState.telemetry.gpu_power_w != null
+                              ? `${aiAgentState.telemetry.gpu_power_w}W / ${aiAgentState.telemetry.gpu_power_limit_w ?? 200}W`
+                              : 'RTX 4070'}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                  ) : (
+                    <View
+                      style={[
+                        styles.aiTelemetryRow,
+                        {
+                          backgroundColor: theme.glassFillSubtle,
+                          borderColor: theme.glassBorder,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.aiEngineSub, { color: theme.textSecondary }]}>
+                        Puerto :{aiAgentState.port} · {aiAgentState.gen_tps} tok/s · MTP {aiAgentState.mtp_pct}%
+                      </Text>
+                    </View>
+                  )
                 ) : null}
               </>
             )}
@@ -1561,6 +1671,43 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     alignItems: 'center',
+  },
+  aiTelemetryBlock: {
+    gap: 8,
+    marginTop: 2,
+  },
+  aiTelemetryHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  aiTelemetryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  aiStatTile: {
+    width: '48.4%',
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 2,
+  },
+  aiStatLbl: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+  },
+  aiStatVal: {
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  aiStatSub: {
+    fontSize: 11,
+    fontWeight: '500',
   },
   aiPowerBtn: {
     flexDirection: 'row',

@@ -310,6 +310,45 @@ function readWinProfile() {
   }
 }
 
+async function fetchTinteroMetrics() {
+  try {
+    const r = await fetch('http://127.0.0.1:8085/metrics', { signal: AbortSignal.timeout(700) });
+    if (!r.ok) return null;
+    const m = await r.json();
+    const live = m?.live || {};
+    const hw = m?.hardware || {};
+    const eng = m?.engine || {};
+    const totals = m?.totals || {};
+    const gb = (bytes) => (typeof bytes === 'number' && bytes > 0 ? Number((bytes / (1024 ** 3)).toFixed(1)) : null);
+    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? Number(v.toFixed(1)) : null);
+    return {
+      state: typeof live.state === 'string' ? live.state : 'idle',
+      phase: typeof live.phase === 'string' ? live.phase : null,
+      tok_s: num(live.tok_s ?? hw.tok_s ?? 0) ?? 0,
+      tok_s_mean: num(live.tok_s_mean ?? hw.tok_s_mean ?? 0) ?? 0,
+      prefill_tok_s: num(live.prefill_tok_s_mean ?? hw.prefill_tok_s_mean ?? 0) ?? 0,
+      peak_decode: num(totals.peak_decode),
+      prompt_read: typeof live.prompt_read === 'number' ? live.prompt_read : 0,
+      prompt_total: typeof live.prompt_total === 'number' ? live.prompt_total : 0,
+      generated: typeof live.generated === 'number' ? live.generated : 0,
+      max_context: typeof eng.ctx === 'number' ? eng.ctx : typeof eng.max_context === 'number' ? eng.max_context : 131072,
+      speculation: Array.isArray(eng.speculation) && eng.speculation.length ? eng.speculation.join('+') : eng.dflash ? 'DFlash2' : null,
+      gpu_util: typeof hw.gpu_util === 'number' ? Math.round(hw.gpu_util) : null,
+      gpu_temp: typeof hw.gpu_temp === 'number' ? Math.round(hw.gpu_temp) : null,
+      gpu_power_w: typeof hw.gpu_power === 'number' ? Math.round(hw.gpu_power) : null,
+      gpu_power_limit_w: typeof hw.gpu_power_limit === 'number' ? Math.round(hw.gpu_power_limit) : null,
+      vram_used_gb: gb(hw.gpu_mem_used),
+      vram_total_gb: gb(hw.gpu_mem_total),
+      cpu_pct: num(hw.cpu),
+      ram_used_gb: gb(hw.ram_used),
+      ram_total_gb: gb(hw.ram_total),
+      requests: typeof totals.requests === 'number' ? totals.requests : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function getFullStatusWindows() {
   const paths = discoverWinPaths();
   const [
@@ -321,6 +360,7 @@ async function getFullStatusWindows() {
     tinteroTcpUp,
     llamaHttpUp,
     llamaTcpUp,
+    telemetry,
   ] = await Promise.all([
     checkWinProcess(['tintero-server.exe', 'tintero.exe']),
     checkWinProcess(['llama-server.exe']),
@@ -330,13 +370,15 @@ async function getFullStatusWindows() {
     checkTcpLocal(8085),
     checkHttpUp('http://127.0.0.1:8080/v1/models'),
     checkTcpLocal(8080),
+    fetchTinteroMetrics(),
   ]);
 
-  const tinteroRunning = tinteroProc || tinteroHttpUp || tinteroTcpUp;
+  const tinteroRunning = tinteroProc || tinteroHttpUp || tinteroTcpUp || Boolean(telemetry);
   const llamaRunning = llamaProc || llamaHttpUp || llamaTcpUp;
   const tinteroInstalled = Boolean(paths.tinteroExe || paths.tinteroScript || (await checkWinCommand('tintero')));
   const llamaInstalled = Boolean(paths.qwenScript || (await checkWinCommand('llama-server')));
   const profile = readWinProfile();
+  const liveTps = telemetry ? String(telemetry.tok_s || telemetry.tok_s_mean || 0) : '0.0';
 
   return {
     ok: true,
@@ -351,8 +393,9 @@ async function getFullStatusWindows() {
     profile,
     model: profile === 'q4' ? 'Qwen4-35B-A3B-Cyber-Q4_K_M.gguf' : 'Qwen4-35B-A3B-Cyber-IQ3_XXS.gguf',
     port: 8085,
-    gen_tps: '0.0',
+    gen_tps: liveTps,
     mtp_pct: 0,
+    telemetry,
     last_error: lastActionError,
     last_action_at: lastActionAt,
     detected_paths: paths,
@@ -569,15 +612,16 @@ async function getFullStatusLinux() {
     }
   }
 
-  const [tinteroU, strataU, ollamaUser, ollamaSys] = await Promise.all([
+  const [tinteroU, strataU, ollamaUser, ollamaSys, telemetry] = await Promise.all([
     checkUnitStateLinux(SERVICE_NAME, 'user'),
     checkUnitStateLinux('strata.service', 'user'),
     checkUnitStateLinux('ollama.service', 'user'),
     checkUnitStateLinux('ollama.service', 'system'),
+    fetchTinteroMetrics(),
   ]);
 
   const ollama = ollamaUser.installed ? ollamaUser : ollamaSys;
-  const tinteroActive = clanker ? Boolean(clanker.active) : tinteroU.active;
+  const tinteroActive = clanker ? Boolean(clanker.active) : tinteroU.active || Boolean(telemetry);
 
   return {
     ok: true,
@@ -588,8 +632,9 @@ async function getFullStatusLinux() {
     profile: clanker?.profile ?? 'iq3',
     model: clanker?.model ?? 'Qwen4-35B-A3B-Cyber',
     port: Number(clanker?.port || 8085),
-    gen_tps: clanker?.gen_tps ?? '0.0',
+    gen_tps: telemetry ? String(telemetry.tok_s || telemetry.tok_s_mean || clanker?.gen_tps || '0.0') : (clanker?.gen_tps ?? '0.0'),
     mtp_pct: clanker?.mtp_pct ?? 0,
+    telemetry,
     last_error: lastActionError,
     last_action_at: lastActionAt,
     models: [
@@ -743,16 +788,22 @@ const server = http.createServer(async (req, res) => {
       writeFileSync(targetFile, code, 'utf8');
       sendJson(res, 200, { ok: true, updated: true, restarting: true });
       setTimeout(() => {
-        if (existsSync(launcherFile)) {
+        server.close(() => {
           const child = spawn(
             'powershell.exe',
-            ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', launcherFile],
+            [
+              '-NoProfile',
+              '-WindowStyle',
+              'Hidden',
+              '-Command',
+              `Start-Sleep -Milliseconds 600; Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${launcherFile}"' -WindowStyle Hidden`,
+            ],
             { detached: true, stdio: 'ignore', windowsHide: true }
           );
           child.unref();
-        }
-        process.exit(0);
-      }, 300);
+          process.exit(0);
+        });
+      }, 200);
       return;
     } catch (err) {
       return sendJson(res, 500, { ok: false, error: err?.message || 'self-update failed' });
