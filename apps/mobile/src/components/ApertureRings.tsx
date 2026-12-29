@@ -31,16 +31,17 @@ export function getApertureRingColors(
   tempPct: number,
   isDark: boolean
 ): { cpu: string; ram: string; temp: string } {
-  const green = isDark ? '#34C759' : '#248A3D';
-  const blue = isDark ? '#38BDF8' : '#0284C7';
-  const mint = isDark ? '#30D158' : '#16A34A';
-  const amber = isDark ? '#FBBF24' : '#D97706';
+  const cpuOk = isDark ? '#34C759' : '#248A3D';
+  const ramOk = isDark ? '#63D471' : '#2F9E59';
+  const tempOk = isDark ? '#8EC07C' : '#427B58';
+  const amber = isDark ? '#FABD2F' : '#D97706';
+  const orange = isDark ? '#FE8019' : '#D65D0E';
   const red = isDark ? '#FF453A' : '#DC2626';
 
   return {
-    cpu: cpuPct >= 88 ? red : cpuPct >= 70 ? amber : green,
-    ram: ramPct >= 90 ? red : ramPct >= 78 ? amber : blue,
-    temp: tempPct >= 84 ? red : tempPct >= 68 ? amber : mint,
+    cpu: cpuPct >= 88 ? red : cpuPct >= 70 ? amber : cpuOk,
+    ram: ramPct >= 90 ? red : ramPct >= 78 ? amber : ramOk,
+    temp: tempPct >= 84 ? red : tempPct >= 68 ? orange : tempOk,
   };
 }
 
