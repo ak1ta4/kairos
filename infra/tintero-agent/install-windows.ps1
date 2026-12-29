@@ -14,9 +14,8 @@ $RunnerFile = "$InstallDir\run-agent.cmd"
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
-# Copiar agente desde esta misma carpeta (\\192.168.1.46\subidas\tintero-agent)
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-Copy-Item -Force "$ScriptDir\tintero-agent.mjs" $AgentFile
+# Descargar agente desde Kairos (LAN/Tailscale, sin depender de Samba)
+Invoke-WebRequest -Uri "http://192.168.1.46:3080/tintero-agent.mjs" -OutFile $AgentFile -UseBasicParsing
 
 # Crear lanzador con token
 @"
