@@ -461,8 +461,12 @@ export function DevicesScreen({
                         >
                           <Image
                             source={getDeviceImage(device)}
-                            style={styles.devicePhoto}
-                            resizeMode="cover"
+                            style={
+                              isTablet
+                                ? [styles.devicePhoto, { transform: [{ scale: 0.82 }] }]
+                                : styles.devicePhoto
+                            }
+                            resizeMode={isTablet ? 'contain' : 'cover'}
                           />
                         </View>
 
@@ -613,8 +617,16 @@ export function DevicesScreen({
               >
                 <Image
                   source={getDeviceImage(selectedDevice)}
-                  style={styles.sheetHeroPhoto}
-                  resizeMode="cover"
+                  style={
+                    selectedDevice.kind === 'tablet' || selectedDevice.id === 'ipad-air-m2'
+                      ? [styles.sheetHeroPhoto, { transform: [{ scale: 0.78 }] }]
+                      : styles.sheetHeroPhoto
+                  }
+                  resizeMode={
+                    selectedDevice.kind === 'tablet' || selectedDevice.id === 'ipad-air-m2'
+                      ? 'contain'
+                      : 'cover'
+                  }
                 />
               </View>
             </View>

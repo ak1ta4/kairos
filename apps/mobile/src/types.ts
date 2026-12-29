@@ -248,18 +248,24 @@ export interface HomelabSnapshot {
         medias?: number;
         graves?: number;
       };
+      frecuentes?: Array<{ regla?: string; n?: number }>;
+      agentes?: Array<{ id?: string; nombre?: string; estado?: string }>;
       n_graves_nuevas?: number;
     };
     suricata?: {
       contenedor?: string;
       reglas?: number;
       total_24h?: number;
+      por_gravedad?: Record<string, number>;
+      frecuentes?: Array<{ sid?: number; firma?: string; n?: number }>;
       n_graves_nuevas?: number;
     };
     antivirus?: {
       ok?: boolean;
       firmas?: number | string;
       archivos?: number;
+      duracion?: number;
+      errores?: number;
       n_infectados?: number;
     };
   };

@@ -32,6 +32,7 @@ import { ServiceIcon } from '../components/ServiceIcon';
 import { DraggableShortcutGrid } from '../components/DraggableShortcutGrid';
 import { FilesModal } from '../components/FilesModal';
 import type {
+  AiStatusResponse,
   ContainerAction,
   ControlAuditEntry,
   ControlStatusResponse,
@@ -212,6 +213,7 @@ export function ControlScreen({
 
   const [status, setStatus] = useState<ControlStatusResponse | null>(null);
   const [audit, setAudit] = useState<ControlAuditEntry[]>([]);
+  const [aiStatus, setAiStatus] = useState<AiStatusResponse | null>(null);
   const [qbit, setQbit] = useState<QbitQueueResponse | null>(null);
   const [qbitFilter, setQbitFilter] = useState<QbitFilter>('all');
   const [qbitBusyHash, setQbitBusyHash] = useState<string | null>(null);
@@ -306,15 +308,17 @@ export function ControlScreen({
       }
     }
     try {
-      const [st, aud, prefs, qb] = await Promise.all([
+      const [st, aud, prefs, qb, aiSt] = await Promise.all([
         api.getControlStatus(),
         api.getControlAudit().catch(() => []),
         api.getPreferences().catch(() => null),
         api.getQbitQueue().catch(() => null),
+        api.getAiStatus().catch(() => null),
       ]);
       setStatus(st);
       setAudit(aud);
       if (qb) setQbit(qb);
+      if (aiSt) setAiStatus(aiSt);
       if (prefs) {
         setShortcutOrder(prefs.shortcut_order ?? []);
         cache.setPreferences(prefs).catch(() => {});
@@ -1131,6 +1135,71 @@ export function ControlScreen({
                     </Text>
                   </Pressable>
                 </View>
+
+                <View
+                  style={[
+                    styles.rowDivider,
+                    { backgroundColor: theme.separator },
+                  ]}
+                />
+
+                {/* Row 3: API IA Status */}
+                <View style={styles.controlRow}>
+                  <View style={styles.controlLeft}>
+                    <View
+                      style={[
+                        styles.statusDot,
+                        {
+                          backgroundColor: aiStatus?.available
+                            ? theme.gruvGreen
+                            : theme.gruvRed,
+                        },
+                      ]}
+                    />
+                    <View style={styles.controlTextWrap}>
+                      <Text
+                        style={[styles.controlTitle, { color: theme.text }]}
+                        numberOfLines={1}
+                      >
+                        API IA · {aiStatus?.active_model || 'Sin modelo'}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.controlSub,
+                          { color: theme.textSecondary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {aiStatus?.available
+                          ? `UP · ${aiStatus.active_provider} · ${aiStatus.usage.used_today}/${aiStatus.usage.daily_limit} hoy`
+                          : 'Desconectada'}
+                      </Text>
+                    </View>
+                  </View>
+                  <View
+                    style={[
+                      styles.okBadge,
+                      {
+                        backgroundColor: aiStatus?.available
+                          ? theme.successSoft
+                          : theme.dangerSoft,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.okBadgeText,
+                        {
+                          color: aiStatus?.available
+                            ? theme.gruvGreen
+                            : theme.gruvRed,
+                        },
+                      ]}
+                    >
+                      {aiStatus?.available ? 'UP' : 'OFF'}
+                    </Text>
+                  </View>
+                </View>
               </GlassCard>
 
               {wolMsg ? (
@@ -1149,7 +1218,7 @@ export function ControlScreen({
               ) : null}
             </Animated.View>
 
-            {/* Rendimiento & Discos */}
+            {/* Rendimiento & Temperaturas */}
             <Animated.View
               entering={FadeInDown.delay(135)
                 .springify()
@@ -1158,11 +1227,63 @@ export function ControlScreen({
               style={styles.sectionBlock}
             >
               <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
-                RENDIMIENTO & DISCOS
+                RENDIMIENTO & TEMPERATURAS
               </Text>
               <GlassCard radius={20} contentStyle={styles.groupedCard}>
+                {/* CPU Load 1m / 5m / 15m Mini Bar Chart */}
+                {snap?.host?.load_avg && snap.host.load_avg.length > 0 && (
+                  <View style={styles.chartBlock}>
+                    <View style={styles.metricRowHeader}>
+                      <Text style={[styles.metricLabel, { color: theme.text }]}>
+                        Carga CPU (1m · 5m · 15m)
+                      </Text>
+                      <Text style={[styles.metricValue, { color: theme.textSecondary }]}>
+                        {snap.host.load_avg.slice(0, 3).map((n) => n.toFixed(2)).join(' · ')}
+                      </Text>
+                    </View>
+                    <View style={styles.loadBarsRow}>
+                      {(['1 min', '5 min', '15 min'] as const).map((lbl, i) => {
+                        const val = snap.host?.load_avg?.[i] ?? 0;
+                        const pct = clampPct((val / 4) * 100);
+                        const barColor =
+                          pct >= 85
+                            ? theme.gruvRed
+                            : pct >= 65
+                              ? theme.gruvYellow
+                              : theme.gruvGreen;
+                        return (
+                          <View key={lbl} style={styles.loadBarCol}>
+                            <View
+                              style={[
+                                styles.loadBarTrack,
+                                { backgroundColor: theme.glassFillSubtle },
+                              ]}
+                            >
+                              <View
+                                style={[
+                                  styles.loadBarFill,
+                                  {
+                                    height: `${Math.max(12, Math.round(pct))}%`,
+                                    backgroundColor: barColor,
+                                  },
+                                ]}
+                              />
+                            </View>
+                            <Text style={[styles.loadBarVal, { color: theme.text }]}>
+                              {val.toFixed(2)}
+                            </Text>
+                            <Text style={[styles.loadBarLbl, { color: theme.textTertiary }]}>
+                              {lbl}
+                            </Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </View>
+                )}
+
                 <FlatMetricRow
-                  isFirst
+                  isFirst={!snap?.host?.load_avg?.length}
                   label="RAM"
                   valueText={
                     ramTotal > 0
@@ -1170,6 +1291,7 @@ export function ControlScreen({
                       : '—'
                   }
                   pct={ramPct}
+                  color={ramPct > 85 ? theme.gruvRed : theme.gruvYellow}
                 />
                 {swapTotal > 0 && (
                   <FlatMetricRow
@@ -1179,24 +1301,93 @@ export function ControlScreen({
                     color={swapPct > 85 ? theme.gruvRed : theme.gruvYellow}
                   />
                 )}
-                {(snap?.discos ?? []).map((disk) => (
-                  <FlatMetricRow
-                    key={disk.punto}
-                    label={formatDiskLabel(disk.punto)}
-                    valueText={`${disk.usado_gb.toFixed(0)} / ${disk.total_gb.toFixed(0)} GB · ${Math.round(disk.pct)}%`}
-                    pct={disk.pct}
-                  />
-                ))}
+                {(snap?.temperaturas ?? []).map((t) => {
+                  const pct = clampPct((t.celsius / 95) * 100);
+                  const col =
+                    t.celsius >= 80
+                      ? theme.gruvRed
+                      : t.celsius >= 65
+                        ? theme.accent
+                        : theme.gruvGreen;
+                  return (
+                    <FlatMetricRow
+                      key={t.sensor}
+                      label={`Temp · ${t.sensor}`}
+                      valueText={`${Math.round(t.celsius)} °C`}
+                      pct={pct}
+                      color={col}
+                    />
+                  );
+                })}
                 {gpu && (
                   <FlatMetricRow
-                    label={formatGpuShortName(gpu.modelo)}
-                    valueText={`${gpu.temp_c ?? '—'}°C · ${gpu.vram_usada_mib ?? 0}/${gpu.vram_total_mib ?? 0} MiB`}
-                    pct={gpuVramPct}
+                    label={`GPU · ${formatGpuShortName(gpu.modelo)}`}
+                    valueText={`${gpu.temp_c ?? '—'} °C · ${gpu.vram_usada_mib ?? 0}/${gpu.vram_total_mib ?? 0} MiB`}
+                    pct={gpu.temp_c != null ? clampPct((gpu.temp_c / 95) * 100) : gpuVramPct}
                     color={
-                      gpuVramPct > 85 ? theme.gruvRed : theme.gruvAqua
+                      (gpu.temp_c ?? 0) >= 80
+                        ? theme.gruvRed
+                        : (gpu.temp_c ?? 0) >= 65
+                          ? theme.accent
+                          : theme.gruvGreen
                     }
                   />
                 )}
+              </GlassCard>
+            </Animated.View>
+
+            {/* Copias & Discos */}
+            <Animated.View
+              entering={FadeInDown.delay(170)
+                .springify()
+                .damping(18)
+                .stiffness(160)}
+              style={styles.sectionBlock}
+            >
+              <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
+                COPIAS Y DISCOS
+              </Text>
+              <GlassCard radius={20} contentStyle={styles.groupedCard}>
+                {(snap?.discos ?? []).map((disk, idx) => (
+                  <FlatMetricRow
+                    key={disk.punto}
+                    isFirst={idx === 0}
+                    label={formatDiskLabel(disk.punto)}
+                    valueText={`${disk.usado_gb.toFixed(0)}/${disk.total_gb.toFixed(0)} GB · ${disk.libre_gb.toFixed(0)} GB libres`}
+                    pct={disk.pct}
+                    color={
+                      disk.pct >= 88
+                        ? theme.gruvRed
+                        : disk.pct >= 75
+                          ? theme.gruvYellow
+                          : theme.gruvGreen
+                    }
+                  />
+                ))}
+                <Pressable
+                  onPress={() => setNetworkFilesOpen(true)}
+                  style={[
+                    styles.taskRow,
+                    {
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: theme.separator,
+                    },
+                  ]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.taskName, { color: theme.text }]}>
+                      Copias & Snapshots (/srv/datos)
+                    </Text>
+                    <Text style={[styles.secMeta, { color: theme.textTertiary }]}>
+                      Explorar carpetas de copias, Syncthing y snapshots
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={16}
+                    color={theme.textTertiary}
+                  />
+                </Pressable>
               </GlassCard>
             </Animated.View>
           </ScrollView>
@@ -1773,6 +1964,103 @@ export function ControlScreen({
               </View>
             </GlassCard>
 
+            {/* Detalle Wazuh & Suricata (como en la web) */}
+            {(seg?.wazuh || seg?.suricata || seg?.antivirus) && (
+              <View style={styles.sectionBlock}>
+                <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
+                  DETALLE IDS · SIEM · ANTIVIRUS
+                </Text>
+                <GlassCard radius={20} contentStyle={styles.groupedCard}>
+                  {seg?.wazuh && (
+                    <View style={styles.secDetailBlock}>
+                      <View style={styles.metricRowHeader}>
+                        <Text style={[styles.taskName, { color: theme.text }]}>
+                          Wazuh {seg.wazuh.version ?? ''}
+                        </Text>
+                        <Text style={[styles.secMeta, { color: theme.gruvGreen }]}>
+                          {seg.wazuh.agentes?.[0]?.estado ?? 'Active'}
+                        </Text>
+                      </View>
+                      <Text style={[styles.secMeta, { color: theme.textSecondary }]}>
+                        Leves: {seg.wazuh.por_nivel?.leves ?? 0} · Medias:{' '}
+                        {seg.wazuh.por_nivel?.medias ?? 0} · Graves:{' '}
+                        {seg.wazuh.por_nivel?.graves ?? 0}
+                      </Text>
+                      {(seg.wazuh.frecuentes ?? []).slice(0, 3).map((f, i) => (
+                        <Text
+                          key={`w-${i}`}
+                          style={[styles.secRuleLine, { color: theme.textTertiary }]}
+                          numberOfLines={1}
+                        >
+                          • ({f.n ?? 0}) {f.regla}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+
+                  {seg?.suricata && (
+                    <View
+                      style={[
+                        styles.secDetailBlock,
+                        {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: theme.separator,
+                        },
+                      ]}
+                    >
+                      <View style={styles.metricRowHeader}>
+                        <Text style={[styles.taskName, { color: theme.text }]}>
+                          Suricata IDS
+                        </Text>
+                        <Text style={[styles.secMeta, { color: theme.textSecondary }]}>
+                          S1: {seg.suricata.por_gravedad?.['1'] ?? 0} · S2:{' '}
+                          {seg.suricata.por_gravedad?.['2'] ?? 0} · S3:{' '}
+                          {seg.suricata.por_gravedad?.['3'] ?? 0}
+                        </Text>
+                      </View>
+                      {(seg.suricata.frecuentes ?? []).slice(0, 3).map((f, i) => (
+                        <Text
+                          key={`s-${i}`}
+                          style={[styles.secRuleLine, { color: theme.textTertiary }]}
+                          numberOfLines={1}
+                        >
+                          • ({f.n ?? 0}) {f.firma}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+
+                  {seg?.antivirus && (
+                    <View
+                      style={[
+                        styles.secDetailBlock,
+                        {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: theme.separator,
+                        },
+                      ]}
+                    >
+                      <View style={styles.metricRowHeader}>
+                        <Text style={[styles.taskName, { color: theme.text }]}>
+                          ClamAV Nocturno
+                        </Text>
+                        <Text style={[styles.secMeta, { color: theme.gruvGreen }]}>
+                          {seg.antivirus.duracion ? `${seg.antivirus.duracion}s` : 'OK'}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[styles.secMeta, { color: theme.textTertiary }]}
+                        numberOfLines={1}
+                      >
+                        {String(seg.antivirus.firmas ?? 'Firmas al día')} ·{' '}
+                        {seg.antivirus.archivos ?? 0} archivos · {seg.antivirus.errores ?? 0} err.
+                      </Text>
+                    </View>
+                  )}
+                </GlassCard>
+              </View>
+            )}
+
             {/* Tareas automáticas */}
             {systemdEntries.length > 0 && (
               <View style={styles.sectionBlock}>
@@ -1796,12 +2084,22 @@ export function ControlScreen({
                           },
                         ]}
                       >
-                        <Text
-                          style={[styles.taskName, { color: theme.text }]}
-                          numberOfLines={1}
-                        >
-                          {formatSystemdName(rawName)}
-                        </Text>
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            style={[styles.taskName, { color: theme.text }]}
+                            numberOfLines={1}
+                          >
+                            {formatSystemdName(rawName)}
+                          </Text>
+                          {info.ultima_salida ? (
+                            <Text
+                              style={[styles.secMeta, { color: theme.textTertiary }]}
+                              numberOfLines={1}
+                            >
+                              Última: {info.ultima_salida}
+                            </Text>
+                          ) : null}
+                        </View>
                         <View
                           style={[
                             styles.okBadge,
@@ -2837,5 +3135,52 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: 'center',
     paddingVertical: 18,
+  },
+  chartBlock: {
+    paddingVertical: 12,
+    gap: 10,
+  },
+  loadBarsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-around',
+    gap: 14,
+    paddingTop: 4,
+  },
+  loadBarCol: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 4,
+  },
+  loadBarTrack: {
+    width: '100%',
+    height: 44,
+    borderRadius: 10,
+    overflow: 'hidden',
+    justifyContent: 'flex-end',
+  },
+  loadBarFill: {
+    width: '100%',
+    borderRadius: 10,
+  },
+  loadBarVal: {
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  loadBarLbl: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  secDetailBlock: {
+    paddingVertical: 12,
+    gap: 4,
+  },
+  secRuleLine: {
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  rowDivider: {
+    height: StyleSheet.hairlineWidth,
   },
 });

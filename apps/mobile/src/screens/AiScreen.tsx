@@ -217,52 +217,40 @@ export function AiScreen({ user, topInset = 0 }: AiScreenProps) {
           </View>
         </View>
 
-        {/* Live AI Provider/Model Pill */}
-        <View style={styles.statusRow}>
-          <View
-            style={[
-              styles.statusPill,
-              {
-                backgroundColor: isAvailable
-                  ? theme.successSoft
-                  : theme.glassFillSubtle,
-                borderColor: isAvailable
-                  ? 'rgba(184, 187, 38, 0.35)'
-                  : theme.glassBorder,
-              },
-            ]}
-          >
+        {/* Only show subtle warning if AI is offline/unconfigured; UP status lives in Homelab */}
+        {!isAvailable && (aiStatus || statusError) ? (
+          <View style={styles.statusRow}>
             <View
               style={[
-                styles.statusDot,
+                styles.statusPill,
                 {
-                  backgroundColor: isAvailable
-                    ? theme.gruvGreen
-                    : statusError
-                      ? theme.gruvRed
-                      : theme.gruvYellow,
+                  backgroundColor: theme.glassFillSubtle,
+                  borderColor: theme.glassBorder,
                 },
               ]}
-            />
-            <Text
-              style={[
-                styles.statusPillText,
-                {
-                  color: isAvailable ? theme.gruvGreen : theme.textSecondary,
-                },
-              ]}
-              numberOfLines={1}
             >
-              {aiStatus
-                ? isAvailable
-                  ? formatProviderLabel(aiStatus)
-                  : 'IA sin configurar · añade API key (Gemini / OpenCode)'
-                : statusError
+              <View
+                style={[
+                  styles.statusDot,
+                  {
+                    backgroundColor: statusError ? theme.gruvRed : theme.gruvYellow,
+                  },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.statusPillText,
+                  { color: theme.textSecondary },
+                ]}
+                numberOfLines={1}
+              >
+                {statusError
                   ? 'Servidor IA sin conexión'
-                  : 'Comprobando motor IA...'}
-            </Text>
+                  : 'IA sin configurar · revisa el panel de Homelab'}
+              </Text>
+            </View>
           </View>
-        </View>
+        ) : null}
       </View>
 
       {/* Quick Prompt Glass Chips */}

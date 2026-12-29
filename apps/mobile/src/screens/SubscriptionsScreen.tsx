@@ -1067,130 +1067,39 @@ export function SubscriptionsScreen({
                             pressed && { opacity: 0.65, transform: [{ scale: 0.94 }] },
                           ]}
                         >
-                          {count === 0 ? (
-                            <View style={styles.emptyDayInner}>
-                              <View
+                          <View style={styles.emptyDayInner}>
+                            <View
+                              style={[
+                                styles.dayNumWrap,
+                                isToday && {
+                                  backgroundColor: todayCircleBg,
+                                },
+                              ]}
+                            >
+                              <Text
                                 style={[
-                                  styles.dayNumWrap,
-                                  isToday && {
-                                    backgroundColor: todayCircleBg,
-                                  },
-                                ]}
-                              >
-                                <Text
-                                  style={[
-                                    styles.dayNumText,
-                                    {
-                                      color: isToday
-                                        ? todayCircleText
-                                        : cardTextPrimary,
-                                      fontWeight: isToday ? '700' : '500',
-                                    },
-                                  ]}
-                                >
-                                  {bucket.day}
-                                </Text>
-                              </View>
-                              {hasExpenses && (
-                                <View
-                                  style={[
-                                    styles.expenseDot,
-                                    { backgroundColor: theme.accent },
-                                  ]}
-                                />
-                              )}
-                            </View>
-                          ) : count === 1 ? (
-                            <View style={styles.singleSubCell}>
-                              <BrandIcon
-                                name={bucket.items[0].name}
-                                domain={bucket.items[0].domain}
-                                color={bucket.items[0].color}
-                                size={32}
-                                borderRadius={9}
-                                style={
-                                  isToday
-                                    ? {
-                                        borderWidth: 2,
-                                        borderColor: todayCircleBg,
-                                      }
-                                    : undefined
-                                }
-                              />
-                              <View
-                                style={[
-                                  styles.dayBadgePill,
+                                  styles.dayNumText,
                                   {
-                                    backgroundColor: isToday
-                                      ? todayCircleBg
-                                      : theme.isDark
-                                        ? '#0F172A'
-                                        : '#F1F5F9',
-                                    borderColor: cardSurfaceBg,
+                                    color: isToday
+                                      ? todayCircleText
+                                      : cardTextPrimary,
+                                    fontWeight: isToday || count > 0 || hasExpenses ? '700' : '500',
                                   },
                                 ]}
                               >
-                                <Text
-                                  style={[
-                                    styles.dayBadgeText,
-                                    {
-                                      color: isToday
-                                        ? todayCircleText
-                                        : cardTextPrimary,
-                                    },
-                                  ]}
-                                >
-                                  {bucket.day}
-                                </Text>
-                              </View>
-                              {hasExpenses && (
-                                <View
-                                  style={[
-                                    styles.expenseCornerDot,
-                                    {
-                                      backgroundColor: theme.accent,
-                                      borderColor: cardSurfaceBg,
-                                    },
-                                  ]}
-                                />
-                              )}
+                                {bucket.day}
+                              </Text>
                             </View>
-                          ) : (
-                            <View style={styles.multiSubCell}>
-                              <View style={styles.multiIconsRow}>
+
+                            {count === 1 ? (
+                              <View style={styles.dayIconsBelowRow}>
                                 <BrandIcon
                                   name={bucket.items[0].name}
                                   domain={bucket.items[0].domain}
                                   color={bucket.items[0].color}
-                                  size={22}
+                                  size={20}
                                   borderRadius={6}
                                 />
-                                <BrandIcon
-                                  name={bucket.items[1].name}
-                                  domain={bucket.items[1].domain}
-                                  color={bucket.items[1].color}
-                                  size={22}
-                                  borderRadius={6}
-                                  style={[
-                                    styles.secondOverlapIcon,
-                                    { borderColor: cardSurfaceBg },
-                                  ]}
-                                />
-                              </View>
-                              <View style={styles.multiDayFooter}>
-                                <Text
-                                  style={[
-                                    styles.multiDayNum,
-                                    {
-                                      color: isToday
-                                        ? theme.accent
-                                        : cardTextMuted,
-                                      fontWeight: isToday ? '700' : '600',
-                                    },
-                                  ]}
-                                >
-                                  {bucket.day}
-                                </Text>
                                 {hasExpenses && (
                                   <View
                                     style={[
@@ -1200,8 +1109,44 @@ export function SubscriptionsScreen({
                                   />
                                 )}
                               </View>
-                            </View>
-                          )}
+                            ) : count > 1 ? (
+                              <View style={styles.dayIconsBelowRow}>
+                                <BrandIcon
+                                  name={bucket.items[0].name}
+                                  domain={bucket.items[0].domain}
+                                  color={bucket.items[0].color}
+                                  size={17}
+                                  borderRadius={5}
+                                />
+                                <BrandIcon
+                                  name={bucket.items[1].name}
+                                  domain={bucket.items[1].domain}
+                                  color={bucket.items[1].color}
+                                  size={17}
+                                  borderRadius={5}
+                                  style={[
+                                    styles.secondOverlapIcon,
+                                    { borderColor: cardSurfaceBg },
+                                  ]}
+                                />
+                                {hasExpenses && (
+                                  <View
+                                    style={[
+                                      styles.expenseDotInline,
+                                      { backgroundColor: theme.accent },
+                                    ]}
+                                  />
+                                )}
+                              </View>
+                            ) : hasExpenses ? (
+                              <View
+                                style={[
+                                  styles.expenseDot,
+                                  { backgroundColor: theme.accent },
+                                ]}
+                              />
+                            ) : null}
+                          </View>
                         </Pressable>
                       );
                     })}
@@ -2584,5 +2529,12 @@ const styles = StyleSheet.create({
   dayWheelText: {
     fontSize: 15,
     fontVariant: ['tabular-nums'],
+  },
+  dayIconsBelowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+    gap: 2,
   },
 });

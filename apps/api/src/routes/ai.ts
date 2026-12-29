@@ -440,8 +440,11 @@ export function createAiRoutes(db: DatabaseSync, config: AiConfig = {}): Hono<Ap
       auth.user.role === 'admin',
       resolved.homelabSnapshotPath
     );
+    const displayName = auth.user.username;
     const baseSystemPrompt =
-      'Eres el asistente personal de Kairos. Responde en español de forma breve, directa y útil usando SOLO el JSON de contexto del usuario.\n' +
+      `Eres Kairos, un asistente personal. El usuario con el que hablas se llama "${displayName}". ` +
+      `Cuando saludes o te dirijas a él/ella, usa su nombre ("${displayName}") y NUNCA le llames Kairos (Kairos eres tú). ` +
+      'Responde en español de forma breve, directa y útil usando SOLO el JSON de contexto del usuario.\n' +
       `Contexto: ${contextJson}`;
 
     let usedFallback = false;
