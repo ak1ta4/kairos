@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -275,7 +276,33 @@ export function TerminalModal({
   const [serverUrl, setServerUrl] = useState<string>('');
   const [ctrlActive, setCtrlActive] = useState(false);
   const [altActive, setAltActive] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const webViewRef = useRef<React.ComponentRef<typeof WebView>>(null);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const subShow = Keyboard.addListener(showEvent, () => {
+      setKeyboardOpen(true);
+      setTimeout(() => {
+        webViewRef.current?.injectJavaScript(
+          `window.dispatchEvent(new MessageEvent('message', { data: '{"type":"resize"}' })); true;`
+        );
+      }, 120);
+    });
+    const subHide = Keyboard.addListener(hideEvent, () => {
+      setKeyboardOpen(false);
+      setTimeout(() => {
+        webViewRef.current?.injectJavaScript(
+          `window.dispatchEvent(new MessageEvent('message', { data: '{"type":"resize"}' })); true;`
+        );
+      }, 120);
+    });
+    return () => {
+      subShow.remove();
+      subHide.remove();
+    };
+  }, []);
 
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -863,11 +890,11 @@ export function TerminalModal({
               )}
             </View>
 
-            {/* Termius Quick-Key Toolbar above keyboard */}
+            {/* Termius Quick-Key Toolbar flush against keyboard */}
             <View
               style={[
                 styles.quickKeyBar,
-                { paddingBottom: Math.max(insets.bottom, 8) },
+                { paddingBottom: keyboardOpen ? 2 : Math.max(insets.bottom, 8) },
               ]}
             >
               <ScrollView
