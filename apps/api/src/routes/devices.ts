@@ -92,6 +92,7 @@ function readTailscalePeers(): Promise<Map<string, TailscalePeerInfo>> {
 }
 
 const terminalUnlockSchema = z.object({
+  username: z.string().trim().min(1).max(64).optional(),
   totp_code: z.string().trim().length(6).optional(),
   password: z.string().min(1).max(128).optional(),
 });
@@ -547,8 +548,34 @@ export function createDevicesRoutes(
     let totpVerified = false;
     let totpRecommended = false;
 
+    // Validate username if supplied (must match authenticated admin)
+    if (
+      parsed.data.username &&
+      parsed.data.username.toLowerCase() !== userRow.username.toLowerCase()
+    ) {
+      rateLimiter.recordFailure(ip, rateKey);
+      return c.json({ error: 'Usuario o contraseña incorrectos' }, 401);
+    }
+
+    // Validate password whenever supplied
+    const passwordSupplied = Boolean(parsed.data.password);
+    if (passwordSupplied) {
+      if (!verifyPassword(parsed.data.password!, userRow.password_hash)) {
+        rateLimiter.recordFailure(ip, rateKey);
+        return c.json({ error: 'Usuario o contraseña incorrectos' }, 401);
+      }
+    }
+
     if (userRow.totp_enabled === 1) {
       if (!parsed.data.totp_code) {
+        if (passwordSupplied) {
+          // Step 1 passed (username + password OK) -> prompt Step 2 (TOTP)
+          return c.json({
+            step: 'totp_required',
+            totp_required: true,
+            message: 'Credenciales correctas. Introduce tu código TOTP de 6 dígitos.',
+          });
+        }
         return c.json({ error: 'TOTP code required to unlock terminal', totp_required: true }, 401);
       }
       if (!userRow.totp_secret) {
@@ -562,7 +589,7 @@ export function createDevicesRoutes(
       );
       if (!totpResult.valid) {
         rateLimiter.recordFailure(ip, rateKey);
-        return c.json({ error: 'Invalid TOTP code', totp_required: true }, 401);
+        return c.json({ error: 'Código TOTP incorrecto o ya usado', totp_required: true }, 401);
       }
       db.prepare('UPDATE users SET totp_last_step = ? WHERE id = ?').run(
         totpResult.step ?? null,
@@ -570,9 +597,9 @@ export function createDevicesRoutes(
       );
       totpVerified = true;
     } else {
-      if (!parsed.data.password || !verifyPassword(parsed.data.password, userRow.password_hash)) {
+      if (!passwordSupplied) {
         rateLimiter.recordFailure(ip, rateKey);
-        return c.json({ error: 'Invalid password' }, 401);
+        return c.json({ error: 'Usuario y contraseña requeridos' }, 401);
       }
       totpRecommended = true;
     }
@@ -583,18 +610,20 @@ export function createDevicesRoutes(
 
     const terminalToken = randomBytes(32).toString('hex');
     const tokenHash = hashToken(terminalToken);
+    const expiresAtMs = nowMs + TERMINAL_TTL_MS;
     terminalSessions.set(tokenHash, {
       userId: auth.user.id,
-      expiresAt: nowMs + TERMINAL_TTL_MS,
+      expiresAt: expiresAtMs,
     });
 
     db.prepare(
       `INSERT INTO control_audit (user_id, action, target, result, created_at)
        VALUES (?, 'terminal_unlock', 'terminal', ?, ?)`
-    ).run(auth.user.id, totpVerified ? 'ok:totp' : 'ok:password', nowIso);
+    ).run(auth.user.id, totpVerified ? 'ok:password+totp' : 'ok:password', nowIso);
 
     return c.json({
       terminal_token: terminalToken,
+      expires_at: new Date(expiresAtMs).toISOString(),
       expires_in_seconds: Math.floor(TERMINAL_TTL_MS / 1000),
       totp_verified: totpVerified,
       ...(totpRecommended ? { totp_recommended: true } : {}),

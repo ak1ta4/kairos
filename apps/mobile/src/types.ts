@@ -442,9 +442,12 @@ export interface TerminalSnippet {
 }
 
 export interface TerminalUnlockResponse {
-  terminal_token: string;
-  expires_at: string;
+  terminal_token?: string;
+  expires_at?: string;
   expires_in_seconds?: number;
+  step?: 'totp_required';
+  totp_required?: boolean;
+  message?: string;
 }
 
 export interface TerminalExecResponse {

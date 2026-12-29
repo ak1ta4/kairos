@@ -657,6 +657,7 @@ export const api = {
   },
 
   async unlockTerminal(payload: {
+    username?: string;
     totp_code?: string;
     password?: string;
   }): Promise<TerminalUnlockResponse> {

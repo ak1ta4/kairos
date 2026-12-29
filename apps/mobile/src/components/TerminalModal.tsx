@@ -78,7 +78,10 @@ export function TerminalModal({
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
 
-  const [credential, setCredential] = useState('');
+  const [unlockStep, setUnlockStep] = useState<'credentials' | 'totp'>('credentials');
+  const [usernameInput, setUsernameInput] = useState(user.username || '');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [totpInput, setTotpInput] = useState('');
   const [unlocking, setUnlocking] = useState(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
 
@@ -104,7 +107,10 @@ export function TerminalModal({
   useEffect(() => {
     if (!visible) {
       setUnlockError(null);
-      setCredential('');
+      setUnlockStep('credentials');
+      setUsernameInput(user.username || '');
+      setPasswordInput('');
+      setTotpInput('');
       return;
     }
     if (isUnlocked) {
@@ -132,37 +138,83 @@ export function TerminalModal({
   }, [entries]);
 
   const handleUnlock = useCallback(async () => {
-    const trimmed = credential.trim();
-    if (!trimmed) {
-      setUnlockError(
-        user.totp_enabled
-          ? 'Introduce el código 2FA de 6 dígitos.'
-          : 'Introduce tu contraseña de administrador.'
-      );
+    if (unlockStep === 'credentials') {
+      const uname = usernameInput.trim();
+      const pwd = passwordInput;
+      if (!uname || !pwd) {
+        setUnlockError('Introduce usuario y contraseña de administrador.');
+        return;
+      }
+
+      setUnlocking(true);
+      setUnlockError(null);
+      try {
+        const res = await api.unlockTerminal({ username: uname, password: pwd });
+        if (res.totp_required || res.step === 'totp_required') {
+          Haptics.selectionAsync().catch(() => {});
+          setUnlockStep('totp');
+          setTotpInput('');
+          return;
+        }
+        if (res.terminal_token) {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          setPasswordInput('');
+          setTotpInput('');
+          setUnlockStep('credentials');
+          const exp =
+            res.expires_at ??
+            new Date(Date.now() + (res.expires_in_seconds ?? 900) * 1000).toISOString();
+          onUnlocked(res.terminal_token, exp);
+        }
+      } catch (err) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+        const msg =
+          err instanceof ApiError
+            ? err.message
+            : 'Usuario o contraseña incorrectos.';
+        setUnlockError(msg);
+      } finally {
+        setUnlocking(false);
+      }
+      return;
+    }
+
+    // Step 2: TOTP verification
+    const code = totpInput.trim();
+    if (code.length !== 6) {
+      setUnlockError('Introduce el código TOTP de 6 dígitos.');
       return;
     }
 
     setUnlocking(true);
     setUnlockError(null);
     try {
-      const payload = user.totp_enabled
-        ? { totp_code: trimmed }
-        : { password: trimmed };
-      const res = await api.unlockTerminal(payload);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      setCredential('');
-      onUnlocked(res.terminal_token, res.expires_at);
+      const res = await api.unlockTerminal({
+        username: usernameInput.trim(),
+        password: passwordInput,
+        totp_code: code,
+      });
+      if (res.terminal_token) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        setPasswordInput('');
+        setTotpInput('');
+        setUnlockStep('credentials');
+        const exp =
+          res.expires_at ??
+          new Date(Date.now() + (res.expires_in_seconds ?? 900) * 1000).toISOString();
+        onUnlocked(res.terminal_token, exp);
+      }
     } catch (err) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
       const msg =
         err instanceof ApiError
           ? err.message
-          : 'No se pudo desbloquear la sesión de terminal.';
+          : 'Código TOTP incorrecto o expirado.';
       setUnlockError(msg);
     } finally {
       setUnlocking(false);
     }
-  }, [credential, user.totp_enabled, onUnlocked]);
+  }, [unlockStep, usernameInput, passwordInput, totpInput, onUnlocked]);
 
   const handleLock = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -330,65 +382,123 @@ export function TerminalModal({
         </View>
 
         {!isUnlocked ? (
-          /* Step-up 2FA Security Gate */
+          /* Step-up 2FA Security Gate (Step 1: User + Password -> Step 2: TOTP) */
           <ScrollView
             contentContainerStyle={styles.gateBody}
+            keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
           >
             <View style={styles.gateIconWrap}>
-              <Ionicons name="shield-checkmark-outline" size={34} color="#FE8019" />
+              <Ionicons
+                name={unlockStep === 'totp' ? 'key-outline' : 'shield-checkmark-outline'}
+                size={34}
+                color="#FE8019"
+              />
             </View>
-            <Text style={styles.gateTitle}>Acceso a Terminal Segura</Text>
+            <Text style={styles.gateTitle}>
+              {unlockStep === 'totp'
+                ? 'Verificación 2FA (Paso 2/2)'
+                : 'Acceso a Terminal Segura'}
+            </Text>
             <Text style={styles.gateSubtitle}>
-              {user.totp_enabled
-                ? 'Introduce tu código TOTP de 6 dígitos para abrir una sesión efímera de 15 minutos.'
-                : 'Confirma tu contraseña de administrador para abrir una sesión efímera de 15 minutos.'}
+              {unlockStep === 'totp'
+                ? 'Credenciales correctas. Introduce tu código TOTP de 6 dígitos para abrir la sesión efímera de 15 minutos.'
+                : 'Paso 1: confirma tu usuario y contraseña de administrador.'}
             </Text>
 
-            {!user.totp_enabled && (
+            {!user.totp_enabled && unlockStep === 'credentials' && (
               <View style={styles.totpTipBadge}>
                 <Ionicons name="information-circle-outline" size={16} color="#FABD2F" />
                 <Text style={styles.totpTipText}>
-                  Recomendado: activa 2FA TOTP en Ajustes para mayor seguridad.
+                  Recomendado: activa 2FA TOTP en Ajustes para exigir código de 6 dígitos en el paso 2.
                 </Text>
               </View>
             )}
 
-            <TextInput
-              value={credential}
-              onChangeText={(t) => {
-                setCredential(t);
-                if (unlockError) setUnlockError(null);
-              }}
-              placeholder={
-                user.totp_enabled ? '000000' : 'Contraseña de administrador'
-              }
-              placeholderTextColor="#686872"
-              keyboardType={user.totp_enabled ? 'number-pad' : 'default'}
-              maxLength={user.totp_enabled ? 6 : 128}
-              secureTextEntry={!user.totp_enabled}
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="go"
-              onSubmitEditing={handleUnlock}
-              style={[
-                styles.gateInput,
-                user.totp_enabled && styles.gateInputTotp,
-              ]}
-            />
+            {unlockStep === 'credentials' ? (
+              <>
+                <TextInput
+                  value={usernameInput}
+                  onChangeText={(t) => {
+                    setUsernameInput(t);
+                    if (unlockError) setUnlockError(null);
+                  }}
+                  placeholder="Usuario (ej. admin)"
+                  placeholderTextColor="#686872"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="next"
+                  style={styles.gateInput}
+                />
+                <TextInput
+                  value={passwordInput}
+                  onChangeText={(t) => {
+                    setPasswordInput(t);
+                    if (unlockError) setUnlockError(null);
+                  }}
+                  placeholder="Contraseña de administrador"
+                  placeholderTextColor="#686872"
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="go"
+                  onSubmitEditing={handleUnlock}
+                  style={styles.gateInput}
+                />
+              </>
+            ) : (
+              <TextInput
+                value={totpInput}
+                onChangeText={(t) => {
+                  setTotpInput(t.replace(/\D/g, '').slice(0, 6));
+                  if (unlockError) setUnlockError(null);
+                }}
+                placeholder="000000"
+                placeholderTextColor="#686872"
+                keyboardType="number-pad"
+                maxLength={6}
+                autoFocus
+                returnKeyType="go"
+                onSubmitEditing={handleUnlock}
+                style={[styles.gateInput, styles.gateInputTotp]}
+              />
+            )}
 
             {unlockError ? (
               <Text style={styles.gateError}>{unlockError}</Text>
             ) : null}
 
             <GlassButton
-              label={unlocking ? 'Verificando…' : 'Desbloquear terminal'}
-              icon="lock-open-outline"
+              label={
+                unlocking
+                  ? 'Verificando…'
+                  : unlockStep === 'totp'
+                    ? 'Desbloquear terminal'
+                    : user.totp_enabled
+                      ? 'Verificar credenciales'
+                      : 'Desbloquear terminal'
+              }
+              icon={unlockStep === 'totp' ? 'lock-open-outline' : 'arrow-forward'}
               variant="primary"
               disabled={unlocking}
               onPress={handleUnlock}
               style={{ width: '100%', marginTop: 6 }}
             />
+
+            {unlockStep === 'totp' ? (
+              <Pressable
+                onPress={() => {
+                  setUnlockStep('credentials');
+                  setTotpInput('');
+                  setUnlockError(null);
+                }}
+                style={{ marginTop: 10, padding: 8 }}
+              >
+                <Text style={{ color: '#A8A8B0', fontSize: 13, fontWeight: '600' }}>
+                  ← Volver a usuario y contraseña
+                </Text>
+              </Pressable>
+            ) : null}
           </ScrollView>
         ) : (
           /* Termius Mobile Console */
