@@ -754,31 +754,75 @@ export function ControlScreen({
             <Text style={[styles.largeTitle, { color: theme.text }]}>
               Homelab
             </Text>
-            {offline && (
-              <View
-                style={[
-                  styles.offlineBadge,
-                  {
-                    backgroundColor: theme.glassFillSubtle,
-                    borderColor: theme.glassBorder,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="cloud-offline-outline"
-                  size={12}
-                  color={theme.warning}
-                />
-                <Text
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              {aiStatus ? (
+                <Pressable
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setInspectSheet('ai');
+                  }}
                   style={[
-                    styles.offlineBadgeText,
-                    { color: theme.textSecondary },
+                    styles.offlineBadge,
+                    {
+                      backgroundColor: aiStatus.available
+                        ? theme.successSoft
+                        : theme.dangerSoft,
+                      borderColor: aiStatus.available
+                        ? 'rgba(52,199,89,0.35)'
+                        : 'rgba(255,69,58,0.35)',
+                    },
                   ]}
                 >
-                  Offline
-                </Text>
-              </View>
-            )}
+                  <View
+                    style={[
+                      styles.miniDot,
+                      {
+                        backgroundColor: aiStatus.available
+                          ? theme.gruvGreen
+                          : theme.gruvRed,
+                      },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.offlineBadgeText,
+                      {
+                        color: aiStatus.available
+                          ? theme.gruvGreen
+                          : theme.gruvRed,
+                      },
+                    ]}
+                  >
+                    IA {aiStatus.available ? 'UP' : 'OFF'}
+                  </Text>
+                </Pressable>
+              ) : null}
+              {offline && (
+                <View
+                  style={[
+                    styles.offlineBadge,
+                    {
+                      backgroundColor: theme.glassFillSubtle,
+                      borderColor: theme.glassBorder,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="cloud-offline-outline"
+                    size={12}
+                    color={theme.warning}
+                  />
+                  <Text
+                    style={[
+                      styles.offlineBadgeText,
+                      { color: theme.textSecondary },
+                    ]}
+                  >
+                    Offline
+                  </Text>
+                </View>
+              )}
+            </View>
           </View>
           <Text style={[styles.subMono, { color: theme.textTertiary }]}>
             {snap?.generado_utc
@@ -1095,244 +1139,6 @@ export function ControlScreen({
                 </GlassCard>
               </Animated.View>
             )}
-
-            {/* Control Rápido (PC & Tintero) */}
-            <Animated.View
-              entering={FadeInDown.delay(90)
-                .springify()
-                .damping(18)
-                .stiffness(160)}
-              style={styles.sectionBlock}
-            >
-              <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
-                CONTROL RÁPIDO
-              </Text>
-              <GlassCard radius={20} contentStyle={styles.groupedCard}>
-                {/* Row 1: PC Principal */}
-                <View style={styles.controlRow}>
-                  <View style={styles.controlLeft}>
-                    <View
-                      style={[
-                        styles.statusDot,
-                        {
-                          backgroundColor: pcOnline
-                            ? theme.gruvGreen
-                            : theme.textTertiary,
-                        },
-                      ]}
-                    />
-                    <View style={styles.controlTextWrap}>
-                      <Text
-                        style={[styles.controlTitle, { color: theme.text }]}
-                        numberOfLines={1}
-                      >
-                        PC Principal · Arch
-                      </Text>
-                      <Text
-                        style={[
-                          styles.controlSub,
-                          { color: theme.textSecondary },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {pcOnline ? 'Online' : 'Offline'}
-                        {status?.pc.host ? ` · ${status.pc.host}` : ''}
-                      </Text>
-                    </View>
-                  </View>
-                  <Pressable
-                    disabled={waking}
-                    onPress={handleWake}
-                    style={({ pressed }) => [
-                      styles.compactPillBtn,
-                      {
-                        backgroundColor: pcOnline
-                          ? theme.glassFillSubtle
-                          : theme.accent,
-                        borderColor: pcOnline
-                          ? theme.glassBorderStrong
-                          : theme.accent,
-                        opacity: waking ? 0.5 : pressed ? 0.78 : 1,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.compactPillText,
-                        {
-                          color: pcOnline ? theme.text : theme.accentText,
-                        },
-                      ]}
-                    >
-                      {waking ? '...' : pcOnline ? 'Online' : 'Wake'}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {/* Row 2: Tintero */}
-                <View
-                  style={[
-                    styles.controlRow,
-                    {
-                      borderTopWidth: StyleSheet.hairlineWidth,
-                      borderTopColor: theme.separator,
-                    },
-                  ]}
-                >
-                  <View style={styles.controlLeft}>
-                    <View
-                      style={[
-                        styles.statusDot,
-                        {
-                          backgroundColor: tinteroOnline
-                            ? theme.gruvGreen
-                            : theme.textTertiary,
-                        },
-                      ]}
-                    />
-                    <View style={styles.controlTextWrap}>
-                      <Text
-                        style={[styles.controlTitle, { color: theme.text }]}
-                        numberOfLines={1}
-                      >
-                        Tintero · :8085
-                      </Text>
-                      <Text
-                        style={[
-                          styles.controlSub,
-                          { color: theme.textSecondary },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {tinteroOnline ? 'Activo' : 'Apagado'}
-                        {tinteroModel ? ` · ${tinteroModel}` : ''}
-                      </Text>
-                    </View>
-                  </View>
-                  <Pressable
-                    disabled={tinteroBusy}
-                    onPress={() =>
-                      handleTintero(tinteroOnline ? 'stop' : 'start')
-                    }
-                    style={({ pressed }) => [
-                      styles.compactPillBtn,
-                      {
-                        backgroundColor: tinteroOnline
-                          ? theme.dangerSoft
-                          : theme.accent,
-                        borderColor: tinteroOnline
-                          ? 'rgba(251, 73, 52, 0.42)'
-                          : theme.accent,
-                        opacity: tinteroBusy ? 0.5 : pressed ? 0.78 : 1,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.compactPillText,
-                        {
-                          color: tinteroOnline
-                            ? theme.gruvRed
-                            : theme.accentText,
-                        },
-                      ]}
-                    >
-                      {tinteroBusy
-                        ? '...'
-                        : tinteroOnline
-                          ? 'Parar'
-                          : 'Encender'}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                <View
-                  style={[
-                    styles.rowDivider,
-                    { backgroundColor: theme.separator },
-                  ]}
-                />
-
-                {/* Row 3: API IA Status (tappable for detail) */}
-                <Pressable
-                  onPress={() => {
-                    Haptics.selectionAsync().catch(() => {});
-                    setInspectSheet('ai');
-                  }}
-                  style={({ pressed }) => [styles.controlRow, pressed && { opacity: 0.78 }]}
-                >
-                  <View style={styles.controlLeft}>
-                    <View
-                      style={[
-                        styles.statusDot,
-                        {
-                          backgroundColor: aiStatus?.available
-                            ? theme.gruvGreen
-                            : theme.gruvRed,
-                        },
-                      ]}
-                    />
-                    <View style={styles.controlTextWrap}>
-                      <Text
-                        style={[styles.controlTitle, { color: theme.text }]}
-                        numberOfLines={1}
-                      >
-                        API IA · {aiStatus?.active_model || 'Sin modelo'}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.controlSub,
-                          { color: theme.textSecondary },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {aiStatus?.available
-                          ? `UP · ${aiStatus.active_provider} · ${aiStatus.usage.used_today}/${aiStatus.usage.daily_limit} hoy`
-                          : 'Desconectada'}
-                      </Text>
-                    </View>
-                  </View>
-                  <View
-                    style={[
-                      styles.okBadge,
-                      {
-                        backgroundColor: aiStatus?.available
-                          ? theme.successSoft
-                          : theme.dangerSoft,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.okBadgeText,
-                        {
-                          color: aiStatus?.available
-                            ? theme.gruvGreen
-                            : theme.gruvRed,
-                        },
-                      ]}
-                    >
-                      {aiStatus?.available ? 'UP' : 'OFF'}
-                    </Text>
-                  </View>
-                </Pressable>
-              </GlassCard>
-
-              {wolMsg ? (
-                <Text
-                  style={[styles.inlineNotice, { color: theme.textSecondary }]}
-                >
-                  {wolMsg}
-                </Text>
-              ) : null}
-              {tinteroMsg ? (
-                <Text
-                  style={[styles.inlineNotice, { color: theme.textSecondary }]}
-                >
-                  {tinteroMsg}
-                </Text>
-              ) : null}
-            </Animated.View>
 
             {/* Rendimiento & Temperaturas (Compacto + interactivo al toque) */}
             <Animated.View

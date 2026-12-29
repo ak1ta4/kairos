@@ -475,6 +475,38 @@ export const api = {
     );
   },
 
+  async getTinteroAgentStatus(): Promise<{
+    ok: boolean;
+    active: boolean;
+    state: string;
+    profile: 'iq3' | 'q4';
+    model: string;
+    port: number;
+    gen_tps: string;
+    mtp_pct: number;
+    models: Array<{ id: 'iq3' | 'q4'; label: string; desc: string }>;
+    engines: Array<{ id: 'tintero' | 'strata' | 'ollama'; label: string; installed: boolean; active: boolean }>;
+  }> {
+    return request('/api/control/tintero/status');
+  },
+
+  async setTinteroModel(profile: 'iq3' | 'q4'): Promise<Record<string, unknown>> {
+    return request('/api/control/tintero/model', {
+      method: 'POST',
+      body: JSON.stringify({ profile }),
+    });
+  },
+
+  async controlAiEngine(
+    engine: 'tintero' | 'strata' | 'ollama',
+    action: 'start' | 'stop'
+  ): Promise<Record<string, unknown>> {
+    return request('/api/control/tintero/engine', {
+      method: 'POST',
+      body: JSON.stringify({ engine, action }),
+    });
+  },
+
   async getQbitQueue(): Promise<QbitQueueResponse> {
     return request<QbitQueueResponse>('/api/control/qbittorrent');
   },

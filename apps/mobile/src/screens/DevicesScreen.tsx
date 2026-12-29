@@ -137,6 +137,22 @@ export function DevicesScreen({
   const [terminalExpiresAt, setTerminalExpiresAt] = useState<string | null>(null);
   const [filesDevice, setFilesDevice] = useState<DeviceSummary | null>(null);
 
+  // PC Principal AI / GPU modal state (engines + quantization models)
+  const [aiSheetOpen, setAiSheetOpen] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [selectedEngine, setSelectedEngine] = useState<'tintero' | 'strata' | 'ollama'>('tintero');
+  const [aiAgentState, setAiAgentState] = useState<{
+    active: boolean;
+    profile: 'iq3' | 'q4';
+    model: string;
+    port: number;
+    gen_tps: string;
+    mtp_pct: number;
+    models: Array<{ id: 'iq3' | 'q4'; label: string; desc: string }>;
+    engines: Array<{ id: 'tintero' | 'strata' | 'ollama'; label: string; installed: boolean; active: boolean }>;
+  } | null>(null);
+
   const showFeedback = useCallback((msg: string) => {
     setFeedback(msg);
     setTimeout(() => {
@@ -223,6 +239,96 @@ export function DevicesScreen({
     []
   );
 
+  const loadAiAgentStatus = useCallback(async () => {
+    setAiLoading(true);
+    try {
+      const st = await api.getTinteroAgentStatus();
+      setAiAgentState({
+        active: Boolean(st.active),
+        profile: st.profile === 'q4' ? 'q4' : 'iq3',
+        model: st.model || 'Qwen4-35B-A3B-Cyber',
+        port: st.port || 8085,
+        gen_tps: st.gen_tps || '0.0',
+        mtp_pct: st.mtp_pct || 0,
+        models: st.models?.length
+          ? st.models
+          : [
+              { id: 'iq3', label: 'IQ3_XXS', desc: 'Rápido · ~130-167 tok/s' },
+              { id: 'q4', label: 'Q4_K_M', desc: 'Alta calidad · Q4' },
+            ],
+        engines: st.engines?.length
+          ? st.engines
+          : [
+              { id: 'tintero', label: 'Tintero', installed: true, active: Boolean(st.active) },
+              { id: 'strata', label: 'Strata', installed: false, active: false },
+              { id: 'ollama', label: 'Ollama', installed: false, active: false },
+            ],
+      });
+    } catch {
+      setAiAgentState({
+        active: false,
+        profile: 'iq3',
+        model: 'Qwen4-35B-A3B-Cyber',
+        port: 8085,
+        gen_tps: '0.0',
+        mtp_pct: 0,
+        models: [
+          { id: 'iq3', label: 'IQ3_XXS', desc: 'Rápido · ~130-167 tok/s' },
+          { id: 'q4', label: 'Q4_K_M', desc: 'Alta calidad · Q4' },
+        ],
+        engines: [
+          { id: 'tintero', label: 'Tintero', installed: true, active: false },
+          { id: 'strata', label: 'Strata', installed: false, active: false },
+          { id: 'ollama', label: 'Ollama', installed: false, active: false },
+        ],
+      });
+    } finally {
+      setAiLoading(false);
+    }
+  }, []);
+
+  const handleSelectModelProfile = useCallback(
+    async (profile: 'iq3' | 'q4') => {
+      if (aiBusy) return;
+      Haptics.selectionAsync().catch(() => {});
+      setAiBusy(true);
+      try {
+        await api.setTinteroModel(profile);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        await loadAiAgentStatus();
+        await loadDevices(false);
+      } catch (err) {
+        Alert.alert('Error cambiando modelo', err instanceof Error ? err.message : 'No se pudo cambiar el perfil.');
+      } finally {
+        setAiBusy(false);
+      }
+    },
+    [aiBusy, loadAiAgentStatus, loadDevices]
+  );
+
+  const handleEnginePower = useCallback(
+    async (engine: 'tintero' | 'strata' | 'ollama', action: 'start' | 'stop') => {
+      if (aiBusy) return;
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      setAiBusy(true);
+      try {
+        await api.controlAiEngine(engine, action);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        await loadAiAgentStatus();
+        await loadDevices(false);
+      } catch (err) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+        Alert.alert(
+          `Motor ${engine}`,
+          err instanceof Error ? err.message : 'No se pudo controlar el motor seleccionado.'
+        );
+      } finally {
+        setAiBusy(false);
+      }
+    },
+    [aiBusy, loadAiAgentStatus, loadDevices]
+  );
+
   const handleAiGpuAction = useCallback(
     async (device: DeviceSummary) => {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -231,53 +337,11 @@ export function DevicesScreen({
         device.id === 'pc' ||
         device.id === 'pc-principal';
       if (isPc) {
-        const running = Boolean(
-          device.tintero?.running ?? device.tintero?.online ?? device.tintero?.active
-        );
-        const modelText = device.tintero?.model ? `\nModelo activo: ${device.tintero.model}` : '';
-        const nextAction = running ? 'stop' : 'start';
-        const actionLabel = running ? 'Detener Tintero' : 'Iniciar Tintero';
-
-        Alert.alert(
-          'Motor IA · Tintero (:8085)',
-          `Equipo: ${device.name}\nGPU: NVIDIA RTX 4070 (12 GB)\nEstado: ${
-            running ? 'Activo en :8085' : 'Detenido'
-          }${modelText}`,
-          [
-            { text: 'Cerrar', style: 'cancel' },
-            {
-              text: actionLabel,
-              style: running ? 'destructive' : 'default',
-              onPress: async () => {
-                setBusyAction(`tintero:${device.id}`);
-                try {
-                  await api.controlTintero(nextAction);
-                  Haptics.notificationAsync(
-                    Haptics.NotificationFeedbackType.Success
-                  ).catch(() => {});
-                  showFeedback(
-                    nextAction === 'start'
-                      ? 'Tintero (:8085) iniciado en PC'
-                      : 'Tintero (:8085) detenido'
-                  );
-                  await loadDevices(false);
-                } catch (err) {
-                  Haptics.notificationAsync(
-                    Haptics.NotificationFeedbackType.Error
-                  ).catch(() => {});
-                  Alert.alert(
-                    'Agente Tintero no instalado aún',
-                    err instanceof Error
-                      ? err.message
-                      : 'Para encender/apagar Tintero remotamente sin SSH hay que activar tintero-agent en Arch Linux.'
-                  );
-                } finally {
-                  setBusyAction(null);
-                }
-              },
-            },
-          ]
-        );
+        setSelectedId(null);
+        setTimeout(() => {
+          setAiSheetOpen(true);
+          loadAiAgentStatus();
+        }, 160);
         return;
       }
 
@@ -294,7 +358,7 @@ export function DevicesScreen({
         [{ text: 'Cerrar' }]
       );
     },
-    [loadDevices, showFeedback]
+    [loadAiAgentStatus]
   );
 
   const handleReboot = useCallback(
@@ -786,6 +850,197 @@ export function DevicesScreen({
         }}
       />
 
+      {/* PC Principal IA / GPU Control Sheet (Tintero, Strata, Ollama + IQ3_XXS / Q4_K_M) */}
+      <GlassSheetModal
+        visible={aiSheetOpen}
+        onClose={() => setAiSheetOpen(false)}
+        title="IA & GPU · PC Principal"
+        subtitle="NVIDIA RTX 4070 (12 GB) · Motores locales"
+      >
+        {aiLoading && !aiAgentState ? (
+          <View style={styles.centerBox}>
+            <ActivityIndicator size="large" color={theme.accent} />
+          </View>
+        ) : (
+          <View style={styles.aiSheetBody}>
+            <Text style={[styles.aiSectionLbl, { color: theme.textTertiary }]}>
+              MOTOR DE INFERENCIA
+            </Text>
+            <View style={styles.aiEngineRow}>
+              {(aiAgentState?.engines ?? [
+                { id: 'tintero' as const, label: 'Tintero', installed: true, active: false },
+                { id: 'strata' as const, label: 'Strata', installed: false, active: false },
+                { id: 'ollama' as const, label: 'Ollama', installed: false, active: false },
+              ]).map((eng) => {
+                const chosen = selectedEngine === eng.id;
+                return (
+                  <Pressable
+                    key={eng.id}
+                    onPress={() => {
+                      Haptics.selectionAsync().catch(() => {});
+                      setSelectedEngine(eng.id);
+                    }}
+                    style={[
+                      styles.aiEngineCard,
+                      {
+                        backgroundColor: chosen ? theme.accentSoft : theme.glassFillSubtle,
+                        borderColor: chosen ? theme.accent : theme.glassBorder,
+                      },
+                    ]}
+                  >
+                    <View style={styles.aiEngineTop}>
+                      <View
+                        style={[
+                          styles.liveDot,
+                          {
+                            backgroundColor: eng.active
+                              ? theme.gruvGreen
+                              : eng.installed
+                                ? theme.textTertiary
+                                : 'rgba(120,120,128,0.35)',
+                          },
+                        ]}
+                      />
+                      <Text
+                        style={[
+                          styles.aiEngineName,
+                          { color: chosen ? theme.accent : theme.text },
+                        ]}
+                      >
+                        {eng.label}
+                      </Text>
+                    </View>
+                    <Text style={[styles.aiEngineSub, { color: theme.textTertiary }]}>
+                      {eng.active ? 'Activo' : eng.installed ? 'Listo' : 'Sin instalar'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {selectedEngine === 'tintero' && (
+              <>
+                <Text style={[styles.aiSectionLbl, { color: theme.textTertiary }]}>
+                  MODELO / CUANTIZACIÓN (QWEN4-35B-A3B)
+                </Text>
+                <View style={styles.aiModelsCol}>
+                  {(aiAgentState?.models ?? [
+                    { id: 'iq3' as const, label: 'IQ3_XXS', desc: 'Rápido · ~130-167 tok/s' },
+                    { id: 'q4' as const, label: 'Q4_K_M', desc: 'Alta calidad · Q4' },
+                  ]).map((m) => {
+                    const activeProf = (aiAgentState?.profile ?? 'iq3') === m.id;
+                    return (
+                      <Pressable
+                        key={m.id}
+                        disabled={aiBusy}
+                        onPress={() => handleSelectModelProfile(m.id)}
+                        style={[
+                          styles.aiModelRow,
+                          {
+                            backgroundColor: activeProf ? theme.accentSoft : theme.glassFillSubtle,
+                            borderColor: activeProf ? theme.accent : theme.glassBorder,
+                            opacity: aiBusy ? 0.6 : 1,
+                          },
+                        ]}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.aiModelName, { color: theme.text }]}>
+                            {m.label}
+                          </Text>
+                          <Text style={[styles.aiEngineSub, { color: theme.textSecondary }]}>
+                            {m.desc}
+                          </Text>
+                        </View>
+                        {activeProf ? (
+                          <Ionicons name="checkmark-circle" size={20} color={theme.accent} />
+                        ) : (
+                          <Ionicons name="ellipse-outline" size={20} color={theme.textTertiary} />
+                        )}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                {aiAgentState ? (
+                  <View
+                    style={[
+                      styles.aiTelemetryRow,
+                      {
+                        backgroundColor: theme.glassFillSubtle,
+                        borderColor: theme.glassBorder,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.aiEngineSub, { color: theme.textSecondary }]}>
+                      Puerto :{aiAgentState.port} · {aiAgentState.gen_tps} tok/s · MTP {aiAgentState.mtp_pct}%
+                    </Text>
+                  </View>
+                ) : null}
+              </>
+            )}
+
+            {(() => {
+              const curEng = (aiAgentState?.engines ?? []).find((e) => e.id === selectedEngine);
+              const isRunning = Boolean(curEng?.active);
+              const isInstalled = curEng ? curEng.installed : selectedEngine === 'tintero';
+              return (
+                <Pressable
+                  disabled={aiBusy || !isInstalled}
+                  onPress={() => handleEnginePower(selectedEngine, isRunning ? 'stop' : 'start')}
+                  style={({ pressed }) => [
+                    styles.aiPowerBtn,
+                    {
+                      backgroundColor: !isInstalled
+                        ? theme.glassFillSubtle
+                        : isRunning
+                          ? theme.dangerSoft
+                          : theme.accent,
+                      borderColor: !isInstalled
+                        ? theme.glassBorder
+                        : isRunning
+                          ? theme.danger
+                          : theme.accent,
+                      opacity: aiBusy || !isInstalled ? 0.55 : pressed ? 0.8 : 1,
+                    },
+                  ]}
+                >
+                  {aiBusy ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={isRunning ? theme.danger : theme.accentText}
+                    />
+                  ) : (
+                    <Ionicons
+                      name={isRunning ? 'stop-circle-outline' : 'play-circle-outline'}
+                      size={20}
+                      color={!isInstalled ? theme.textTertiary : isRunning ? theme.danger : theme.accentText}
+                    />
+                  )}
+                  <Text
+                    style={[
+                      styles.aiPowerBtnText,
+                      {
+                        color: !isInstalled
+                          ? theme.textTertiary
+                          : isRunning
+                            ? theme.danger
+                            : theme.accentText,
+                      },
+                    ]}
+                  >
+                    {!isInstalled
+                      ? `${selectedEngine.charAt(0).toUpperCase() + selectedEngine.slice(1)} no instalado en Arch`
+                      : isRunning
+                        ? `Detener ${selectedEngine.charAt(0).toUpperCase() + selectedEngine.slice(1)}`
+                        : `Encender ${selectedEngine.charAt(0).toUpperCase() + selectedEngine.slice(1)}`}
+                  </Text>
+                </Pressable>
+              );
+            })()}
+          </View>
+        )}
+      </GlassSheetModal>
+
       {/* Apple Files-Style File Manager Modal */}
       <FilesModal
         visible={Boolean(filesDevice)}
@@ -1126,5 +1381,77 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     letterSpacing: -0.2,
+  },
+  aiSheetBody: {
+    gap: 12,
+    paddingBottom: 10,
+  },
+  aiSectionLbl: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.7,
+    marginTop: 2,
+  },
+  aiEngineRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  aiEngineCard: {
+    flex: 1,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingVertical: 11,
+    paddingHorizontal: 10,
+    gap: 4,
+  },
+  aiEngineTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  aiEngineName: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  aiEngineSub: {
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  aiModelsCol: {
+    gap: 8,
+  },
+  aiModelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  aiModelName: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  aiTelemetryRow: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  aiPowerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    height: 48,
+    borderRadius: 16,
+    borderWidth: 1,
+    marginTop: 4,
+  },
+  aiPowerBtnText: {
+    fontSize: 15,
+    fontWeight: '700',
   },
 });

@@ -357,6 +357,90 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
     }
   );
 
+  app.get('/tintero/status', requireAuth(db, ['full']), requireAdmin(), async (c) => {
+    const agentUrl = (config.tinteroAgentUrl ?? process.env.TINTERO_AGENT_URL ?? '').trim();
+    const agentToken = (config.tinteroAgentToken ?? process.env.TINTERO_AGENT_TOKEN ?? '').trim();
+    if (!agentUrl || !agentToken) {
+      return c.json({ ok: false, error: 'TINTERO_AGENT no configurado' }, 400);
+    }
+    try {
+      const res = await fetch(`${agentUrl.replace(/\/+$/, '')}/status`, {
+        headers: { Authorization: `Bearer ${agentToken}` },
+        signal: AbortSignal.timeout(4000),
+      });
+      const data = await res.json().catch(() => ({}));
+      return c.json(data, res.ok ? 200 : 502);
+    } catch (err) {
+      return c.json({ ok: false, error: err instanceof Error ? err.message : 'Agent unreachable' }, 502);
+    }
+  });
+
+  app.post('/tintero/model', requireAuth(db, ['full']), requireAdmin(), async (c) => {
+    const auth = c.get('auth');
+    const body = (await c.req.json().catch(() => null)) as { profile?: string } | null;
+    const profile = body?.profile === 'q4' ? 'q4' : body?.profile === 'iq3' ? 'iq3' : null;
+    if (!profile) return c.json({ error: 'profile must be iq3 or q4' }, 400);
+
+    const agentUrl = (config.tinteroAgentUrl ?? process.env.TINTERO_AGENT_URL ?? '').trim();
+    const agentToken = (config.tinteroAgentToken ?? process.env.TINTERO_AGENT_TOKEN ?? '').trim();
+    if (!agentUrl || !agentToken) return c.json({ error: 'TINTERO_AGENT no configurado' }, 400);
+
+    const now = new Date().toISOString();
+    try {
+      const res = await fetch(`${agentUrl.replace(/\/+$/, '')}/model`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${agentToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ profile }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const data = await res.json().catch(() => ({}));
+      db.prepare(
+        `INSERT INTO control_audit (user_id, action, target, result, created_at)
+         VALUES (?, 'tintero:model', ?, ?, ?)`
+      ).run(auth.user.id, profile, res.ok ? 'ok' : `error: HTTP ${res.status}`, now);
+      return c.json(data, res.ok ? 200 : 502);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'Agent unreachable' }, 502);
+    }
+  });
+
+  app.post('/tintero/engine', requireAuth(db, ['full']), requireAdmin(), async (c) => {
+    const auth = c.get('auth');
+    const body = (await c.req.json().catch(() => null)) as { engine?: string; action?: string } | null;
+    const engine = String(body?.engine || '');
+    const action = body?.action === 'stop' ? 'stop' : 'start';
+    if (!['tintero', 'strata', 'ollama'].includes(engine)) {
+      return c.json({ error: 'engine must be tintero, strata or ollama' }, 400);
+    }
+    const agentUrl = (config.tinteroAgentUrl ?? process.env.TINTERO_AGENT_URL ?? '').trim();
+    const agentToken = (config.tinteroAgentToken ?? process.env.TINTERO_AGENT_TOKEN ?? '').trim();
+    if (!agentUrl || !agentToken) return c.json({ error: 'TINTERO_AGENT no configurado' }, 400);
+
+    const now = new Date().toISOString();
+    try {
+      const res = await fetch(`${agentUrl.replace(/\/+$/, '')}/engine`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${agentToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ engine, action }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      db.prepare(
+        `INSERT INTO control_audit (user_id, action, target, result, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      ).run(auth.user.id, `ai_engine:${action}`, engine, res.ok ? 'ok' : `error: HTTP ${res.status}`, now);
+      return c.json(data, res.ok ? 200 : (res.status as 404 | 502));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'Agent unreachable' }, 502);
+    }
+  });
+
   app.post(
     '/tintero/:action',
     requireAuth(db, ['full', 'mcp']),
