@@ -229,6 +229,7 @@ export interface DraggableShortcutGridProps {
   reordering: boolean;
   showTop8Highlight?: boolean;
   onOrderChange: (orderedNames: string[]) => void;
+  onPressService?: (item: HomelabServiceItem) => void;
 }
 
 export function DraggableShortcutGrid({
@@ -236,6 +237,7 @@ export function DraggableShortcutGrid({
   reordering,
   showTop8Highlight = false,
   onOrderChange,
+  onPressService,
 }: DraggableShortcutGridProps) {
   const [gridWidth, setGridWidth] = useState(0);
   const positions = useSharedValue<Record<string, number>>({});
@@ -265,6 +267,11 @@ export function DraggableShortcutGrid({
   };
 
   const handlePress = (s: HomelabServiceItem) => {
+    if (onPressService) {
+      fireHapticLight();
+      onPressService(s);
+      return;
+    }
     if (!/^https?:\/\//i.test(s.url)) return;
     fireHapticLight();
     Linking.openURL(s.url).catch(() => {});

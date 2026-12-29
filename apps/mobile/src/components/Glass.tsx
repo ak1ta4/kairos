@@ -387,6 +387,7 @@ export function GlassSheetModal({
           </View>
           <ScrollView
             showsVerticalScrollIndicator={false}
+            keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.sheetBody}
           >

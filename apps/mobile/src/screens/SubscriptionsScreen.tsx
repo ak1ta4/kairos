@@ -4,6 +4,7 @@ import {
   Alert,
   Animated,
   Easing,
+  Keyboard,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -41,6 +42,102 @@ interface SubscriptionsScreenProps {
 }
 
 type AddModalTab = 'expense' | 'subscription';
+
+const DAY_WHEEL_ITEM_W = 46;
+const DAYS_1_TO_31 = Array.from({ length: 31 }, (_, i) => i + 1);
+
+function DayWheelPicker({
+  value,
+  maxDay = 31,
+  onChange,
+}: {
+  value: number;
+  maxDay?: number;
+  onChange: (day: number) => void;
+}) {
+  const { theme } = useTheme();
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const clamped = Math.min(maxDay, Math.max(1, value || 1));
+  const days = useMemo(() => DAYS_1_TO_31.slice(0, maxDay), [maxDay]);
+
+  useEffect(() => {
+    const x = (clamped - 1) * DAY_WHEEL_ITEM_W;
+    const timer = setTimeout(() => {
+      scrollRef.current?.scrollTo({ x, animated: false });
+    }, 30);
+    return () => clearTimeout(timer);
+  }, [clamped]);
+
+  const handleSelect = (day: number) => {
+    Keyboard.dismiss();
+    Haptics.selectionAsync().catch(() => {});
+    onChange(day);
+    scrollRef.current?.scrollTo({
+      x: (day - 1) * DAY_WHEEL_ITEM_W,
+      animated: true,
+    });
+  };
+
+  return (
+    <View
+      style={[
+        styles.dayWheelWrap,
+        {
+          backgroundColor: theme.inputFill,
+          borderColor: theme.glassBorderSubtle,
+        },
+      ]}
+    >
+      <ScrollView
+        ref={scrollRef}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        snapToInterval={DAY_WHEEL_ITEM_W}
+        decelerationRate="fast"
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.dayWheelContent}
+        onMomentumScrollEnd={(e) => {
+          const idx = Math.round(
+            e.nativeEvent.contentOffset.x / DAY_WHEEL_ITEM_W
+          );
+          const nextDay = Math.min(maxDay, Math.max(1, idx + 1));
+          if (nextDay !== clamped) {
+            Haptics.selectionAsync().catch(() => {});
+            onChange(nextDay);
+          }
+        }}
+      >
+        {days.map((d) => {
+          const active = d === clamped;
+          return (
+            <Pressable
+              key={d}
+              onPress={() => handleSelect(d)}
+              style={[
+                styles.dayWheelItem,
+                active && {
+                  backgroundColor: theme.accent,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.dayWheelText,
+                  {
+                    color: active ? theme.accentText : theme.textSecondary,
+                    fontWeight: active ? '700' : '500',
+                  },
+                ]}
+              >
+                {d}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
 
 interface SubscriptionPreset {
   name: string;
@@ -748,6 +845,8 @@ export function SubscriptionsScreen({
   return (
     <View style={styles.flex}>
       <ScrollView
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.scrollContent,
           { paddingTop: topInset, paddingBottom: bottomInset + 24 },
@@ -1686,6 +1785,8 @@ export function SubscriptionsScreen({
                   }}
                   placeholder="Mercadona, Café..."
                   placeholderTextColor={theme.textTertiary}
+                  returnKeyType="done"
+                  onSubmitEditing={() => Keyboard.dismiss()}
                   style={[
                     styles.formInput,
                     {
@@ -1709,6 +1810,8 @@ export function SubscriptionsScreen({
                   placeholder="14,50"
                   placeholderTextColor={theme.textTertiary}
                   keyboardType="decimal-pad"
+                  returnKeyType="done"
+                  onSubmitEditing={handleSaveStructuredExpense}
                   style={[
                     styles.formInput,
                     {
@@ -1719,6 +1822,21 @@ export function SubscriptionsScreen({
                   ]}
                 />
               </View>
+            </View>
+
+            {/* Day Wheel for Quick Expense */}
+            <View style={styles.formField}>
+              <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+                Día del gasto · {Number(expDate.slice(8, 10)) || 1} de {monthOnlyEs(expDate.slice(0, 7) || month)}
+              </Text>
+              <DayWheelPicker
+                value={Number(expDate.slice(8, 10)) || 1}
+                maxDay={calendar?.days_in_month ?? 31}
+                onChange={(d) => {
+                  const ym = expDate.slice(0, 7) || month;
+                  setExpDate(`${ym}-${String(d).padStart(2, '0')}`);
+                }}
+              />
             </View>
 
             {expError ? (
@@ -1832,6 +1950,8 @@ export function SubscriptionsScreen({
                 }}
                 placeholder="Netflix, Spotify, iCloud+..."
                 placeholderTextColor={theme.textTertiary}
+                returnKeyType="done"
+                onSubmitEditing={() => Keyboard.dismiss()}
                 style={[
                   styles.formInput,
                   {
@@ -1843,48 +1963,38 @@ export function SubscriptionsScreen({
               />
             </View>
 
-            <View style={styles.formRow}>
-              <View style={[styles.formField, { flex: 1 }]}>
-                <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
-                  Importe (€)
-                </Text>
-                <TextInput
-                  value={amount}
-                  onChangeText={setAmount}
-                  placeholder="9,99"
-                  placeholderTextColor={theme.textTertiary}
-                  keyboardType="decimal-pad"
-                  style={[
-                    styles.formInput,
-                    {
-                      color: theme.text,
-                      backgroundColor: theme.inputFill,
-                      borderColor: theme.glassBorderSubtle,
-                    },
-                  ]}
-                />
-              </View>
-              <View style={[styles.formField, { width: 96 }]}>
-                <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
-                  Día
-                </Text>
-                <TextInput
-                  value={billingDay}
-                  onChangeText={setBillingDay}
-                  placeholder="15"
-                  placeholderTextColor={theme.textTertiary}
-                  keyboardType="number-pad"
-                  maxLength={2}
-                  style={[
-                    styles.formInput,
-                    {
-                      color: theme.text,
-                      backgroundColor: theme.inputFill,
-                      borderColor: theme.glassBorderSubtle,
-                    },
-                  ]}
-                />
-              </View>
+            <View style={styles.formField}>
+              <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+                Importe (€)
+              </Text>
+              <TextInput
+                value={amount}
+                onChangeText={setAmount}
+                placeholder="9,99"
+                placeholderTextColor={theme.textTertiary}
+                keyboardType="decimal-pad"
+                returnKeyType="done"
+                onSubmitEditing={() => Keyboard.dismiss()}
+                style={[
+                  styles.formInput,
+                  {
+                    color: theme.text,
+                    backgroundColor: theme.inputFill,
+                    borderColor: theme.glassBorderSubtle,
+                  },
+                ]}
+              />
+            </View>
+
+            <View style={styles.formField}>
+              <Text style={[styles.formLabel, { color: theme.textSecondary }]}>
+                Día de cobro · día {Math.min(31, Math.max(1, Number(billingDay) || 1))}
+              </Text>
+              <DayWheelPicker
+                value={Number(billingDay) || 1}
+                maxDay={31}
+                onChange={(d) => setBillingDay(String(d))}
+              />
             </View>
 
             <GlassSegmentedControl
@@ -1909,6 +2019,8 @@ export function SubscriptionsScreen({
                   placeholderTextColor={theme.textTertiary}
                   autoCapitalize="none"
                   autoCorrect={false}
+                  returnKeyType="done"
+                  onSubmitEditing={() => Keyboard.dismiss()}
                   style={[
                     styles.formInput,
                     {
@@ -1928,6 +2040,8 @@ export function SubscriptionsScreen({
                   onChangeText={setCategory}
                   placeholder="Media, Cloud..."
                   placeholderTextColor={theme.textTertiary}
+                  returnKeyType="done"
+                  onSubmitEditing={handleSaveSubscription}
                   style={[
                     styles.formInput,
                     {
@@ -2448,5 +2562,27 @@ const styles = StyleSheet.create({
   offlineBadgeText: {
     fontSize: 11,
     fontWeight: '600',
+  },
+  dayWheelWrap: {
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingVertical: 6,
+    overflow: 'hidden',
+  },
+  dayWheelContent: {
+    paddingHorizontal: 10,
+    alignItems: 'center',
+  },
+  dayWheelItem: {
+    width: DAY_WHEEL_ITEM_W - 6,
+    height: 38,
+    marginHorizontal: 3,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayWheelText: {
+    fontSize: 15,
+    fontVariant: ['tabular-nums'],
   },
 });

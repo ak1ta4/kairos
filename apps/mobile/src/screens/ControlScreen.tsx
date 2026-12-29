@@ -30,6 +30,7 @@ import { ApertureRings, getApertureRingColors } from '../components/ApertureRing
 import { AnimatedBar } from '../components/AnimatedBar';
 import { ServiceIcon } from '../components/ServiceIcon';
 import { DraggableShortcutGrid } from '../components/DraggableShortcutGrid';
+import { FilesModal } from '../components/FilesModal';
 import type {
   ContainerAction,
   ControlAuditEntry,
@@ -222,6 +223,7 @@ export function ControlScreen({
   const [tinteroBusy, setTinteroBusy] = useState(false);
   const [tinteroMsg, setTinteroMsg] = useState<string | null>(null);
   const [allShortcutsOpen, setAllShortcutsOpen] = useState(false);
+  const [networkFilesOpen, setNetworkFilesOpen] = useState(false);
   const [shortcutOrder, setShortcutOrder] = useState<string[]>([]);
   const [reordering, setReordering] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
@@ -583,6 +585,16 @@ export function ControlScreen({
     },
     [orderedServices]
   );
+
+  const handleOpenService = useCallback((s: HomelabServiceItem) => {
+    if (/carpeta de red|^smb:\/\//i.test(s.nombre) || /^smb:\/\//i.test(s.url)) {
+      setAllShortcutsOpen(false);
+      setTimeout(() => setNetworkFilesOpen(true), 120);
+      return;
+    }
+    if (!/^https?:\/\//i.test(s.url)) return;
+    Linking.openURL(s.url).catch(() => {});
+  }, []);
 
   const handleDragOrderChange = useCallback(
     (newOrderNames: string[], isPartialTop8: boolean) => {
@@ -964,6 +976,7 @@ export function ControlScreen({
                     items={visibleShortcuts}
                     reordering={reordering}
                     onOrderChange={(names) => handleDragOrderChange(names, true)}
+                    onPressService={handleOpenService}
                   />
                 </GlassCard>
               </Animated.View>
@@ -1945,6 +1958,7 @@ export function ControlScreen({
               reordering={true}
               showTop8Highlight={true}
               onOrderChange={(names) => handleDragOrderChange(names, false)}
+              onPressService={handleOpenService}
             />
           </View>
         ) : (
@@ -1958,11 +1972,10 @@ export function ControlScreen({
                   <Pressable
                     key={`${group.grupo}-${s.nombre}`}
                     onPress={() => {
-                      if (!/^https?:\/\//i.test(s.url)) return;
                       Haptics.impactAsync(
                         Haptics.ImpactFeedbackStyle.Light
                       ).catch(() => {});
-                      Linking.openURL(s.url).catch(() => {});
+                      handleOpenService(s);
                     }}
                     style={({ pressed }) => [
                       styles.shortcutCell,
@@ -2190,6 +2203,14 @@ export function ControlScreen({
           </>
         )}
       </GlassSheetModal>
+
+      {/* Carpeta de red -> Native FilesModal */}
+      <FilesModal
+        visible={networkFilesOpen}
+        deviceId="pc-principal"
+        deviceName="Carpeta de red"
+        onClose={() => setNetworkFilesOpen(false)}
+      />
     </View>
   );
 }
