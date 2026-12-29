@@ -138,8 +138,54 @@ export function TerminalModal({
     }
   }, [entries]);
 
+  const isHomelab = !device || device.id === 'homelab' || device.kind === 'server';
+
   const handleUnlock = useCallback(async () => {
     const targetDeviceId = device?.id || 'homelab';
+
+    // Homelab: Key + Usuario + Google Authenticator (1 paso limpio)
+    if (isHomelab) {
+      const uname = usernameInput.trim();
+      const code = totpInput.trim();
+      if (!uname) {
+        setUnlockError('Introduce el usuario SSH (ej. ak1t4).');
+        return;
+      }
+      if (code.length !== 6) {
+        setUnlockError('Introduce el código de 6 dígitos de Google Authenticator.');
+        return;
+      }
+
+      setUnlocking(true);
+      setUnlockError(null);
+      try {
+        const res = await api.unlockTerminal({
+          device_id: targetDeviceId,
+          ssh_username: uname,
+          ssh_totp: code,
+        });
+        if (res.terminal_token) {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          setConnectedSshUser(res.ssh_user || uname);
+          setTotpInput('');
+          const exp =
+            res.expires_at ??
+            new Date(Date.now() + (res.expires_in_seconds ?? 900) * 1000).toISOString();
+          onUnlocked(res.terminal_token, exp);
+        }
+      } catch (err) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+        const msg =
+          err instanceof ApiError
+            ? err.message
+            : 'Usuario o código Google Authenticator incorrectos.';
+        setUnlockError(msg);
+      } finally {
+        setUnlocking(false);
+      }
+      return;
+    }
+
     if (unlockStep === 'credentials') {
       const uname = usernameInput.trim();
       const pwd = passwordInput;
@@ -225,7 +271,7 @@ export function TerminalModal({
     } finally {
       setUnlocking(false);
     }
-  }, [device?.id, unlockStep, usernameInput, passwordInput, totpInput, onUnlocked]);
+  }, [device?.id, isHomelab, unlockStep, usernameInput, passwordInput, totpInput, onUnlocked]);
 
   const handleLock = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -332,7 +378,7 @@ export function TerminalModal({
     <Modal
       visible={visible}
       animationType="slide"
-      presentationStyle="pageSheet"
+      presentationStyle="fullScreen"
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
@@ -340,10 +386,11 @@ export function TerminalModal({
           styles.root,
           {
             backgroundColor: '#0E0E11',
-            paddingTop: Platform.OS === 'ios' ? 14 : Math.max(insets.top, 12),
+            paddingTop: Math.max(insets.top, 14),
           },
         ]}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={0}
       >
         {/* Header */}
         <View style={styles.header}>
@@ -407,26 +454,51 @@ export function TerminalModal({
               />
             </View>
             <Text style={styles.gateTitle}>
-              {unlockStep === 'totp'
-                ? 'Verificación 2FA (Paso 2/2)'
-                : `SSH · ${device?.name ?? 'Terminal'}`}
+              {isHomelab
+                ? `SSH · ${device?.name ?? 'Homelab'}`
+                : unlockStep === 'totp'
+                  ? 'Verificación 2FA (Paso 2/2)'
+                  : `SSH · ${device?.name ?? 'Terminal'}`}
             </Text>
             <Text style={styles.gateSubtitle}>
-              {unlockStep === 'totp'
-                ? totpPromptMsg || `Introduce el código TOTP de 6 dígitos para completar el acceso SSH (${usernameInput.trim()}).`
-                : 'Introduce el usuario y contraseña SSH reales del equipo (como en Termius).'}
+              {isHomelab
+                ? 'Clave SSH dedicada + tu código Google Authenticator del servidor.'
+                : unlockStep === 'totp'
+                  ? totpPromptMsg || `Introduce el código TOTP de 6 dígitos para completar el acceso SSH (${usernameInput.trim()}).`
+                  : 'Introduce el usuario y contraseña SSH reales del equipo (como en Termius).'}
             </Text>
 
-            {!user.totp_enabled && unlockStep === 'credentials' && (
-              <View style={styles.totpTipBadge}>
-                <Ionicons name="information-circle-outline" size={16} color="#FABD2F" />
-                <Text style={styles.totpTipText}>
-                  Recomendado: activa 2FA TOTP en Ajustes para exigir código de 6 dígitos en el paso 2.
-                </Text>
-              </View>
-            )}
-
-            {unlockStep === 'credentials' ? (
+            {isHomelab ? (
+              <>
+                <TextInput
+                  value={usernameInput}
+                  onChangeText={(t) => {
+                    setUsernameInput(t);
+                    if (unlockError) setUnlockError(null);
+                  }}
+                  placeholder="Usuario SSH (ej. ak1t4)"
+                  placeholderTextColor="#686872"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="next"
+                  style={styles.gateInput}
+                />
+                <TextInput
+                  value={totpInput}
+                  onChangeText={(t) => {
+                    setTotpInput(t.replace(/\D/g, '').slice(0, 6));
+                    if (unlockError) setUnlockError(null);
+                  }}
+                  placeholder="000000"
+                  placeholderTextColor="#686872"
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  returnKeyType="go"
+                  onSubmitEditing={handleUnlock}
+                  style={[styles.gateInput, styles.gateInputTotp]}
+                />
+              </>
+            ) : unlockStep === 'credentials' ? (
               <>
                 <TextInput
                   value={usernameInput}
@@ -544,7 +616,7 @@ export function TerminalModal({
               ref={scrollRef}
               style={styles.outputScroll}
               contentContainerStyle={styles.outputContent}
-              keyboardDismissMode="interactive"
+              keyboardDismissMode="on-drag"
               keyboardShouldPersistTaps="handled"
             >
               {entries.length === 0 ? (

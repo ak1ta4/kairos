@@ -130,12 +130,22 @@ type SshConnectResult =
   | { ok: false; needsTotp: true; prompt: string }
   | { ok: false; needsTotp?: false; error: string };
 
+function loadKairosSshPrivateKey(): Buffer | undefined {
+  const keyPath = (process.env.KAIROS_SSH_KEY_PATH || '/srv/datos/kairos/ssh_ed25519').trim();
+  try {
+    return readFileSync(keyPath);
+  } catch {
+    return undefined;
+  }
+}
+
 function connectSshInteractive(
   host: string,
   port: number,
   username: string,
-  password: string,
+  password: string | undefined,
   sshTotp?: string,
+  privateKey?: Buffer,
   timeoutMs = 8000
 ): Promise<SshConnectResult> {
   return new Promise((resolve) => {
@@ -192,9 +202,9 @@ function connectSshInteractive(
           usedPamTotp = true;
           answers.push(sshTotp);
         } else if (/pass|contrase/i.test(txt)) {
-          answers.push(password);
+          answers.push(password ?? '');
         } else {
-          answers.push(password);
+          answers.push(sshTotp ?? password ?? '');
         }
       }
       respond(answers);
@@ -204,7 +214,8 @@ function connectSshInteractive(
       host,
       port,
       username,
-      password,
+      ...(privateKey ? { privateKey } : {}),
+      ...(password ? { password } : {}),
       tryKeyboard: true,
       readyTimeout: timeoutMs,
       keepaliveInterval: 25_000,
@@ -729,7 +740,9 @@ export function createDevicesRoutes(
     let totpRecommended = false;
     let sshConfig: TerminalSession['ssh'] | undefined;
 
-    const isSshMode = Boolean(parsed.data.ssh_username && parsed.data.ssh_password);
+    const isSshMode = Boolean(
+      parsed.data.ssh_username && (parsed.data.ssh_password || parsed.data.ssh_totp || parsed.data.totp_code)
+    );
 
     if (isSshMode) {
       const targetDevice = parsed.data.device_id || 'homelab';
@@ -742,10 +755,18 @@ export function createDevicesRoutes(
           ? 22
           : config.wolCheckPort ?? Number(process.env.WOL_CHECK_PORT || 22);
       const sshUser = parsed.data.ssh_username!;
-      const sshPass = parsed.data.ssh_password!;
+      const sshPass = parsed.data.ssh_password;
       const sshTotp = parsed.data.ssh_totp || parsed.data.totp_code;
+      const privateKey = loadKairosSshPrivateKey();
 
-      const sshRes = await connectSshInteractive(sshHost, sshPort, sshUser, sshPass, sshTotp);
+      const sshRes = await connectSshInteractive(
+        sshHost,
+        sshPort,
+        sshUser,
+        sshPass,
+        sshTotp,
+        privateKey
+      );
       if (!sshRes.ok) {
         if (sshRes.needsTotp) {
           return c.json({
