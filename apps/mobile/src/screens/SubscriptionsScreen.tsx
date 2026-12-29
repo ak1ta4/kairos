@@ -1067,10 +1067,10 @@ export function SubscriptionsScreen({
                             pressed && { opacity: 0.65, transform: [{ scale: 0.94 }] },
                           ]}
                         >
-                          <View style={styles.emptyDayInner}>
+                          <View style={styles.singleSubCell}>
                             <View
                               style={[
-                                styles.dayNumWrap,
+                                styles.dayNumWrapLarge,
                                 isToday && {
                                   backgroundColor: todayCircleBg,
                                 },
@@ -1078,7 +1078,7 @@ export function SubscriptionsScreen({
                             >
                               <Text
                                 style={[
-                                  styles.dayNumText,
+                                  styles.dayNumTextLarge,
                                   {
                                     color: isToday
                                       ? todayCircleText
@@ -1091,58 +1091,48 @@ export function SubscriptionsScreen({
                               </Text>
                             </View>
 
-                            {count === 1 ? (
-                              <View style={styles.dayIconsBelowRow}>
+                            {count >= 1 ? (
+                              <View
+                                style={[
+                                  styles.subCornerBadge,
+                                  {
+                                    borderColor: cardSurfaceBg,
+                                    backgroundColor: cardSurfaceBg,
+                                  },
+                                ]}
+                              >
                                 <BrandIcon
                                   name={bucket.items[0].name}
                                   domain={bucket.items[0].domain}
                                   color={bucket.items[0].color}
-                                  size={20}
-                                  borderRadius={6}
+                                  size={18}
+                                  borderRadius={5}
                                 />
-                                {hasExpenses && (
-                                  <View
-                                    style={[
-                                      styles.expenseDotInline,
-                                      { backgroundColor: theme.accent },
-                                    ]}
-                                  />
-                                )}
                               </View>
-                            ) : count > 1 ? (
-                              <View style={styles.dayIconsBelowRow}>
-                                <BrandIcon
-                                  name={bucket.items[0].name}
-                                  domain={bucket.items[0].domain}
-                                  color={bucket.items[0].color}
-                                  size={17}
-                                  borderRadius={5}
-                                />
-                                <BrandIcon
-                                  name={bucket.items[1].name}
-                                  domain={bucket.items[1].domain}
-                                  color={bucket.items[1].color}
-                                  size={17}
-                                  borderRadius={5}
-                                  style={[
-                                    styles.secondOverlapIcon,
-                                    { borderColor: cardSurfaceBg },
-                                  ]}
-                                />
-                                {hasExpenses && (
-                                  <View
-                                    style={[
-                                      styles.expenseDotInline,
-                                      { backgroundColor: theme.accent },
-                                    ]}
-                                  />
-                                )}
+                            ) : null}
+
+                            {count > 1 ? (
+                              <View
+                                style={[
+                                  styles.extraCountPill,
+                                  {
+                                    backgroundColor: theme.accent,
+                                    borderColor: cardSurfaceBg,
+                                  },
+                                ]}
+                              >
+                                <Text style={[styles.extraCountText, { color: theme.accentText }]}>
+                                  +{count - 1}
+                                </Text>
                               </View>
                             ) : hasExpenses ? (
                               <View
                                 style={[
-                                  styles.expenseDot,
-                                  { backgroundColor: theme.accent },
+                                  styles.expenseCornerDot,
+                                  {
+                                    backgroundColor: theme.accent,
+                                    borderColor: cardSurfaceBg,
+                                  },
                                 ]}
                               />
                             ) : null}
@@ -2536,5 +2526,40 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginTop: 2,
     gap: 2,
+  },
+  dayNumWrapLarge: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayNumTextLarge: {
+    fontSize: 16,
+    fontVariant: ['tabular-nums'],
+  },
+  subCornerBadge: {
+    position: 'absolute',
+    right: 2,
+    bottom: 2,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    overflow: 'hidden',
+  },
+  extraCountPill: {
+    position: 'absolute',
+    left: 2,
+    top: 2,
+    minWidth: 16,
+    height: 15,
+    paddingHorizontal: 3,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  extraCountText: {
+    fontSize: 9,
+    fontWeight: '800',
   },
 });

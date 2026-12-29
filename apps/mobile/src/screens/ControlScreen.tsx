@@ -150,6 +150,22 @@ function clampPct(val: number): number {
   return Math.max(0, Math.min(100, val));
 }
 
+function translateSecurityRule(raw?: string): string {
+  if (!raw) return 'Evento de seguridad';
+  const s = raw.trim();
+  if (/half configured/i.test(s)) return 'Paquete Debian a medio configurar';
+  if (/New dpkg.*installed/i.test(s)) return 'Nuevo paquete Debian instalado';
+  if (/Integrity checksum changed/i.test(s)) return 'Cambio de integridad de archivo';
+  if (/Log file size reduced/i.test(s)) return 'Rotación de archivo de registro';
+  if (/failed attempts to run sudo/i.test(s)) return 'Intentos fallidos de sudo';
+  if (/contains pwd= in cleartext/i.test(s)) return 'Petición HTTP con campo contraseña';
+  if (/DNS Query for \.to TLD/i.test(s)) return 'Consulta DNS a dominio .to';
+  if (/DNS Query to a \.tk domain/i.test(s)) return 'Consulta DNS a dominio .tk';
+  if (/Request to a \*\.pw domain/i.test(s)) return 'Petición HTTP a dominio .pw';
+  if (/Unexpected protocol/i.test(s)) return 'Protocolo de red inesperado';
+  return s;
+}
+
 function isContainerIssue(c: HomelabContainer): boolean {
   const st = (c.estado || '').toLowerCase();
   return (
@@ -1964,11 +1980,11 @@ export function ControlScreen({
               </View>
             </GlassCard>
 
-            {/* Detalle Wazuh & Suricata (como en la web) */}
+            {/* Detalle Wazuh & Suricata (español y espaciado limpio) */}
             {(seg?.wazuh || seg?.suricata || seg?.antivirus) && (
               <View style={styles.sectionBlock}>
                 <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
-                  DETALLE IDS · SIEM · ANTIVIRUS
+                  DETALLE DE SEGURIDAD (24H)
                 </Text>
                 <GlassCard radius={20} contentStyle={styles.groupedCard}>
                   {seg?.wazuh && (
@@ -1977,23 +1993,41 @@ export function ControlScreen({
                         <Text style={[styles.taskName, { color: theme.text }]}>
                           Wazuh {seg.wazuh.version ?? ''}
                         </Text>
-                        <Text style={[styles.secMeta, { color: theme.gruvGreen }]}>
-                          {seg.wazuh.agentes?.[0]?.estado ?? 'Active'}
-                        </Text>
+                        <View
+                          style={[
+                            styles.okBadge,
+                            { backgroundColor: theme.successSoft },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.okBadgeText,
+                              { color: theme.gruvGreen },
+                            ]}
+                          >
+                            {seg.wazuh.agentes?.[0]?.estado === 'Active'
+                              ? 'Activo'
+                              : seg.wazuh.agentes?.[0]?.estado || 'Activo'}
+                          </Text>
+                        </View>
                       </View>
-                      <Text style={[styles.secMeta, { color: theme.textSecondary }]}>
-                        Leves: {seg.wazuh.por_nivel?.leves ?? 0} · Medias:{' '}
-                        {seg.wazuh.por_nivel?.medias ?? 0} · Graves:{' '}
+                      <Text style={[styles.secDetailSub, { color: theme.textSecondary }]}>
+                        Leves: {seg.wazuh.por_nivel?.leves ?? 0}  ·  Medias:{' '}
+                        {seg.wazuh.por_nivel?.medias ?? 0}  ·  Graves:{' '}
                         {seg.wazuh.por_nivel?.graves ?? 0}
                       </Text>
                       {(seg.wazuh.frecuentes ?? []).slice(0, 3).map((f, i) => (
-                        <Text
-                          key={`w-${i}`}
-                          style={[styles.secRuleLine, { color: theme.textTertiary }]}
-                          numberOfLines={1}
-                        >
-                          • ({f.n ?? 0}) {f.regla}
-                        </Text>
+                        <View key={`w-${i}`} style={styles.secRuleRow}>
+                          <Text
+                            style={[styles.secRuleLine, { color: theme.textTertiary }]}
+                            numberOfLines={1}
+                          >
+                            {translateSecurityRule(f.regla)}
+                          </Text>
+                          <Text style={[styles.secRuleCount, { color: theme.textSecondary }]}>
+                            ×{f.n ?? 0}
+                          </Text>
+                        </View>
                       ))}
                     </View>
                   )}
@@ -2012,20 +2046,24 @@ export function ControlScreen({
                         <Text style={[styles.taskName, { color: theme.text }]}>
                           Suricata IDS
                         </Text>
-                        <Text style={[styles.secMeta, { color: theme.textSecondary }]}>
-                          S1: {seg.suricata.por_gravedad?.['1'] ?? 0} · S2:{' '}
-                          {seg.suricata.por_gravedad?.['2'] ?? 0} · S3:{' '}
+                        <Text style={[styles.secDetailSub, { color: theme.textSecondary }]}>
+                          Alta: {seg.suricata.por_gravedad?.['1'] ?? 0} · Media:{' '}
+                          {seg.suricata.por_gravedad?.['2'] ?? 0} · Baja:{' '}
                           {seg.suricata.por_gravedad?.['3'] ?? 0}
                         </Text>
                       </View>
                       {(seg.suricata.frecuentes ?? []).slice(0, 3).map((f, i) => (
-                        <Text
-                          key={`s-${i}`}
-                          style={[styles.secRuleLine, { color: theme.textTertiary }]}
-                          numberOfLines={1}
-                        >
-                          • ({f.n ?? 0}) {f.firma}
-                        </Text>
+                        <View key={`s-${i}`} style={styles.secRuleRow}>
+                          <Text
+                            style={[styles.secRuleLine, { color: theme.textTertiary }]}
+                            numberOfLines={1}
+                          >
+                            {translateSecurityRule(f.firma)}
+                          </Text>
+                          <Text style={[styles.secRuleCount, { color: theme.textSecondary }]}>
+                            ×{f.n ?? 0}
+                          </Text>
+                        </View>
                       ))}
                     </View>
                   )}
@@ -2042,18 +2080,19 @@ export function ControlScreen({
                     >
                       <View style={styles.metricRowHeader}>
                         <Text style={[styles.taskName, { color: theme.text }]}>
-                          ClamAV Nocturno
+                          Antivirus ClamAV
                         </Text>
-                        <Text style={[styles.secMeta, { color: theme.gruvGreen }]}>
-                          {seg.antivirus.duracion ? `${seg.antivirus.duracion}s` : 'OK'}
+                        <Text style={[styles.secDetailSub, { color: theme.gruvGreen }]}>
+                          {seg.antivirus.duracion ? `Escaneo en ${seg.antivirus.duracion}s` : 'Limpio'}
                         </Text>
                       </View>
                       <Text
-                        style={[styles.secMeta, { color: theme.textTertiary }]}
-                        numberOfLines={1}
+                        style={[styles.secDetailSub, { color: theme.textTertiary }]}
+                        numberOfLines={2}
                       >
-                        {String(seg.antivirus.firmas ?? 'Firmas al día')} ·{' '}
-                        {seg.antivirus.archivos ?? 0} archivos · {seg.antivirus.errores ?? 0} err.
+                        {seg.antivirus.archivos ?? 0} archivos revisados ·{' '}
+                        {seg.antivirus.n_infectados ?? 0} infectados ·{' '}
+                        {seg.antivirus.errores ?? 0} errores
                       </Text>
                     </View>
                   )}
@@ -3173,12 +3212,31 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   secDetailBlock: {
-    paddingVertical: 12,
-    gap: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    gap: 8,
+  },
+  secDetailSub: {
+    fontSize: 12,
+    fontWeight: '500',
+    lineHeight: 17,
+  },
+  secRuleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 2,
   },
   secRuleLine: {
-    fontSize: 11,
-    lineHeight: 16,
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  secRuleCount: {
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   rowDivider: {
     height: StyleSheet.hairlineWidth,
