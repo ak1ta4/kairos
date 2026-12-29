@@ -85,6 +85,7 @@ export function toReminder(row: Record<string, unknown>): Reminder {
     done: Boolean(row.done),
     show_in_feed: Boolean(row.show_in_feed),
     priority: Number(row.priority),
+    position: Number(row.position ?? 0),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
   };
@@ -197,6 +198,13 @@ function migrateSecurityColumns(db: DatabaseSync): void {
   if (!sessionCols.has('device_label')) {
     db.exec('ALTER TABLE sessions ADD COLUMN device_label TEXT');
   }
+
+  const reminderCols = new Set(
+    (db.prepare('PRAGMA table_info(reminders)').all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!reminderCols.has('position')) {
+    db.exec('ALTER TABLE reminders ADD COLUMN position INTEGER NOT NULL DEFAULT 0');
+  }
 }
 
 function migrateApiTokensExpenseScope(db: DatabaseSync): void {
@@ -302,6 +310,7 @@ export function createDatabase(dbPath?: string): DatabaseSync {
       done INTEGER NOT NULL DEFAULT 0,
       show_in_feed INTEGER NOT NULL DEFAULT 1,
       priority INTEGER NOT NULL DEFAULT 3,
+      position INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );

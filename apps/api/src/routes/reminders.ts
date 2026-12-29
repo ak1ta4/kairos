@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import {
   buildSingleTextFeed,
   createReminderSchema,
+  reorderRemindersSchema,
   updateReminderSchema,
 } from '@kairos/shared';
 import { requireAdmin, requireAuth, type AppEnv } from '../auth.js';
@@ -26,9 +27,38 @@ export function createRemindersRoutes(db: DatabaseSync): Hono<AppEnv> {
       sql += ' AND done = 1';
     }
 
-    sql += ' ORDER BY done ASC, priority DESC, due_at ASC, id DESC';
+    sql += ' ORDER BY done ASC, position ASC, priority DESC, due_at ASC, id DESC';
     const rows = db.prepare(sql).all(...params) as Record<string, unknown>[];
     return jsonWithEtag(c, { reminders: rows.map(toReminder) });
+  });
+
+  app.put('/reorder', async (c) => {
+    const auth = c.get('auth');
+    const body = await c.req.json().catch(() => null);
+    const parsed = reorderRemindersSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid reorder payload', details: parsed.error.flatten() }, 400);
+    }
+    const now = new Date().toISOString();
+    const stmt = db.prepare(
+      'UPDATE reminders SET position = ?, updated_at = ? WHERE id = ? AND user_id = ?'
+    );
+    db.exec('BEGIN');
+    try {
+      parsed.data.ids.forEach((id, idx) => {
+        stmt.run(idx, now, id, auth.user.id);
+      });
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    const rows = db
+      .prepare(
+        'SELECT * FROM reminders WHERE user_id = ? ORDER BY done ASC, position ASC, priority DESC, due_at ASC, id DESC'
+      )
+      .all(auth.user.id) as Record<string, unknown>[];
+    return c.json({ reminders: rows.map(toReminder) });
   });
 
   app.post('/', async (c) => {
@@ -50,10 +80,15 @@ export function createRemindersRoutes(db: DatabaseSync): Hono<AppEnv> {
     }
 
     const now = new Date().toISOString();
+    const maxPosRow = db
+      .prepare('SELECT COALESCE(MAX(position), -1) AS max_pos FROM reminders WHERE user_id = ?')
+      .get(auth.user.id) as { max_pos?: number } | undefined;
+    const nextPos = data.position ?? Number(maxPosRow?.max_pos ?? -1) + 1;
+
     const result = db
       .prepare(
-        `INSERT INTO reminders (user_id, subscription_id, text, due_at, done, show_in_feed, priority, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO reminders (user_id, subscription_id, text, due_at, done, show_in_feed, priority, position, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         auth.user.id,
@@ -63,6 +98,7 @@ export function createRemindersRoutes(db: DatabaseSync): Hono<AppEnv> {
         data.done ? 1 : 0,
         data.show_in_feed ? 1 : 0,
         data.priority,
+        nextPos,
         now,
         now
       );
@@ -108,7 +144,7 @@ export function createRemindersRoutes(db: DatabaseSync): Hono<AppEnv> {
     const now = new Date().toISOString();
     db.prepare(
       `UPDATE reminders
-       SET subscription_id = ?, text = ?, due_at = ?, done = ?, show_in_feed = ?, priority = ?, updated_at = ?
+       SET subscription_id = ?, text = ?, due_at = ?, done = ?, show_in_feed = ?, priority = ?, position = ?, updated_at = ?
        WHERE id = ? AND user_id = ?`
     ).run(
       data.subscription_id !== undefined ? data.subscription_id : existing.subscription_id,
@@ -117,6 +153,7 @@ export function createRemindersRoutes(db: DatabaseSync): Hono<AppEnv> {
       data.done !== undefined ? (data.done ? 1 : 0) : existing.done ? 1 : 0,
       data.show_in_feed !== undefined ? (data.show_in_feed ? 1 : 0) : existing.show_in_feed ? 1 : 0,
       data.priority ?? existing.priority,
+      data.position !== undefined ? data.position : existing.position ?? 0,
       now,
       id,
       auth.user.id

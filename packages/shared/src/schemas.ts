@@ -76,15 +76,20 @@ export const createSubscriptionSchema = z.object({
 export const updateSubscriptionSchema = createSubscriptionSchema.partial();
 
 export const createReminderSchema = z.object({
-  text: z.string().trim().min(1).max(280),
+  text: z.string().trim().min(1).max(300),
   due_at: z.string().trim().max(40).nullable().optional(),
   done: z.boolean().optional().default(false),
   show_in_feed: z.boolean().optional().default(true),
   priority: z.number().int().min(1).max(5).optional().default(3),
+  position: z.number().int().min(0).max(10000).optional(),
   subscription_id: z.number().int().positive().nullable().optional(),
 });
 
 export const updateReminderSchema = createReminderSchema.partial();
+
+export const reorderRemindersSchema = z.object({
+  ids: z.array(z.number().int().positive()).min(1).max(500),
+});
 
 export const createTokenSchema = z.object({
   name: z.string().trim().min(1).max(80),

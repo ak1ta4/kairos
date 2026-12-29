@@ -47,6 +47,7 @@ export interface Reminder {
   done: boolean;
   show_in_feed: boolean;
   priority: number; // 1 (low) to 5 (high)
+  position?: number;
   created_at: string;
   updated_at: string;
 }
