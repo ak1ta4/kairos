@@ -355,6 +355,9 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
       const base = await checkTinteroStatus(config);
       const agentUrl = (config.tinteroAgentUrl ?? process.env.TINTERO_AGENT_URL ?? '').trim();
       const agentToken = (config.tinteroAgentToken ?? process.env.TINTERO_AGENT_TOKEN ?? '').trim();
+      let agentData: Record<string, unknown> = {};
+      let agentReachable = false;
+
       if (agentUrl && agentToken) {
         try {
           const res = await fetch(`${agentUrl.replace(/\/+$/, '')}/status`, {
@@ -362,14 +365,77 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
             signal: AbortSignal.timeout(1200),
           });
           if (res.ok) {
-            const agentData = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-            return c.json({ ...base, ...agentData, agent_reachable: true });
+            agentData = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+            agentReachable = true;
           }
         } catch {
-          return c.json({ ...base, agent_reachable: false });
+          agentReachable = false;
         }
       }
-      return c.json(base);
+
+      // Direct telemetry fallback via Tailscale/LAN (:8085/metrics) if agent didn't include it
+      let telemetry = (agentData.telemetry as Record<string, unknown> | null | undefined) ?? null;
+      if (!telemetry) {
+        const metricsHosts = [
+          process.env.TINTERO_METRICS_URL,
+          'http://100.126.21.119:8085/metrics',
+          'http://100.79.156.27:8085/metrics',
+        ].filter((u): u is string => Boolean(u));
+        for (const mUrl of metricsHosts) {
+          try {
+            const mr = await fetch(mUrl, { signal: AbortSignal.timeout(700) });
+            if (!mr.ok) continue;
+            const m = (await mr.json()) as Record<string, any>;
+            const live = m?.live ?? {};
+            const hw = m?.hardware ?? {};
+            const eng = m?.engine ?? {};
+            const totals = m?.totals ?? {};
+            const gb = (b: unknown) =>
+              typeof b === 'number' && b > 0 ? Number((b / 1024 ** 3).toFixed(1)) : null;
+            const num = (v: unknown) =>
+              typeof v === 'number' && Number.isFinite(v) ? Number(v.toFixed(1)) : null;
+            telemetry = {
+              state: typeof live.state === 'string' ? live.state : 'idle',
+              phase: typeof live.phase === 'string' ? live.phase : null,
+              tok_s: num(live.tok_s ?? hw.tok_s ?? 0) ?? 0,
+              tok_s_mean: num(live.tok_s_mean ?? hw.tok_s_mean ?? 0) ?? 0,
+              prefill_tok_s: num(live.prefill_tok_s_mean ?? hw.prefill_tok_s_mean ?? 0) ?? 0,
+              peak_decode: num(totals.peak_decode),
+              prompt_read: typeof live.prompt_read === 'number' ? live.prompt_read : 0,
+              prompt_total: typeof live.prompt_total === 'number' ? live.prompt_total : 0,
+              generated: typeof live.generated === 'number' ? live.generated : 0,
+              max_context: typeof eng.ctx === 'number' ? eng.ctx : 131072,
+              speculation: Array.isArray(eng.speculation) && eng.speculation.length
+                ? eng.speculation.join('+')
+                : eng.dflash
+                  ? 'DFlash2'
+                  : null,
+              gpu_util: typeof hw.gpu_util === 'number' ? Math.round(hw.gpu_util) : null,
+              gpu_temp: typeof hw.gpu_temp === 'number' ? Math.round(hw.gpu_temp) : null,
+              gpu_power_w: typeof hw.gpu_power === 'number' ? Math.round(hw.gpu_power) : null,
+              gpu_power_limit_w: typeof hw.gpu_power_limit === 'number' ? Math.round(hw.gpu_power_limit) : null,
+              vram_used_gb: gb(hw.gpu_mem_used),
+              vram_total_gb: gb(hw.gpu_mem_total),
+              cpu_pct: num(hw.cpu),
+              ram_used_gb: gb(hw.ram_used),
+              ram_total_gb: gb(hw.ram_total),
+              requests: typeof totals.requests === 'number' ? totals.requests : 0,
+            };
+            break;
+          } catch {
+            // try next host
+          }
+        }
+      }
+
+      const active = Boolean(agentData.active ?? base.running ?? telemetry);
+      return c.json({
+        ...base,
+        ...agentData,
+        active,
+        telemetry,
+        agent_reachable: agentReachable,
+      });
     }
   );
 
