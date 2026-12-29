@@ -5,6 +5,7 @@
  * (IQ3_XXS, Q4_K_M) on BOTH Arch Linux and Windows 11.
  */
 import http from 'node:http';
+import net from 'node:net';
 import { execFile, spawn } from 'node:child_process';
 import { timingSafeEqual } from 'node:crypto';
 import {
@@ -259,6 +260,47 @@ async function checkHttpUp(url) {
   }
 }
 
+function checkTcpLocal(port, timeoutMs = 450) {
+  return new Promise((resolve) => {
+    const s = new net.Socket();
+    let done = false;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      s.destroy();
+      resolve(v);
+    };
+    s.setTimeout(timeoutMs);
+    s.once('connect', () => finish(true));
+    s.once('timeout', () => finish(false));
+    s.once('error', () => finish(false));
+    s.connect(port, '127.0.0.1');
+  });
+}
+
+async function getWinPortOwner(port) {
+  const ps = `$c = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $p = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue; "$($c.OwningProcess):$($p.ProcessName)" }`;
+  const r = await runCmd('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], 4000);
+  return r.ok && r.stdout ? r.stdout.trim() : null;
+}
+
+function cleanPsError(raw) {
+  const lines = String(raw || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(
+      (l) =>
+        l &&
+        !l.startsWith('+') &&
+        !l.startsWith('~') &&
+        !l.startsWith('|') &&
+        !l.startsWith('En ') &&
+        !l.includes('CategoryInfo') &&
+        !l.includes('FullyQualifiedErrorId')
+    );
+  return lines[0] || String(raw || '').trim().slice(0, 200);
+}
+
 function readWinProfile() {
   try {
     const v = readFileSync(WIN_PROFILE_FILE, 'utf8').trim();
@@ -276,18 +318,22 @@ async function getFullStatusWindows() {
     ollamaRunning,
     ollamaInstalled,
     tinteroHttpUp,
+    tinteroTcpUp,
     llamaHttpUp,
+    llamaTcpUp,
   ] = await Promise.all([
-    checkWinProcess(['tintero.exe']),
+    checkWinProcess(['tintero-server.exe', 'tintero.exe']),
     checkWinProcess(['llama-server.exe']),
     checkWinProcess(['ollama.exe', 'ollama app.exe']),
     checkWinCommand('ollama'),
     checkHttpUp('http://127.0.0.1:8085/v1/models'),
+    checkTcpLocal(8085),
     checkHttpUp('http://127.0.0.1:8080/v1/models'),
+    checkTcpLocal(8080),
   ]);
 
-  const tinteroRunning = tinteroProc || tinteroHttpUp;
-  const llamaRunning = llamaProc || llamaHttpUp;
+  const tinteroRunning = tinteroProc || tinteroHttpUp || tinteroTcpUp;
+  const llamaRunning = llamaProc || llamaHttpUp || llamaTcpUp;
   const tinteroInstalled = Boolean(paths.tinteroExe || paths.tinteroScript || (await checkWinCommand('tintero')));
   const llamaInstalled = Boolean(paths.qwenScript || (await checkWinCommand('llama-server')));
   const profile = readWinProfile();
@@ -316,7 +362,7 @@ async function getFullStatusWindows() {
     ],
     engines: [
       { id: 'tintero', label: 'Tintero', installed: tinteroInstalled, active: tinteroRunning },
-      { id: 'llama', label: 'llama-server', installed: llamaInstalled, active: llamaRunning },
+      { id: 'llama', label: 'llama.cpp', installed: llamaInstalled, active: llamaRunning },
       { id: 'ollama', label: 'Ollama', installed: ollamaInstalled, active: ollamaRunning },
     ],
   };
@@ -348,8 +394,7 @@ function spawnLoggedDetached(cmd, args, opts = {}) {
   child.on('exit', (code, signal) => {
     logAction(`[exit] code=${code} signal=${signal}`);
     if (code && code !== 0) {
-      const cleanErr = errBuf.trim().split('\n').slice(-4).join(' | ');
-      lastActionError = cleanErr || `Proceso terminó con código ${code}`;
+      lastActionError = cleanPsError(errBuf) || `Proceso terminó con código ${code}`;
     }
   });
   return child;
@@ -380,7 +425,22 @@ async function runWinEngineAction(engine, action) {
         logAction(`tintero-qwen4.ps1 off -> ok=${r.ok} out=${r.stdout} err=${r.stderr}`);
       }
       await runCmd('taskkill', ['/F', '/IM', 'tintero.exe'], 5000);
+      await runCmd('taskkill', ['/F', '/IM', 'tintero-server.exe'], 5000);
       return { ok: true, stdout: 'Tintero detenido', stderr: '' };
+    }
+
+    // Check if another process is already occupying port 8085
+    const owner8085 = await getWinPortOwner(8085);
+    if (owner8085) {
+      logAction(`Puerto 8085 ocupado actualmente por: ${owner8085}`);
+      const [pidStr, procName = ''] = owner8085.split(':');
+      if (/tintero|llama/i.test(procName) && pidStr) {
+        await runCmd('taskkill', ['/F', '/PID', pidStr], 5000);
+        await new Promise((r) => setTimeout(r, 800));
+      } else {
+        lastActionError = `Puerto 8085 ocupado por ${procName || 'otro proceso'} (PID ${pidStr}).`;
+        return { ok: false, stderr: lastActionError };
+      }
     }
 
     // START Tintero:
@@ -560,11 +620,16 @@ const server = http.createServer(async (req, res) => {
           }
         })()
       : [];
+    const [owner8085, owner8080] = IS_WIN
+      ? await Promise.all([getWinPortOwner(8085), getWinPortOwner(8080)])
+      : [null, null];
     return sendJson(res, 200, {
       ok: true,
       os: IS_WIN ? 'windows' : 'linux',
       last_error: lastActionError,
       last_action_at: lastActionAt,
+      port_8085_owner: owner8085,
+      port_8080_owner: owner8080,
       action_log: readTailSafe(ACTION_LOG_FILE) || lastActionLog,
       tintero_log: IS_WIN ? readTailSafe(path.join(os.tmpdir(), 'tintero-qwen4.log')) : null,
       tintero_err_log: IS_WIN ? readTailSafe(path.join(os.tmpdir(), 'tintero-qwen4.err.log')) : null,

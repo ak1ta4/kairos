@@ -274,7 +274,7 @@ export function DevicesScreen({
           : detectedOs === 'windows'
             ? [
                 { id: 'tintero', label: 'Tintero', installed: true, active: Boolean(st.active) },
-                { id: 'llama', label: 'llama-server', installed: true, active: false },
+                { id: 'llama', label: 'llama.cpp', installed: true, active: false },
                 { id: 'ollama', label: 'Ollama', installed: false, active: false },
               ]
             : [
@@ -323,7 +323,7 @@ export function DevicesScreen({
           fallbackOs === 'windows'
             ? [
                 { id: 'tintero', label: 'Tintero', installed: true, active: false },
-                { id: 'llama', label: 'llama-server', installed: true, active: false },
+                { id: 'llama', label: 'llama.cpp', installed: true, active: false },
                 { id: 'ollama', label: 'Ollama', installed: false, active: false },
               ]
             : [
