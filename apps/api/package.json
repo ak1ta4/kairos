@@ -14,10 +14,12 @@
     "@hono/node-server": "^1.13.0",
     "@kairos/shared": "0.1.0",
     "hono": "^4.7.0",
+    "ssh2": "^2.0.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",
+    "@types/ssh2": "^1.15.6",
     "tsx": "^4.19.2",
     "typescript": "^5.8.2"
   }

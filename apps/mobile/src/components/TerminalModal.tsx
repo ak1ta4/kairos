@@ -79,7 +79,8 @@ export function TerminalModal({
   const insets = useSafeAreaInsets();
 
   const [unlockStep, setUnlockStep] = useState<'credentials' | 'totp'>('credentials');
-  const [usernameInput, setUsernameInput] = useState(user.username || '');
+  const [usernameInput, setUsernameInput] = useState('');
+  const [connectedSshUser, setConnectedSshUser] = useState<string>('');
   const [passwordInput, setPasswordInput] = useState('');
   const [totpInput, setTotpInput] = useState('');
   const [unlocking, setUnlocking] = useState(false);
@@ -108,7 +109,6 @@ export function TerminalModal({
     if (!visible) {
       setUnlockError(null);
       setUnlockStep('credentials');
-      setUsernameInput(user.username || '');
       setPasswordInput('');
       setTotpInput('');
       return;
@@ -138,18 +138,23 @@ export function TerminalModal({
   }, [entries]);
 
   const handleUnlock = useCallback(async () => {
+    const targetDeviceId = device?.id || 'homelab';
     if (unlockStep === 'credentials') {
       const uname = usernameInput.trim();
       const pwd = passwordInput;
       if (!uname || !pwd) {
-        setUnlockError('Introduce usuario y contraseña de administrador.');
+        setUnlockError('Introduce usuario y contraseña SSH del equipo.');
         return;
       }
 
       setUnlocking(true);
       setUnlockError(null);
       try {
-        const res = await api.unlockTerminal({ username: uname, password: pwd });
+        const res = await api.unlockTerminal({
+          device_id: targetDeviceId,
+          ssh_username: uname,
+          ssh_password: pwd,
+        });
         if (res.totp_required || res.step === 'totp_required') {
           Haptics.selectionAsync().catch(() => {});
           setUnlockStep('totp');
@@ -158,6 +163,7 @@ export function TerminalModal({
         }
         if (res.terminal_token) {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          setConnectedSshUser(res.ssh_user || uname);
           setPasswordInput('');
           setTotpInput('');
           setUnlockStep('credentials');
@@ -171,7 +177,7 @@ export function TerminalModal({
         const msg =
           err instanceof ApiError
             ? err.message
-            : 'Usuario o contraseña incorrectos.';
+            : 'Usuario o contraseña SSH incorrectos.';
         setUnlockError(msg);
       } finally {
         setUnlocking(false);
@@ -190,12 +196,14 @@ export function TerminalModal({
     setUnlockError(null);
     try {
       const res = await api.unlockTerminal({
-        username: usernameInput.trim(),
-        password: passwordInput,
+        device_id: targetDeviceId,
+        ssh_username: usernameInput.trim(),
+        ssh_password: passwordInput,
         totp_code: code,
       });
       if (res.terminal_token) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        setConnectedSshUser(res.ssh_user || usernameInput.trim());
         setPasswordInput('');
         setTotpInput('');
         setUnlockStep('credentials');
@@ -214,7 +222,7 @@ export function TerminalModal({
     } finally {
       setUnlocking(false);
     }
-  }, [unlockStep, usernameInput, passwordInput, totpInput, onUnlocked]);
+  }, [device?.id, unlockStep, usernameInput, passwordInput, totpInput, onUnlocked]);
 
   const handleLock = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -398,12 +406,12 @@ export function TerminalModal({
             <Text style={styles.gateTitle}>
               {unlockStep === 'totp'
                 ? 'Verificación 2FA (Paso 2/2)'
-                : 'Acceso a Terminal Segura'}
+                : `SSH · ${device?.name ?? 'Terminal'}`}
             </Text>
             <Text style={styles.gateSubtitle}>
               {unlockStep === 'totp'
-                ? 'Credenciales correctas. Introduce tu código TOTP de 6 dígitos para abrir la sesión efímera de 15 minutos.'
-                : 'Paso 1: confirma tu usuario y contraseña de administrador.'}
+                ? `SSH verificado (${usernameInput.trim()}). Introduce tu código TOTP de 6 dígitos para abrir la sesión.`
+                : 'Introduce el usuario y contraseña SSH reales del equipo (como en Termius).'}
             </Text>
 
             {!user.totp_enabled && unlockStep === 'credentials' && (
@@ -423,7 +431,7 @@ export function TerminalModal({
                     setUsernameInput(t);
                     if (unlockError) setUnlockError(null);
                   }}
-                  placeholder="Usuario (ej. admin)"
+                  placeholder="Usuario SSH (ej. ak1t4, akit4)"
                   placeholderTextColor="#686872"
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -436,7 +444,7 @@ export function TerminalModal({
                     setPasswordInput(t);
                     if (unlockError) setUnlockError(null);
                   }}
-                  placeholder="Contraseña de administrador"
+                  placeholder="Contraseña SSH"
                   placeholderTextColor="#686872"
                   secureTextEntry
                   autoCapitalize="none"
@@ -539,7 +547,7 @@ export function TerminalModal({
               {entries.length === 0 ? (
                 <View style={styles.emptyConsole}>
                   <Text style={styles.emptyConsolePrompt}>
-                    kairos@{device?.id ?? 'host'}:~$
+                    {connectedSshUser || 'ssh'}@{device?.id ?? 'host'}:~$
                   </Text>
                   <Text style={styles.emptyConsoleHint}>
                     Toca un snippet superior o escribe un comando para comenzar.

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
+import { Client as SshClient } from 'ssh2';
 import { z } from 'zod';
 import type { DeviceSummary, TerminalExecResponse } from '@kairos/shared';
 import {
@@ -92,6 +93,9 @@ function readTailscalePeers(): Promise<Map<string, TailscalePeerInfo>> {
 }
 
 const terminalUnlockSchema = z.object({
+  device_id: z.string().trim().min(1).max(64).optional(),
+  ssh_username: z.string().trim().min(1).max(64).optional(),
+  ssh_password: z.string().min(1).max(256).optional(),
   username: z.string().trim().min(1).max(64).optional(),
   totp_code: z.string().trim().length(6).optional(),
   password: z.string().min(1).max(128).optional(),
@@ -110,6 +114,168 @@ const createSnippetSchema = z.object({
 interface TerminalSession {
   userId: number;
   expiresAt: number;
+  ssh?: {
+    deviceId: string;
+    host: string;
+    port: number;
+    username: string;
+    password: string;
+  };
+}
+
+function connectSsh(
+  host: string,
+  port: number,
+  username: string,
+  password: string,
+  timeoutMs = 6000
+): Promise<SshClient> {
+  return new Promise((resolve, reject) => {
+    const conn = new SshClient();
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      if (err) {
+        try {
+          conn.end();
+        } catch {
+          // ignore
+        }
+        reject(err);
+      } else {
+        resolve(conn);
+      }
+    };
+
+    conn.on('ready', () => finish());
+    conn.on('error', (err) => finish(err instanceof Error ? err : new Error(String(err))));
+    conn.on('keyboard-interactive', (_name, _instructions, _lang, prompts, respond) => {
+      const answers = prompts.map((p) =>
+        /pass|contrase/i.test(p.prompt || '') ? password : ''
+      );
+      respond(answers);
+    });
+
+    conn.connect({
+      host,
+      port,
+      username,
+      password,
+      tryKeyboard: true,
+      readyTimeout: timeoutMs,
+      algorithms: {
+        serverHostKey: [
+          'ssh-ed25519',
+          'ecdsa-sha2-nistp256',
+          'ecdsa-sha2-nistp384',
+          'ecdsa-sha2-nistp521',
+          'rsa-sha2-512',
+          'rsa-sha2-256',
+        ],
+      },
+    });
+  });
+}
+
+async function verifySshCredentials(
+  host: string,
+  port: number,
+  username: string,
+  password: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const conn = await connectSsh(host, port, username, password, 6000);
+    conn.end();
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'SSH auth failed';
+    return { ok: false, error: msg };
+  }
+}
+
+function execSshCommand(
+  host: string,
+  port: number,
+  username: string,
+  password: string,
+  command: string,
+  timeoutMs = 15_000
+): Promise<TerminalExecResponse> {
+  const startedAt = Date.now();
+  return new Promise((resolve) => {
+    connectSsh(host, port, username, password, 6000)
+      .then((conn) => {
+        let stdout = '';
+        let stderr = '';
+        let finished = false;
+        const timer = setTimeout(() => {
+          if (finished) return;
+          finished = true;
+          try {
+            conn.end();
+          } catch {
+            // ignore
+          }
+          resolve({
+            ok: false,
+            stdout: truncateUtf8(stdout),
+            stderr: truncateUtf8(stderr || 'Comando interrumpido por timeout (15s)'),
+            exit_code: 124,
+            duration_ms: Date.now() - startedAt,
+          });
+        }, timeoutMs);
+
+        conn.exec(command, (err, stream) => {
+          if (err) {
+            clearTimeout(timer);
+            finished = true;
+            conn.end();
+            resolve({
+              ok: false,
+              stdout: '',
+              stderr: err.message,
+              exit_code: 1,
+              duration_ms: Date.now() - startedAt,
+            });
+            return;
+          }
+          stream.on('data', (chunk: Buffer) => {
+            if (Buffer.byteLength(stdout) < MAX_OUTPUT_BYTES + 4096) {
+              stdout += chunk.toString('utf8');
+            }
+          });
+          stream.stderr.on('data', (chunk: Buffer) => {
+            if (Buffer.byteLength(stderr) < MAX_OUTPUT_BYTES + 4096) {
+              stderr += chunk.toString('utf8');
+            }
+          });
+          stream.on('close', (code: number | null) => {
+            if (finished) return;
+            finished = true;
+            clearTimeout(timer);
+            conn.end();
+            const exitCode = typeof code === 'number' ? code : 0;
+            resolve({
+              ok: exitCode === 0,
+              stdout: truncateUtf8(stdout),
+              stderr: truncateUtf8(stderr),
+              exit_code: exitCode,
+              duration_ms: Date.now() - startedAt,
+            });
+          });
+        });
+      })
+      .catch((err) => {
+        resolve({
+          ok: false,
+          stdout: '',
+          stderr: err instanceof Error ? err.message : 'Error de conexión SSH',
+          exit_code: 255,
+          duration_ms: Date.now() - startedAt,
+        });
+      });
+  });
 }
 
 const DEFAULT_SNIPPETS: Array<{ device_id: string; name: string; command: string }> = [
@@ -360,7 +526,7 @@ export function createDevicesRoutes(
       tintero_models: tintero.models,
       moonlight_url: moonlightUrl,
       can_wol: Boolean(mac),
-      can_terminal: Boolean((process.env.PC_SSH_HOST || '').trim()),
+      can_terminal: true,
       can_reboot: false,
       cpu_label: pcStatus === 'online' ? `${pcCpuSpec} · Activo` : `${pcCpuSpec} · En suspensión`,
       ram_label: pcRamSpec,
@@ -547,61 +713,127 @@ export function createDevicesRoutes(
     const nowIso = new Date().toISOString();
     let totpVerified = false;
     let totpRecommended = false;
+    let sshConfig: TerminalSession['ssh'] | undefined;
 
-    // Validate username if supplied (must match authenticated admin)
-    if (
-      parsed.data.username &&
-      parsed.data.username.toLowerCase() !== userRow.username.toLowerCase()
-    ) {
-      rateLimiter.recordFailure(ip, rateKey);
-      return c.json({ error: 'Usuario o contraseña incorrectos' }, 401);
-    }
+    const isSshMode = Boolean(parsed.data.ssh_username && parsed.data.ssh_password);
 
-    // Validate password whenever supplied
-    const passwordSupplied = Boolean(parsed.data.password);
-    if (passwordSupplied) {
-      if (!verifyPassword(parsed.data.password!, userRow.password_hash)) {
+    if (isSshMode) {
+      const targetDevice = parsed.data.device_id || 'homelab';
+      const sshHost =
+        targetDevice === 'homelab'
+          ? '127.0.0.1'
+          : (config.wolCheckHost ?? process.env.WOL_CHECK_HOST ?? '192.168.1.38').trim();
+      const sshPort =
+        targetDevice === 'homelab'
+          ? 22
+          : config.wolCheckPort ?? Number(process.env.WOL_CHECK_PORT || 22);
+      const sshUser = parsed.data.ssh_username!;
+      const sshPass = parsed.data.ssh_password!;
+
+      const sshCheck = await verifySshCredentials(sshHost, sshPort, sshUser, sshPass);
+      if (!sshCheck.ok) {
         rateLimiter.recordFailure(ip, rateKey);
-        return c.json({ error: 'Usuario o contraseña incorrectos' }, 401);
+        db.prepare(
+          `INSERT INTO control_audit (user_id, action, target, result, created_at)
+           VALUES (?, 'terminal_unlock', ?, 'error:ssh_auth_failed', ?)`
+        ).run(auth.user.id, `${sshUser}@${targetDevice}`, nowIso);
+        return c.json(
+          { error: `Credenciales SSH incorrectas para ${sshUser}@${targetDevice}` },
+          401
+        );
       }
-    }
 
-    if (userRow.totp_enabled === 1) {
-      if (!parsed.data.totp_code) {
-        if (passwordSupplied) {
-          // Step 1 passed (username + password OK) -> prompt Step 2 (TOTP)
+      sshConfig = {
+        deviceId: targetDevice,
+        host: sshHost,
+        port: sshPort,
+        username: sshUser,
+        password: sshPass,
+      };
+
+      if (userRow.totp_enabled === 1) {
+        if (!parsed.data.totp_code) {
           return c.json({
             step: 'totp_required',
             totp_required: true,
-            message: 'Credenciales correctas. Introduce tu código TOTP de 6 dígitos.',
+            message: `SSH verificado (${sshUser}@${targetDevice}). Introduce tu código TOTP de 6 dígitos.`,
           });
         }
-        return c.json({ error: 'TOTP code required to unlock terminal', totp_required: true }, 401);
+        if (!userRow.totp_secret) {
+          rateLimiter.recordFailure(ip, rateKey);
+          return c.json({ error: 'Invalid TOTP code', totp_required: true }, 401);
+        }
+        const totpResult = verifyTotpWithStep(
+          userRow.totp_secret,
+          parsed.data.totp_code,
+          userRow.totp_last_step
+        );
+        if (!totpResult.valid) {
+          rateLimiter.recordFailure(ip, rateKey);
+          return c.json({ error: 'Código TOTP incorrecto o ya usado', totp_required: true }, 401);
+        }
+        db.prepare('UPDATE users SET totp_last_step = ? WHERE id = ?').run(
+          totpResult.step ?? null,
+          auth.user.id
+        );
+        totpVerified = true;
+      } else {
+        totpRecommended = true;
       }
-      if (!userRow.totp_secret) {
-        rateLimiter.recordFailure(ip, rateKey);
-        return c.json({ error: 'Invalid TOTP code', totp_required: true }, 401);
-      }
-      const totpResult = verifyTotpWithStep(
-        userRow.totp_secret,
-        parsed.data.totp_code,
-        userRow.totp_last_step
-      );
-      if (!totpResult.valid) {
-        rateLimiter.recordFailure(ip, rateKey);
-        return c.json({ error: 'Código TOTP incorrecto o ya usado', totp_required: true }, 401);
-      }
-      db.prepare('UPDATE users SET totp_last_step = ? WHERE id = ?').run(
-        totpResult.step ?? null,
-        auth.user.id
-      );
-      totpVerified = true;
     } else {
-      if (!passwordSupplied) {
+      // Legacy Kairos password/TOTP unlock (kept for tests & fallback)
+      if (
+        parsed.data.username &&
+        parsed.data.username.toLowerCase() !== userRow.username.toLowerCase()
+      ) {
         rateLimiter.recordFailure(ip, rateKey);
-        return c.json({ error: 'Usuario y contraseña requeridos' }, 401);
+        return c.json({ error: 'Usuario o contraseña incorrectos' }, 401);
       }
-      totpRecommended = true;
+
+      const passwordSupplied = Boolean(parsed.data.password);
+      if (passwordSupplied) {
+        if (!verifyPassword(parsed.data.password!, userRow.password_hash)) {
+          rateLimiter.recordFailure(ip, rateKey);
+          return c.json({ error: 'Usuario o contraseña incorrectos' }, 401);
+        }
+      }
+
+      if (userRow.totp_enabled === 1) {
+        if (!parsed.data.totp_code) {
+          if (passwordSupplied) {
+            return c.json({
+              step: 'totp_required',
+              totp_required: true,
+              message: 'Credenciales correctas. Introduce tu código TOTP de 6 dígitos.',
+            });
+          }
+          return c.json({ error: 'TOTP code required to unlock terminal', totp_required: true }, 401);
+        }
+        if (!userRow.totp_secret) {
+          rateLimiter.recordFailure(ip, rateKey);
+          return c.json({ error: 'Invalid TOTP code', totp_required: true }, 401);
+        }
+        const totpResult = verifyTotpWithStep(
+          userRow.totp_secret,
+          parsed.data.totp_code,
+          userRow.totp_last_step
+        );
+        if (!totpResult.valid) {
+          rateLimiter.recordFailure(ip, rateKey);
+          return c.json({ error: 'Código TOTP incorrecto o ya usado', totp_required: true }, 401);
+        }
+        db.prepare('UPDATE users SET totp_last_step = ? WHERE id = ?').run(
+          totpResult.step ?? null,
+          auth.user.id
+        );
+        totpVerified = true;
+      } else {
+        if (!passwordSupplied) {
+          rateLimiter.recordFailure(ip, rateKey);
+          return c.json({ error: 'Usuario y contraseña requeridos' }, 401);
+        }
+        totpRecommended = true;
+      }
     }
 
     rateLimiter.recordSuccess(ip, rateKey);
@@ -614,18 +846,25 @@ export function createDevicesRoutes(
     terminalSessions.set(tokenHash, {
       userId: auth.user.id,
       expiresAt: expiresAtMs,
+      ssh: sshConfig,
     });
 
     db.prepare(
       `INSERT INTO control_audit (user_id, action, target, result, created_at)
-       VALUES (?, 'terminal_unlock', 'terminal', ?, ?)`
-    ).run(auth.user.id, totpVerified ? 'ok:password+totp' : 'ok:password', nowIso);
+       VALUES (?, 'terminal_unlock', ?, ?, ?)`
+    ).run(
+      auth.user.id,
+      sshConfig ? `${sshConfig.username}@${sshConfig.deviceId}` : 'terminal',
+      totpVerified ? 'ok:ssh+totp' : sshConfig ? 'ok:ssh' : 'ok:password',
+      nowIso
+    );
 
     return c.json({
       terminal_token: terminalToken,
       expires_at: new Date(expiresAtMs).toISOString(),
       expires_in_seconds: Math.floor(TERMINAL_TTL_MS / 1000),
       totp_verified: totpVerified,
+      ...(sshConfig ? { ssh_user: sshConfig.username, ssh_host: sshConfig.host } : {}),
       ...(totpRecommended ? { totp_recommended: true } : {}),
     });
   });
@@ -658,6 +897,28 @@ export function createDevicesRoutes(
     const { command } = parsed.data;
     const nowIso = new Date().toISOString();
     const redactedCmd = redactSecrets(command);
+
+    // If unlocked via real SSH credentials (Termius mode), run over real SSH as that user
+    if (session.ssh && session.ssh.deviceId === deviceId) {
+      const result = await execSshCommand(
+        session.ssh.host,
+        session.ssh.port,
+        session.ssh.username,
+        session.ssh.password,
+        command,
+        15_000
+      );
+      db.prepare(
+        `INSERT INTO control_audit (user_id, action, target, result, created_at)
+         VALUES (?, 'terminal_exec', ?, ?, ?)`
+      ).run(
+        auth.user.id,
+        `${session.ssh.username}@${deviceId}: ${redactedCmd}`,
+        result.ok ? `ok (exit ${result.exit_code})` : `error (exit ${result.exit_code})`,
+        nowIso
+      );
+      return c.json(result);
+    }
 
     if (deviceId === 'homelab') {
       const result = await runShellCommand('/bin/sh', ['-lc', command], 15_000);

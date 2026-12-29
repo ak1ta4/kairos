@@ -673,6 +673,9 @@ export const api = {
   },
 
   async unlockTerminal(payload: {
+    device_id?: string;
+    ssh_username?: string;
+    ssh_password?: string;
     username?: string;
     totp_code?: string;
     password?: string;

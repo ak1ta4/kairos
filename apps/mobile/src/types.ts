@@ -458,6 +458,8 @@ export interface TerminalUnlockResponse {
   expires_in_seconds?: number;
   step?: 'totp_required';
   totp_required?: boolean;
+  ssh_user?: string;
+  ssh_host?: string;
   message?: string;
 }
 

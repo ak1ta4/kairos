@@ -334,6 +334,8 @@ export function DevicesScreen({
   const openTerminalFor = useCallback((device: DeviceSummary) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setSelectedId(null);
+    setTerminalToken(null);
+    setTerminalExpiresAt(null);
     setTimeout(() => {
       setTerminalDevice(device);
     }, 180);
