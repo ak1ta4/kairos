@@ -242,6 +242,9 @@ export function ControlScreen({
   const [tinteroMsg, setTinteroMsg] = useState<string | null>(null);
   const [allShortcutsOpen, setAllShortcutsOpen] = useState(false);
   const [networkFilesOpen, setNetworkFilesOpen] = useState(false);
+  const [inspectSheet, setInspectSheet] = useState<
+    null | 'perf' | 'wazuh' | 'suricata' | 'clamav' | 'fail2ban' | 'ai'
+  >(null);
   const [shortcutOrder, setShortcutOrder] = useState<string[]>([]);
   const [reordering, setReordering] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
@@ -791,11 +794,18 @@ export function ControlScreen({
               />
             }
           >
-            {/* Compact 2-Column Aperture Rings Hero Card */}
+            {/* Compact 2-Column Aperture Rings Hero Card (tappable for deep telemetry) */}
             <Animated.View
               entering={FadeInDown.delay(0).springify().damping(18).stiffness(160)}
             >
-              <GlassCard radius={20} contentStyle={styles.heroCard}>
+              <Pressable
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  setInspectSheet('perf');
+                }}
+                style={({ pressed }) => [pressed && { opacity: 0.92, transform: [{ scale: 0.99 }] }]}
+              >
+                <GlassCard radius={20} contentStyle={styles.heroCard}>
                 <View style={styles.heroHorizontal}>
                   <ApertureRings
                     cpuPct={cpuLoadPct}
@@ -918,7 +928,14 @@ export function ControlScreen({
                     </View>
                   </View>
                 </View>
+                <View style={styles.tapHintRow}>
+                  <Text style={[styles.tapHintText, { color: theme.textTertiary }]}>
+                    Toca para ver gráficas de carga, RAM y temperaturas
+                  </Text>
+                  <Ionicons name="chevron-forward" size={13} color={theme.textTertiary} />
+                </View>
               </GlassCard>
+              </Pressable>
             </Animated.View>
 
             {/* Quick Shortcuts (Accesos rápidos) right on Resumen */}
@@ -1159,8 +1176,14 @@ export function ControlScreen({
                   ]}
                 />
 
-                {/* Row 3: API IA Status */}
-                <View style={styles.controlRow}>
+                {/* Row 3: API IA Status (tappable for detail) */}
+                <Pressable
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setInspectSheet('ai');
+                  }}
+                  style={({ pressed }) => [styles.controlRow, pressed && { opacity: 0.78 }]}
+                >
                   <View style={styles.controlLeft}>
                     <View
                       style={[
@@ -1215,7 +1238,7 @@ export function ControlScreen({
                       {aiStatus?.available ? 'UP' : 'OFF'}
                     </Text>
                   </View>
-                </View>
+                </Pressable>
               </GlassCard>
 
               {wolMsg ? (
@@ -1234,7 +1257,7 @@ export function ControlScreen({
               ) : null}
             </Animated.View>
 
-            {/* Rendimiento & Temperaturas */}
+            {/* Rendimiento & Temperaturas (Compacto + interactivo al toque) */}
             <Animated.View
               entering={FadeInDown.delay(135)
                 .springify()
@@ -1242,114 +1265,84 @@ export function ControlScreen({
                 .stiffness(160)}
               style={styles.sectionBlock}
             >
-              <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
-                RENDIMIENTO & TEMPERATURAS
-              </Text>
-              <GlassCard radius={20} contentStyle={styles.groupedCard}>
-                {/* CPU Load 1m / 5m / 15m Mini Bar Chart */}
-                {snap?.host?.load_avg && snap.host.load_avg.length > 0 && (
-                  <View style={styles.chartBlock}>
-                    <View style={styles.metricRowHeader}>
-                      <Text style={[styles.metricLabel, { color: theme.text }]}>
-                        Carga CPU (1m · 5m · 15m)
+              <View style={styles.sectionHeaderRow}>
+                <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
+                  RENDIMIENTO & TEMPERATURAS
+                </Text>
+                <Pressable
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setInspectSheet('perf');
+                  }}
+                >
+                  <Text style={[styles.seeAllText, { color: theme.accent }]}>
+                    Ver detalle
+                  </Text>
+                </Pressable>
+              </View>
+              <Pressable
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  setInspectSheet('perf');
+                }}
+                style={({ pressed }) => [pressed && { opacity: 0.9 }]}
+              >
+                <GlassCard radius={20} contentStyle={styles.compactPerfCard}>
+                  <View style={styles.compactPerfGrid}>
+                    <View style={styles.compactPerfCell}>
+                      <Text style={[styles.compactPerfLbl, { color: theme.textTertiary }]}>
+                        RAM
                       </Text>
-                      <Text style={[styles.metricValue, { color: theme.textSecondary }]}>
-                        {snap.host.load_avg.slice(0, 3).map((n) => n.toFixed(2)).join(' · ')}
+                      <Text style={[styles.compactPerfVal, { color: theme.text }]}>
+                        {ramTotal > 0 ? `${Math.round(ramPct)}%` : '—'}
                       </Text>
+                      <AnimatedBar
+                        pct={ramPct}
+                        color={ramPct > 85 ? theme.gruvRed : theme.gruvYellow}
+                        height={4}
+                      />
                     </View>
-                    <View style={styles.loadBarsRow}>
-                      {(['1 min', '5 min', '15 min'] as const).map((lbl, i) => {
-                        const val = snap.host?.load_avg?.[i] ?? 0;
-                        const pct = clampPct((val / 4) * 100);
-                        const barColor =
-                          pct >= 85
+                    <View style={styles.compactPerfCell}>
+                      <Text style={[styles.compactPerfLbl, { color: theme.textTertiary }]}>
+                        CPU TEMP
+                      </Text>
+                      <Text style={[styles.compactPerfVal, { color: theme.text }]}>
+                        {cpuTemp !== null ? `${Math.round(cpuTemp)}°C` : '—'}
+                      </Text>
+                      <AnimatedBar
+                        pct={tempRingPct}
+                        color={
+                          (cpuTemp ?? 0) >= 80
                             ? theme.gruvRed
-                            : pct >= 65
-                              ? theme.gruvYellow
-                              : theme.gruvGreen;
-                        return (
-                          <View key={lbl} style={styles.loadBarCol}>
-                            <View
-                              style={[
-                                styles.loadBarTrack,
-                                { backgroundColor: theme.glassFillSubtle },
-                              ]}
-                            >
-                              <View
-                                style={[
-                                  styles.loadBarFill,
-                                  {
-                                    height: `${Math.max(12, Math.round(pct))}%`,
-                                    backgroundColor: barColor,
-                                  },
-                                ]}
-                              />
-                            </View>
-                            <Text style={[styles.loadBarVal, { color: theme.text }]}>
-                              {val.toFixed(2)}
-                            </Text>
-                            <Text style={[styles.loadBarLbl, { color: theme.textTertiary }]}>
-                              {lbl}
-                            </Text>
-                          </View>
-                        );
-                      })}
+                            : (cpuTemp ?? 0) >= 65
+                              ? theme.accent
+                              : theme.gruvGreen
+                        }
+                        height={4}
+                      />
+                    </View>
+                    <View style={styles.compactPerfCell}>
+                      <Text style={[styles.compactPerfLbl, { color: theme.textTertiary }]}>
+                        GPU TEMP
+                      </Text>
+                      <Text style={[styles.compactPerfVal, { color: theme.text }]}>
+                        {gpu?.temp_c != null ? `${gpu.temp_c}°C` : '—'}
+                      </Text>
+                      <AnimatedBar
+                        pct={gpu?.temp_c != null ? clampPct((gpu.temp_c / 95) * 100) : 0}
+                        color={
+                          (gpu?.temp_c ?? 0) >= 80
+                            ? theme.gruvRed
+                            : (gpu?.temp_c ?? 0) >= 65
+                              ? theme.accent
+                              : theme.gruvGreen
+                        }
+                        height={4}
+                      />
                     </View>
                   </View>
-                )}
-
-                <FlatMetricRow
-                  isFirst={!snap?.host?.load_avg?.length}
-                  label="RAM"
-                  valueText={
-                    ramTotal > 0
-                      ? `${mibToGb(ramUsed)} / ${mibToGb(ramTotal)} · ${Math.round(ramPct)}%`
-                      : '—'
-                  }
-                  pct={ramPct}
-                  color={ramPct > 85 ? theme.gruvRed : theme.gruvYellow}
-                />
-                {swapTotal > 0 && (
-                  <FlatMetricRow
-                    label="Swap"
-                    valueText={`${mibToGb(swapUsed)} / ${mibToGb(swapTotal)} · ${Math.round(swapPct)}%`}
-                    pct={swapPct}
-                    color={swapPct > 85 ? theme.gruvRed : theme.gruvYellow}
-                  />
-                )}
-                {(snap?.temperaturas ?? []).map((t) => {
-                  const pct = clampPct((t.celsius / 95) * 100);
-                  const col =
-                    t.celsius >= 80
-                      ? theme.gruvRed
-                      : t.celsius >= 65
-                        ? theme.accent
-                        : theme.gruvGreen;
-                  return (
-                    <FlatMetricRow
-                      key={t.sensor}
-                      label={`Temp · ${t.sensor}`}
-                      valueText={`${Math.round(t.celsius)} °C`}
-                      pct={pct}
-                      color={col}
-                    />
-                  );
-                })}
-                {gpu && (
-                  <FlatMetricRow
-                    label={`GPU · ${formatGpuShortName(gpu.modelo)}`}
-                    valueText={`${gpu.temp_c ?? '—'} °C · ${gpu.vram_usada_mib ?? 0}/${gpu.vram_total_mib ?? 0} MiB`}
-                    pct={gpu.temp_c != null ? clampPct((gpu.temp_c / 95) * 100) : gpuVramPct}
-                    color={
-                      (gpu.temp_c ?? 0) >= 80
-                        ? theme.gruvRed
-                        : (gpu.temp_c ?? 0) >= 65
-                          ? theme.accent
-                          : theme.gruvGreen
-                    }
-                  />
-                )}
-              </GlassCard>
+                </GlassCard>
+              </Pressable>
             </Animated.View>
 
             {/* Copias & Discos */}
@@ -1837,16 +1830,21 @@ export function ControlScreen({
               </Text>
             </View>
 
-            {/* Clean 2x2 Hairline Grid: Wazuh, Suricata, ClamAV, Fail2ban */}
+            {/* Clean Interactive 2x2 Hairline Grid: Wazuh, Suricata, ClamAV, Fail2ban */}
             <GlassCard radius={20} contentStyle={styles.groupedCard}>
               <View style={styles.secGridRow}>
                 {/* Wazuh */}
-                <View
-                  style={[
+                <Pressable
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setInspectSheet('wazuh');
+                  }}
+                  style={({ pressed }) => [
                     styles.secGridCell,
                     {
                       borderRightWidth: StyleSheet.hairlineWidth,
                       borderRightColor: theme.separator,
+                      opacity: pressed ? 0.72 : 1,
                     },
                   ]}
                 >
@@ -1872,13 +1870,21 @@ export function ControlScreen({
                     CIS {seg?.wazuh?.cis ?? '—'}
                   </Text>
                   <Text style={[styles.secMeta, { color: theme.textTertiary }]}>
-                    24h: {seg?.wazuh?.total_24h ?? 0} · graves:{' '}
-                    {seg?.wazuh?.n_graves_nuevas ?? 0}
+                    24h: {seg?.wazuh?.total_24h ?? 0} · Toca detalle ›
                   </Text>
-                </View>
+                </Pressable>
 
                 {/* Suricata */}
-                <View style={styles.secGridCell}>
+                <Pressable
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setInspectSheet('suricata');
+                  }}
+                  style={({ pressed }) => [
+                    styles.secGridCell,
+                    { opacity: pressed ? 0.72 : 1 },
+                  ]}
+                >
                   <View style={styles.secTop}>
                     <Text style={[styles.secTitle, { color: theme.text }]}>
                       Suricata
@@ -1901,10 +1907,9 @@ export function ControlScreen({
                       : '—'}
                   </Text>
                   <Text style={[styles.secMeta, { color: theme.textTertiary }]}>
-                    24h: {seg?.suricata?.total_24h ?? 0} · graves:{' '}
-                    {seg?.suricata?.n_graves_nuevas ?? 0}
+                    24h: {seg?.suricata?.total_24h ?? 0} · Toca detalle ›
                   </Text>
-                </View>
+                </Pressable>
               </View>
 
               <View
@@ -1917,12 +1922,17 @@ export function ControlScreen({
                 ]}
               >
                 {/* ClamAV */}
-                <View
-                  style={[
+                <Pressable
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setInspectSheet('clamav');
+                  }}
+                  style={({ pressed }) => [
                     styles.secGridCell,
                     {
                       borderRightWidth: StyleSheet.hairlineWidth,
                       borderRightColor: theme.separator,
+                      opacity: pressed ? 0.72 : 1,
                     },
                   ]}
                 >
@@ -1948,12 +1958,21 @@ export function ControlScreen({
                     {seg?.antivirus?.n_infectados ?? 0} infect.
                   </Text>
                   <Text style={[styles.secMeta, { color: theme.textTertiary }]}>
-                    {seg?.antivirus?.archivos ?? 0} archivos
+                    {seg?.antivirus?.archivos ?? 0} archivos · Detalle ›
                   </Text>
-                </View>
+                </Pressable>
 
                 {/* Fail2ban */}
-                <View style={styles.secGridCell}>
+                <Pressable
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setInspectSheet('fail2ban');
+                  }}
+                  style={({ pressed }) => [
+                    styles.secGridCell,
+                    { opacity: pressed ? 0.72 : 1 },
+                  ]}
+                >
                   <View style={styles.secTop}>
                     <Text style={[styles.secTitle, { color: theme.text }]}>
                       Fail2ban
@@ -1974,9 +1993,9 @@ export function ControlScreen({
                     {seg?.fail2ban_sshd?.activos ?? 0} activos
                   </Text>
                   <Text style={[styles.secMeta, { color: theme.textTertiary }]}>
-                    {seg?.fail2ban_sshd?.totales ?? 0} bans totales
+                    {seg?.fail2ban_sshd?.totales ?? 0} bans · Detalle ›
                   </Text>
-                </View>
+                </Pressable>
               </View>
             </GlassCard>
 
@@ -2539,6 +2558,207 @@ export function ControlScreen({
             )}
           </>
         )}
+      </GlassSheetModal>
+
+      {/* Deep Inspection Sheet (Rendimiento, Seguridad, API IA) */}
+      <GlassSheetModal
+        visible={inspectSheet !== null}
+        onClose={() => setInspectSheet(null)}
+        title={
+          inspectSheet === 'perf'
+            ? 'Rendimiento y Temperaturas'
+            : inspectSheet === 'wazuh'
+              ? `Wazuh ${seg?.wazuh?.version ?? ''}`
+              : inspectSheet === 'suricata'
+                ? 'Suricata IDS'
+                : inspectSheet === 'clamav'
+                  ? 'Antivirus ClamAV'
+                  : inspectSheet === 'fail2ban'
+                    ? 'Fail2ban SSH'
+                    : 'Estado API IA'
+        }
+        subtitle={
+          inspectSheet === 'perf'
+            ? 'Telemetría detallada en tiempo real del homelab'
+            : inspectSheet === 'wazuh'
+              ? `CIS ${seg?.wazuh?.cis ?? '—'} · ${seg?.wazuh?.total_24h ?? 0} eventos en 24h`
+              : inspectSheet === 'suricata'
+                ? `${seg?.suricata?.reglas ? `${(seg.suricata.reglas / 1000).toFixed(1)}k reglas` : ''} · ${seg?.suricata?.total_24h ?? 0} alertas en 24h`
+                : inspectSheet === 'clamav'
+                  ? `${seg?.antivirus?.archivos ?? 0} archivos revisados`
+                  : inspectSheet === 'fail2ban'
+                    ? 'Protección activa contra fuerza bruta SSH'
+                    : aiStatus?.active_model || 'Motor IA'
+        }
+      >
+        {inspectSheet === 'perf' ? (
+          <View style={styles.inspectBody}>
+            {snap?.host?.load_avg && snap.host.load_avg.length > 0 && (
+              <View style={styles.chartBlock}>
+                <View style={styles.metricRowHeader}>
+                  <Text style={[styles.metricLabel, { color: theme.text }]}>
+                    Carga CPU (1m · 5m · 15m)
+                  </Text>
+                  <Text style={[styles.metricValue, { color: theme.textSecondary }]}>
+                    {snap.host.load_avg.slice(0, 3).map((n) => n.toFixed(2)).join(' · ')}
+                  </Text>
+                </View>
+                <View style={styles.loadBarsRow}>
+                  {(['1 min', '5 min', '15 min'] as const).map((lbl, i) => {
+                    const val = snap.host?.load_avg?.[i] ?? 0;
+                    const pct = clampPct((val / 4) * 100);
+                    const barColor =
+                      pct >= 85
+                        ? theme.gruvRed
+                        : pct >= 65
+                          ? theme.gruvYellow
+                          : theme.gruvGreen;
+                    return (
+                      <View key={lbl} style={styles.loadBarCol}>
+                        <View
+                          style={[
+                            styles.loadBarTrack,
+                            { backgroundColor: theme.glassFillSubtle },
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.loadBarFill,
+                              {
+                                height: `${Math.max(12, Math.round(pct))}%`,
+                                backgroundColor: barColor,
+                              },
+                            ]}
+                          />
+                        </View>
+                        <Text style={[styles.loadBarVal, { color: theme.text }]}>
+                          {val.toFixed(2)}
+                        </Text>
+                        <Text style={[styles.loadBarLbl, { color: theme.textTertiary }]}>
+                          {lbl}
+                        </Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+            <FlatMetricRow
+              isFirst
+              label="RAM"
+              valueText={`${mibToGb(ramUsed)} / ${mibToGb(ramTotal)} (${Math.round(ramPct)}%)`}
+              pct={ramPct}
+              color={ramPct > 85 ? theme.gruvRed : theme.gruvYellow}
+            />
+            {swapTotal > 0 && (
+              <FlatMetricRow
+                label="Swap"
+                valueText={`${mibToGb(swapUsed)} / ${mibToGb(swapTotal)} (${Math.round(swapPct)}%)`}
+                pct={swapPct}
+                color={swapPct > 85 ? theme.gruvRed : theme.gruvYellow}
+              />
+            )}
+            {(snap?.temperaturas ?? []).map((t) => (
+              <FlatMetricRow
+                key={t.sensor}
+                label={`Sensor · ${t.sensor}`}
+                valueText={`${Math.round(t.celsius)} °C`}
+                pct={clampPct((t.celsius / 95) * 100)}
+                color={
+                  t.celsius >= 80
+                    ? theme.gruvRed
+                    : t.celsius >= 65
+                      ? theme.accent
+                      : theme.gruvGreen
+                }
+              />
+            ))}
+            {gpu && (
+              <FlatMetricRow
+                label={`GPU · ${formatGpuShortName(gpu.modelo)}`}
+                valueText={`${gpu.temp_c ?? '—'} °C · VRAM ${gpu.vram_usada_mib ?? 0}/${gpu.vram_total_mib ?? 0} MiB`}
+                pct={gpu.temp_c != null ? clampPct((gpu.temp_c / 95) * 100) : gpuVramPct}
+                color={
+                  (gpu.temp_c ?? 0) >= 80
+                    ? theme.gruvRed
+                    : (gpu.temp_c ?? 0) >= 65
+                      ? theme.accent
+                      : theme.gruvGreen
+                }
+              />
+            )}
+          </View>
+        ) : inspectSheet === 'wazuh' ? (
+          <View style={styles.inspectBody}>
+            <Text style={[styles.secDetailSub, { color: theme.textSecondary }]}>
+              Leves: {seg?.wazuh?.por_nivel?.leves ?? 0}  ·  Medias:{' '}
+              {seg?.wazuh?.por_nivel?.medias ?? 0}  ·  Graves:{' '}
+              {seg?.wazuh?.por_nivel?.graves ?? 0}
+            </Text>
+            {(seg?.wazuh?.frecuentes ?? []).map((f, i) => (
+              <View key={`dw-${i}`} style={styles.secRuleRow}>
+                <Text style={[styles.secRuleLine, { color: theme.text }]}>
+                  {translateSecurityRule(f.regla)}
+                </Text>
+                <Text style={[styles.secRuleCount, { color: theme.accent }]}>
+                  ×{f.n ?? 0}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : inspectSheet === 'suricata' ? (
+          <View style={styles.inspectBody}>
+            <Text style={[styles.secDetailSub, { color: theme.textSecondary }]}>
+              Alta: {seg?.suricata?.por_gravedad?.['1'] ?? 0}  ·  Media:{' '}
+              {seg?.suricata?.por_gravedad?.['2'] ?? 0}  ·  Baja:{' '}
+              {seg?.suricata?.por_gravedad?.['3'] ?? 0}
+            </Text>
+            {(seg?.suricata?.frecuentes ?? []).map((f, i) => (
+              <View key={`ds-${i}`} style={styles.secRuleRow}>
+                <Text style={[styles.secRuleLine, { color: theme.text }]}>
+                  {translateSecurityRule(f.firma)}
+                </Text>
+                <Text style={[styles.secRuleCount, { color: theme.accent }]}>
+                  ×{f.n ?? 0}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : inspectSheet === 'clamav' ? (
+          <View style={styles.inspectBody}>
+            <Text style={[styles.secDetailSub, { color: theme.text }]}>
+              Firmas: {String(seg?.antivirus?.firmas ?? 'Actualizadas')}
+            </Text>
+            <Text style={[styles.secDetailSub, { color: theme.textSecondary }]}>
+              Archivos analizados: {seg?.antivirus?.archivos ?? 0} · Infectados:{' '}
+              {seg?.antivirus?.n_infectados ?? 0} · Errores: {seg?.antivirus?.errores ?? 0}
+            </Text>
+            <Text style={[styles.secDetailSub, { color: theme.gruvGreen }]}>
+              Duración último escaneo: {seg?.antivirus?.duracion ?? 0} segundos
+            </Text>
+          </View>
+        ) : inspectSheet === 'fail2ban' ? (
+          <View style={styles.inspectBody}>
+            <Text style={[styles.secDetailSub, { color: theme.text }]}>
+              Baneos activos ahora: {seg?.fail2ban_sshd?.activos ?? 0}
+            </Text>
+            <Text style={[styles.secDetailSub, { color: theme.textSecondary }]}>
+              Total histórico bloqueado en SSH: {seg?.fail2ban_sshd?.totales ?? 0}
+            </Text>
+          </View>
+        ) : inspectSheet === 'ai' ? (
+          <View style={styles.inspectBody}>
+            <Text style={[styles.secDetailSub, { color: theme.text }]}>
+              Estado: {aiStatus?.available ? 'Conectada (UP)' : 'Sin conexión'}
+            </Text>
+            <Text style={[styles.secDetailSub, { color: theme.textSecondary }]}>
+              Proveedor: {aiStatus?.active_provider ?? '—'} · Modelo: {aiStatus?.active_model ?? '—'}
+            </Text>
+            <Text style={[styles.secDetailSub, { color: theme.gruvGreen }]}>
+              Uso hoy: {aiStatus?.usage.used_today ?? 0} / {aiStatus?.usage.daily_limit ?? 100} (quedan {aiStatus?.usage.remaining ?? 0})
+            </Text>
+          </View>
+        ) : null}
       </GlassSheetModal>
 
       {/* Carpeta de red -> Native FilesModal */}
@@ -3176,8 +3396,48 @@ const styles = StyleSheet.create({
     paddingVertical: 18,
   },
   chartBlock: {
-    paddingVertical: 12,
+    paddingHorizontal: 4,
+    paddingVertical: 10,
     gap: 10,
+  },
+  tapHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 10,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(255,255,255,0.08)',
+  },
+  tapHintText: {
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  compactPerfCard: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  compactPerfGrid: {
+    flexDirection: 'row',
+    gap: 14,
+  },
+  compactPerfCell: {
+    flex: 1,
+    gap: 5,
+  },
+  compactPerfLbl: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+  },
+  compactPerfVal: {
+    fontSize: 16,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  inspectBody: {
+    gap: 10,
+    paddingBottom: 8,
   },
   loadBarsRow: {
     flexDirection: 'row',
