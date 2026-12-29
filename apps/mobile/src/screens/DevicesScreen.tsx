@@ -162,6 +162,7 @@ export function DevicesScreen({
       tok_s_mean: number;
       prefill_tok_s: number;
       peak_decode: number | null;
+      spec_accept_pct?: number | null;
       prompt_read: number;
       prompt_total: number;
       generated: number;
@@ -290,7 +291,15 @@ export function DevicesScreen({
     if (!silent) setAiLoading(true);
     try {
       const st = await api.getTinteroAgentStatus();
-      const detectedOs: 'windows' | 'linux' = st.os === 'windows' ? 'windows' : 'linux';
+      const pcDev = devices.find((d) => d.kind === 'desktop' || d.id === 'pc' || d.id === 'pc-principal');
+      const detectedOs: 'windows' | 'linux' =
+        st.os === 'windows'
+          ? 'windows'
+          : st.os === 'linux'
+            ? 'linux'
+            : pcDev?.os?.toLowerCase().includes('win')
+              ? 'windows'
+              : 'linux';
       const engines: Array<{ id: 'tintero' | 'llama' | 'strata' | 'ollama'; label: string; installed: boolean; active: boolean }> =
         st.engines?.length
           ? st.engines
@@ -1134,9 +1143,18 @@ export function DevicesScreen({
                           <Text style={[styles.aiStatVal, { color: theme.accent }]}>
                             {(aiAgentState.telemetry.tok_s || aiAgentState.telemetry.tok_s_mean || 0).toFixed(1)} tok/s
                           </Text>
-                          {aiAgentState.telemetry.peak_decode != null ? (
+                          {aiAgentState.telemetry.peak_decode != null || aiAgentState.telemetry.spec_accept_pct != null ? (
                             <Text style={[styles.aiStatSub, { color: theme.textTertiary }]}>
-                              Pico {aiAgentState.telemetry.peak_decode.toFixed(1)}
+                              {[
+                                aiAgentState.telemetry.peak_decode != null
+                                  ? `Pico ${aiAgentState.telemetry.peak_decode.toFixed(1)}`
+                                  : null,
+                                aiAgentState.telemetry.spec_accept_pct != null
+                                  ? `DFlash ${aiAgentState.telemetry.spec_accept_pct}%`
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </Text>
                           ) : null}
                         </View>

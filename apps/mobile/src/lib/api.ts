@@ -492,6 +492,7 @@ export const api = {
       tok_s_mean: number;
       prefill_tok_s: number;
       peak_decode: number | null;
+      spec_accept_pct?: number | null;
       prompt_read: number;
       prompt_total: number;
       generated: number;

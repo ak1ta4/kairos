@@ -319,15 +319,33 @@ async function fetchTinteroMetrics() {
     const hw = m?.hardware || {};
     const eng = m?.engine || {};
     const totals = m?.totals || {};
+    const lastReq = Array.isArray(m?.requests) && m.requests.length > 0 ? m.requests[0] : null;
     const gb = (bytes) => (typeof bytes === 'number' && bytes > 0 ? Number((bytes / (1024 ** 3)).toFixed(1)) : null);
     const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? Number(v.toFixed(1)) : null);
+    const peakDecode =
+      typeof totals.peak_decode === 'number' ? num(totals.peak_decode) : num(totals.peak_decode?.tok_s);
+    const avgDecode =
+      totals.output_tokens > 0 && totals.decode_ms > 0
+        ? num(totals.output_tokens / (totals.decode_ms / 1000))
+        : null;
+    const avgPrefill =
+      totals.prompt_tokens > 0 && totals.prompt_ms > 0
+        ? num(totals.prompt_tokens / (totals.prompt_ms / 1000))
+        : null;
+    const liveTokS = num(live.tok_s) || num(live.tok_s_mean) || num(hw.tok_s) || null;
+    const livePrefill = num(live.prefill_tok_s_mean) || num(hw.prefill_tok_s_mean) || null;
+    const specAcceptPct =
+      lastReq && typeof lastReq.drafts_offered === 'number' && lastReq.drafts_offered > 0
+        ? Math.round((Number(lastReq.drafts_accepted || 0) / lastReq.drafts_offered) * 100)
+        : null;
     return {
       state: typeof live.state === 'string' ? live.state : 'idle',
       phase: typeof live.phase === 'string' ? live.phase : null,
-      tok_s: num(live.tok_s ?? hw.tok_s ?? 0) ?? 0,
-      tok_s_mean: num(live.tok_s_mean ?? hw.tok_s_mean ?? 0) ?? 0,
-      prefill_tok_s: num(live.prefill_tok_s_mean ?? hw.prefill_tok_s_mean ?? 0) ?? 0,
-      peak_decode: num(totals.peak_decode),
+      tok_s: liveTokS ?? num(lastReq?.decode_tok_s) ?? avgDecode ?? 0,
+      tok_s_mean: num(live.tok_s_mean) ?? avgDecode ?? 0,
+      prefill_tok_s: livePrefill ?? num(lastReq?.prefill_tok_s) ?? avgPrefill ?? 0,
+      peak_decode: peakDecode,
+      spec_accept_pct: specAcceptPct,
       prompt_read: typeof live.prompt_read === 'number' ? live.prompt_read : 0,
       prompt_total: typeof live.prompt_total === 'number' ? live.prompt_total : 0,
       generated: typeof live.generated === 'number' ? live.generated : 0,
