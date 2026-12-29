@@ -1472,24 +1472,29 @@ const styles = StyleSheet.create({
   },
   rootsScroll: {
     flexGrow: 0,
+    flexShrink: 0,
+    minHeight: 48,
   },
   rootsRow: {
     paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingTop: 10,
     paddingBottom: 6,
     gap: 8,
+    alignItems: 'center',
   },
   rootPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
+    height: 34,
     paddingHorizontal: 12,
-    paddingVertical: 7,
     borderRadius: 999,
     borderWidth: 1,
   },
   rootPillText: {
     fontSize: 13,
+    lineHeight: 16,
     fontWeight: '600',
   },
   searchWrap: {
