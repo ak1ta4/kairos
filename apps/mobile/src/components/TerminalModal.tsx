@@ -79,6 +79,7 @@ export function TerminalModal({
   const insets = useSafeAreaInsets();
 
   const [unlockStep, setUnlockStep] = useState<'credentials' | 'totp'>('credentials');
+  const [totpPromptMsg, setTotpPromptMsg] = useState<string>('');
   const [usernameInput, setUsernameInput] = useState('');
   const [connectedSshUser, setConnectedSshUser] = useState<string>('');
   const [passwordInput, setPasswordInput] = useState('');
@@ -155,8 +156,9 @@ export function TerminalModal({
           ssh_username: uname,
           ssh_password: pwd,
         });
-        if (res.totp_required || res.step === 'totp_required') {
+        if (res.totp_required || res.ssh_totp_required || res.step === 'totp_required' || res.step === 'ssh_totp_required') {
           Haptics.selectionAsync().catch(() => {});
+          setTotpPromptMsg(res.message || '');
           setUnlockStep('totp');
           setTotpInput('');
           return;
@@ -199,6 +201,7 @@ export function TerminalModal({
         device_id: targetDeviceId,
         ssh_username: usernameInput.trim(),
         ssh_password: passwordInput,
+        ssh_totp: code,
         totp_code: code,
       });
       if (res.terminal_token) {
@@ -410,7 +413,7 @@ export function TerminalModal({
             </Text>
             <Text style={styles.gateSubtitle}>
               {unlockStep === 'totp'
-                ? `SSH verificado (${usernameInput.trim()}). Introduce tu código TOTP de 6 dígitos para abrir la sesión.`
+                ? totpPromptMsg || `Introduce el código TOTP de 6 dígitos para completar el acceso SSH (${usernameInput.trim()}).`
                 : 'Introduce el usuario y contraseña SSH reales del equipo (como en Termius).'}
             </Text>
 

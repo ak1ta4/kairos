@@ -456,8 +456,9 @@ export interface TerminalUnlockResponse {
   terminal_token?: string;
   expires_at?: string;
   expires_in_seconds?: number;
-  step?: 'totp_required';
+  step?: 'totp_required' | 'ssh_totp_required';
   totp_required?: boolean;
+  ssh_totp_required?: boolean;
   ssh_user?: string;
   ssh_host?: string;
   message?: string;

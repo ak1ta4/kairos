@@ -676,6 +676,7 @@ export const api = {
     device_id?: string;
     ssh_username?: string;
     ssh_password?: string;
+    ssh_totp?: string;
     username?: string;
     totp_code?: string;
     password?: string;

@@ -96,6 +96,7 @@ const terminalUnlockSchema = z.object({
   device_id: z.string().trim().min(1).max(64).optional(),
   ssh_username: z.string().trim().min(1).max(64).optional(),
   ssh_password: z.string().min(1).max(256).optional(),
+  ssh_totp: z.string().trim().length(6).optional(),
   username: z.string().trim().min(1).max(64).optional(),
   totp_code: z.string().trim().length(6).optional(),
   password: z.string().min(1).max(128).optional(),
@@ -119,41 +120,83 @@ interface TerminalSession {
     host: string;
     port: number;
     username: string;
-    password: string;
+    client: SshClient;
+    alive: boolean;
   };
 }
 
-function connectSsh(
+type SshConnectResult =
+  | { ok: true; client: SshClient; usedPamTotp: boolean }
+  | { ok: false; needsTotp: true; prompt: string }
+  | { ok: false; needsTotp?: false; error: string };
+
+function connectSshInteractive(
   host: string,
   port: number,
   username: string,
   password: string,
-  timeoutMs = 6000
-): Promise<SshClient> {
-  return new Promise((resolve, reject) => {
+  sshTotp?: string,
+  timeoutMs = 8000
+): Promise<SshConnectResult> {
+  return new Promise((resolve) => {
     const conn = new SshClient();
     let settled = false;
-    const finish = (err?: Error) => {
+    let usedPamTotp = false;
+    let neededTotpPrompt: string | null = null;
+
+    const finish = (result: SshConnectResult) => {
       if (settled) return;
       settled = true;
-      if (err) {
+      if (!result.ok) {
         try {
           conn.end();
         } catch {
           // ignore
         }
-        reject(err);
-      } else {
-        resolve(conn);
       }
+      resolve(result);
     };
 
-    conn.on('ready', () => finish());
-    conn.on('error', (err) => finish(err instanceof Error ? err : new Error(String(err))));
+    conn.on('ready', () => finish({ ok: true, client: conn, usedPamTotp }));
+    conn.on('error', (err) => {
+      if (neededTotpPrompt) {
+        finish({ ok: false, needsTotp: true, prompt: neededTotpPrompt });
+        return;
+      }
+      finish({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    });
+    conn.on('close', () => {
+      if (!settled) {
+        if (neededTotpPrompt) {
+          finish({ ok: false, needsTotp: true, prompt: neededTotpPrompt });
+        } else {
+          finish({ ok: false, error: 'Conexión SSH cerrada por el servidor' });
+        }
+      }
+    });
     conn.on('keyboard-interactive', (_name, _instructions, _lang, prompts, respond) => {
-      const answers = prompts.map((p) =>
-        /pass|contrase/i.test(p.prompt || '') ? password : ''
-      );
+      const answers: string[] = [];
+      for (const p of prompts) {
+        const txt = p.prompt || '';
+        if (/verification|authenticator|otp|code|c[oó]digo|token|2fa/i.test(txt)) {
+          if (!sshTotp) {
+            neededTotpPrompt = txt.trim() || 'Código de verificación SSH (2FA)';
+            respond([]);
+            try {
+              conn.end();
+            } catch {
+              // ignore
+            }
+            return;
+          }
+          usedPamTotp = true;
+          answers.push(sshTotp);
+        } else if (/pass|contrase/i.test(txt)) {
+          answers.push(password);
+        } else {
+          answers.push(password);
+        }
+      }
       respond(answers);
     });
 
@@ -164,6 +207,8 @@ function connectSsh(
       password,
       tryKeyboard: true,
       readyTimeout: timeoutMs,
+      keepaliveInterval: 25_000,
+      keepaliveCountMax: 4,
       algorithms: {
         serverHostKey: [
           'ssh-ed25519',
@@ -178,103 +223,65 @@ function connectSsh(
   });
 }
 
-async function verifySshCredentials(
-  host: string,
-  port: number,
-  username: string,
-  password: string
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  try {
-    const conn = await connectSsh(host, port, username, password, 6000);
-    conn.end();
-    return { ok: true };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'SSH auth failed';
-    return { ok: false, error: msg };
-  }
-}
-
-function execSshCommand(
-  host: string,
-  port: number,
-  username: string,
-  password: string,
+function execOnSshClient(
+  conn: SshClient,
   command: string,
   timeoutMs = 15_000
 ): Promise<TerminalExecResponse> {
   const startedAt = Date.now();
   return new Promise((resolve) => {
-    connectSsh(host, port, username, password, 6000)
-      .then((conn) => {
-        let stdout = '';
-        let stderr = '';
-        let finished = false;
-        const timer = setTimeout(() => {
-          if (finished) return;
-          finished = true;
-          try {
-            conn.end();
-          } catch {
-            // ignore
-          }
-          resolve({
-            ok: false,
-            stdout: truncateUtf8(stdout),
-            stderr: truncateUtf8(stderr || 'Comando interrumpido por timeout (15s)'),
-            exit_code: 124,
-            duration_ms: Date.now() - startedAt,
-          });
-        }, timeoutMs);
+    let stdout = '';
+    let stderr = '';
+    let finished = false;
+    const timer = setTimeout(() => {
+      if (finished) return;
+      finished = true;
+      resolve({
+        ok: false,
+        stdout: truncateUtf8(stdout),
+        stderr: truncateUtf8(stderr || 'Comando interrumpido por timeout (15s)'),
+        exit_code: 124,
+        duration_ms: Date.now() - startedAt,
+      });
+    }, timeoutMs);
 
-        conn.exec(command, (err, stream) => {
-          if (err) {
-            clearTimeout(timer);
-            finished = true;
-            conn.end();
-            resolve({
-              ok: false,
-              stdout: '',
-              stderr: err.message,
-              exit_code: 1,
-              duration_ms: Date.now() - startedAt,
-            });
-            return;
-          }
-          stream.on('data', (chunk: Buffer) => {
-            if (Buffer.byteLength(stdout) < MAX_OUTPUT_BYTES + 4096) {
-              stdout += chunk.toString('utf8');
-            }
-          });
-          stream.stderr.on('data', (chunk: Buffer) => {
-            if (Buffer.byteLength(stderr) < MAX_OUTPUT_BYTES + 4096) {
-              stderr += chunk.toString('utf8');
-            }
-          });
-          stream.on('close', (code: number | null) => {
-            if (finished) return;
-            finished = true;
-            clearTimeout(timer);
-            conn.end();
-            const exitCode = typeof code === 'number' ? code : 0;
-            resolve({
-              ok: exitCode === 0,
-              stdout: truncateUtf8(stdout),
-              stderr: truncateUtf8(stderr),
-              exit_code: exitCode,
-              duration_ms: Date.now() - startedAt,
-            });
-          });
-        });
-      })
-      .catch((err) => {
+    conn.exec(command, (err, stream) => {
+      if (err) {
+        clearTimeout(timer);
+        finished = true;
         resolve({
           ok: false,
           stdout: '',
-          stderr: err instanceof Error ? err.message : 'Error de conexión SSH',
-          exit_code: 255,
+          stderr: err.message,
+          exit_code: 1,
+          duration_ms: Date.now() - startedAt,
+        });
+        return;
+      }
+      stream.on('data', (chunk: Buffer) => {
+        if (Buffer.byteLength(stdout) < MAX_OUTPUT_BYTES + 4096) {
+          stdout += chunk.toString('utf8');
+        }
+      });
+      stream.stderr.on('data', (chunk: Buffer) => {
+        if (Buffer.byteLength(stderr) < MAX_OUTPUT_BYTES + 4096) {
+          stderr += chunk.toString('utf8');
+        }
+      });
+      stream.on('close', (code: number | null) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        const exitCode = typeof code === 'number' ? code : 0;
+        resolve({
+          ok: exitCode === 0,
+          stdout: truncateUtf8(stdout),
+          stderr: truncateUtf8(stderr),
+          exit_code: exitCode,
           duration_ms: Date.now() - startedAt,
         });
       });
+    });
   });
 }
 
@@ -385,6 +392,13 @@ export function createDevicesRoutes(
   const pruneTerminalSessions = (now: number) => {
     for (const [k, sess] of terminalSessions) {
       if (sess.expiresAt <= now) {
+        if (sess.ssh) {
+          try {
+            sess.ssh.client.end();
+          } catch {
+            // ignore
+          }
+        }
         terminalSessions.delete(k);
       }
     }
@@ -729,9 +743,18 @@ export function createDevicesRoutes(
           : config.wolCheckPort ?? Number(process.env.WOL_CHECK_PORT || 22);
       const sshUser = parsed.data.ssh_username!;
       const sshPass = parsed.data.ssh_password!;
+      const sshTotp = parsed.data.ssh_totp || parsed.data.totp_code;
 
-      const sshCheck = await verifySshCredentials(sshHost, sshPort, sshUser, sshPass);
-      if (!sshCheck.ok) {
+      const sshRes = await connectSshInteractive(sshHost, sshPort, sshUser, sshPass, sshTotp);
+      if (!sshRes.ok) {
+        if (sshRes.needsTotp) {
+          return c.json({
+            step: 'ssh_totp_required',
+            totp_required: true,
+            ssh_totp_required: true,
+            message: `${targetDevice} solicita código 2FA SSH (${sshRes.prompt}).`,
+          });
+        }
         rateLimiter.recordFailure(ip, rateKey);
         db.prepare(
           `INSERT INTO control_audit (user_id, action, target, result, created_at)
@@ -743,16 +766,33 @@ export function createDevicesRoutes(
         );
       }
 
-      sshConfig = {
+      const client = sshRes.client;
+      const liveSsh: NonNullable<TerminalSession['ssh']> = {
         deviceId: targetDevice,
         host: sshHost,
         port: sshPort,
         username: sshUser,
-        password: sshPass,
+        client,
+        alive: true,
       };
+      client.on('close', () => {
+        liveSsh.alive = false;
+      });
+      client.on('error', () => {
+        liveSsh.alive = false;
+      });
 
-      if (userRow.totp_enabled === 1) {
+      // If PAM SSH already verified its own TOTP, don't double-prompt Kairos TOTP
+      if (sshRes.usedPamTotp) {
+        totpVerified = true;
+        sshConfig = liveSsh;
+      } else if (userRow.totp_enabled === 1) {
         if (!parsed.data.totp_code) {
+          try {
+            client.end();
+          } catch {
+            // ignore
+          }
           return c.json({
             step: 'totp_required',
             totp_required: true,
@@ -760,6 +800,11 @@ export function createDevicesRoutes(
           });
         }
         if (!userRow.totp_secret) {
+          try {
+            client.end();
+          } catch {
+            // ignore
+          }
           rateLimiter.recordFailure(ip, rateKey);
           return c.json({ error: 'Invalid TOTP code', totp_required: true }, 401);
         }
@@ -769,6 +814,11 @@ export function createDevicesRoutes(
           userRow.totp_last_step
         );
         if (!totpResult.valid) {
+          try {
+            client.end();
+          } catch {
+            // ignore
+          }
           rateLimiter.recordFailure(ip, rateKey);
           return c.json({ error: 'Código TOTP incorrecto o ya usado', totp_required: true }, 401);
         }
@@ -777,8 +827,10 @@ export function createDevicesRoutes(
           auth.user.id
         );
         totpVerified = true;
+        sshConfig = liveSsh;
       } else {
         totpRecommended = true;
+        sshConfig = liveSsh;
       }
     } else {
       // Legacy Kairos password/TOTP unlock (kept for tests & fallback)
@@ -898,16 +950,13 @@ export function createDevicesRoutes(
     const nowIso = new Date().toISOString();
     const redactedCmd = redactSecrets(command);
 
-    // If unlocked via real SSH credentials (Termius mode), run over real SSH as that user
+    // If unlocked via real persistent SSH connection (Termius mode), run channel exec on live client
     if (session.ssh && session.ssh.deviceId === deviceId) {
-      const result = await execSshCommand(
-        session.ssh.host,
-        session.ssh.port,
-        session.ssh.username,
-        session.ssh.password,
-        command,
-        15_000
-      );
+      if (!session.ssh.alive) {
+        terminalSessions.delete(tokenHash);
+        return c.json({ error: 'La conexión SSH se cerró. Vuelve a conectar.' }, 401);
+      }
+      const result = await execOnSshClient(session.ssh.client, command, 15_000);
       db.prepare(
         `INSERT INTO control_audit (user_id, action, target, result, created_at)
          VALUES (?, 'terminal_exec', ?, ?, ?)`
