@@ -1,23 +1,28 @@
 #!/usr/bin/env node
 /**
  * Zero-dependency Node 24 HTTP agent for controlling local AI engines (Tintero, Strata, Ollama)
- * and quantization profiles (IQ3_XXS, Q4_K_M) on Arch Linux via systemd user units & clanker-tintero.sh.
+ * and quantization profiles (IQ3_XXS, Q4_K_M) on BOTH Arch Linux and Windows 11.
  */
 import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { timingSafeEqual } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
+const IS_WIN = process.platform === 'win32';
 const HOST = process.env.HOST || '0.0.0.0';
 const PORT = Number(process.env.PORT || 8086);
 const TOKEN = (process.env.TINTERO_AGENT_TOKEN || '').trim();
 const SERVICE_NAME = process.env.TINTERO_SERVICE_NAME || 'tintero.service';
 const CLANKER_SCRIPT = path.join(os.homedir(), '.local/bin/clanker-tintero.sh');
+const WIN_QWEN_SCRIPT =
+  process.env.WIN_QWEN_SCRIPT ||
+  'C:\\Users\\akita\\Documents\\Proyectos\\agente-w11\\scripts\\qwen4.ps1';
+const WIN_PROFILE_FILE = path.join(os.homedir(), '.tintero-profile');
 
 if (!TOKEN) {
   console.error('[tintero-agent] ERROR: TINTERO_AGENT_TOKEN is required');
@@ -73,8 +78,11 @@ async function runCmd(cmd, args, timeout = 15_000) {
   }
 }
 
-async function checkUnitState(unit, scope = 'user') {
-  const args = scope === 'user' ? ['--user', 'show', '-p', 'LoadState,ActiveState', '--value', unit] : ['show', '-p', 'LoadState,ActiveState', '--value', unit];
+async function checkUnitStateLinux(unit, scope = 'user') {
+  const args =
+    scope === 'user'
+      ? ['--user', 'show', '-p', 'LoadState,ActiveState', '--value', unit]
+      : ['show', '-p', 'LoadState,ActiveState', '--value', unit];
   const r = await runCmd('systemctl', args, 4000);
   const [loadState = 'not-found', activeState = 'inactive'] = r.stdout.split('\n').map((s) => s.trim());
   return {
@@ -84,7 +92,96 @@ async function checkUnitState(unit, scope = 'user') {
   };
 }
 
-async function getFullStatus() {
+async function checkWinProcess(names) {
+  const r = await runCmd('tasklist', ['/FO', 'CSV', '/NH'], 4000);
+  if (!r.ok) return false;
+  const lower = r.stdout.toLowerCase();
+  return names.some((n) => lower.includes(`"${n.toLowerCase()}"`));
+}
+
+async function checkWinCommand(cmd) {
+  const r = await runCmd('where', [cmd], 3000);
+  return r.ok && Boolean(r.stdout);
+}
+
+function readWinProfile() {
+  try {
+    const v = readFileSync(WIN_PROFILE_FILE, 'utf8').trim();
+    return v === 'q4' ? 'q4' : 'iq3';
+  } catch {
+    return 'iq3';
+  }
+}
+
+async function getFullStatusWindows() {
+  const [tinteroRunning, strataRunning, ollamaRunning, ollamaInstalled, strataInstalled] = await Promise.all([
+    checkWinProcess(['tintero.exe', 'llama-server.exe']),
+    checkWinProcess(['strata.exe']),
+    checkWinProcess(['ollama.exe', 'ollama app.exe']),
+    checkWinCommand('ollama'),
+    checkWinCommand('strata'),
+  ]);
+  const tinteroInstalled = existsSync(WIN_QWEN_SCRIPT) || (await checkWinCommand('tintero'));
+  const profile = readWinProfile();
+
+  return {
+    ok: true,
+    os: 'windows',
+    service: 'qwen4.ps1',
+    active: tinteroRunning,
+    state: tinteroRunning ? 'active' : 'inactive',
+    profile,
+    model: profile === 'q4' ? 'Qwen4-35B-A3B-Cyber-Q4_K_M.gguf' : 'Qwen4-35B-A3B-Cyber-IQ3_XXS.gguf',
+    port: 8085,
+    gen_tps: '0.0',
+    mtp_pct: 0,
+    models: [
+      { id: 'iq3', label: 'IQ3_XXS', desc: 'Rápido · ~130-167 tok/s' },
+      { id: 'q4', label: 'Q4_K_M', desc: 'Alta calidad · Q4' },
+    ],
+    engines: [
+      { id: 'tintero', label: 'Tintero', installed: tinteroInstalled, active: tinteroRunning },
+      { id: 'strata', label: 'Strata', installed: strataInstalled, active: strataRunning },
+      { id: 'ollama', label: 'Ollama', installed: ollamaInstalled, active: ollamaRunning },
+    ],
+  };
+}
+
+async function runWinEngineAction(engine, action) {
+  if (engine === 'tintero') {
+    if (existsSync(WIN_QWEN_SCRIPT)) {
+      const psAction = action === 'stop' ? 'stop' : 'start';
+      return runCmd(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', WIN_QWEN_SCRIPT, psAction],
+        20_000
+      );
+    }
+    if (action === 'stop') {
+      await runCmd('taskkill', ['/F', '/IM', 'tintero.exe'], 5000);
+      return runCmd('taskkill', ['/F', '/IM', 'llama-server.exe'], 5000);
+    }
+    return { ok: false, stderr: `Script ${WIN_QWEN_SCRIPT} no encontrado en Windows.` };
+  }
+
+  if (engine === 'ollama') {
+    if (action === 'stop') {
+      return runCmd('taskkill', ['/F', '/IM', 'ollama.exe'], 5000);
+    }
+    return runCmd('powershell.exe', ['-NoProfile', '-Command', 'Start-Process ollama -ArgumentList "serve" -WindowStyle Hidden'], 8000);
+  }
+
+  if (engine === 'strata') {
+    if (action === 'stop') {
+      return runCmd('taskkill', ['/F', '/IM', 'strata.exe'], 5000);
+    }
+    return { ok: false, stderr: 'Strata no está instalado todavía en Windows.' };
+  }
+
+  return { ok: false, stderr: 'Unknown engine' };
+}
+
+async function getFullStatusLinux() {
   let clanker = null;
   if (existsSync(CLANKER_SCRIPT)) {
     const res = await runCmd(CLANKER_SCRIPT, ['status'], 6000);
@@ -98,10 +195,10 @@ async function getFullStatus() {
   }
 
   const [tinteroU, strataU, ollamaUser, ollamaSys] = await Promise.all([
-    checkUnitState(SERVICE_NAME, 'user'),
-    checkUnitState('strata.service', 'user'),
-    checkUnitState('ollama.service', 'user'),
-    checkUnitState('ollama.service', 'system'),
+    checkUnitStateLinux(SERVICE_NAME, 'user'),
+    checkUnitStateLinux('strata.service', 'user'),
+    checkUnitStateLinux('ollama.service', 'user'),
+    checkUnitStateLinux('ollama.service', 'system'),
   ]);
 
   const ollama = ollamaUser.installed ? ollamaUser : ollamaSys;
@@ -109,6 +206,7 @@ async function getFullStatus() {
 
   return {
     ok: true,
+    os: 'linux',
     service: SERVICE_NAME,
     active: tinteroActive,
     state: clanker?.state ?? tinteroU.state,
@@ -129,6 +227,10 @@ async function getFullStatus() {
   };
 }
 
+async function getFullStatus() {
+  return IS_WIN ? getFullStatusWindows() : getFullStatusLinux();
+}
+
 const server = http.createServer(async (req, res) => {
   if (!isAuthorized(req)) {
     return sendJson(res, 401, { error: 'Unauthorized' });
@@ -143,9 +245,11 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'POST' && (url.pathname === '/start' || url.pathname === '/stop')) {
     const action = url.pathname.slice(1);
-    const r = existsSync(CLANKER_SCRIPT)
-      ? await runCmd(CLANKER_SCRIPT, [action], 15_000)
-      : await runCmd('systemctl', ['--user', action, SERVICE_NAME], 15_000);
+    const r = IS_WIN
+      ? await runWinEngineAction('tintero', action)
+      : existsSync(CLANKER_SCRIPT)
+        ? await runCmd(CLANKER_SCRIPT, [action], 15_000)
+        : await runCmd('systemctl', ['--user', action, SERVICE_NAME], 15_000);
     const st = await getFullStatus();
     return sendJson(res, r.ok ? 200 : 500, { ...st, ok: r.ok, action, stderr: r.stderr || undefined });
   }
@@ -153,8 +257,12 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && url.pathname === '/model') {
     const body = await readJsonBody(req);
     const profile = body?.profile === 'q4' ? 'q4' : body?.profile === 'iq3' ? 'iq3' : null;
-    if (!profile) {
-      return sendJson(res, 400, { error: 'profile must be iq3 or q4' });
+    if (!profile) return sendJson(res, 400, { error: 'profile must be iq3 or q4' });
+
+    if (IS_WIN) {
+      writeFileSync(WIN_PROFILE_FILE, profile, 'utf8');
+      const st = await getFullStatus();
+      return sendJson(res, 200, { ...st, ok: true, profile });
     }
     if (!existsSync(CLANKER_SCRIPT)) {
       return sendJson(res, 500, { error: 'clanker-tintero.sh not found' });
@@ -171,6 +279,11 @@ const server = http.createServer(async (req, res) => {
     if (!['tintero', 'strata', 'ollama'].includes(engine)) {
       return sendJson(res, 400, { error: 'engine must be tintero, strata or ollama' });
     }
+    if (IS_WIN) {
+      const r = await runWinEngineAction(engine, action);
+      const st = await getFullStatus();
+      return sendJson(res, r.ok ? 200 : 500, { ...st, ok: r.ok, engine, action, error: r.ok ? undefined : r.stderr });
+    }
     if (engine === 'tintero') {
       const r = existsSync(CLANKER_SCRIPT)
         ? await runCmd(CLANKER_SCRIPT, [action], 15_000)
@@ -179,7 +292,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, r.ok ? 200 : 500, { ...st, ok: r.ok, engine, action, stderr: r.stderr || undefined });
     }
     const unit = engine === 'strata' ? 'strata.service' : 'ollama.service';
-    const check = await checkUnitState(unit, 'user');
+    const check = await checkUnitStateLinux(unit, 'user');
     if (!check.installed) {
       return sendJson(res, 404, { error: `El motor ${engine} (${unit}) no está instalado todavía en Arch Linux.` });
     }
@@ -192,5 +305,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[tintero-agent] listening on http://${HOST}:${PORT} (service=${SERVICE_NAME})`);
+  console.log(`[tintero-agent] listening on http://${HOST}:${PORT} (os=${process.platform})`);
 });

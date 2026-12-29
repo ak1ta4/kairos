@@ -462,7 +462,7 @@ export function RemindersScreen({
           />
         }
       >
-      {/* Header */}
+      {/* Clean Apple-Style Header */}
       <View style={styles.titleRow}>
         <Text style={[styles.largeTitle, { color: theme.text }]}>Avisos</Text>
         <View style={styles.headerRightGroup}>
@@ -489,27 +489,41 @@ export function RemindersScreen({
             </View>
           )}
           <Pressable
+            onPress={handleCopyFeedUrl}
+            accessibilityLabel="Copiar URL de feed"
+            style={({ pressed }) => [
+              styles.headerIconCircle,
+              {
+                backgroundColor: theme.glassFillSubtle,
+                borderColor: theme.glassBorder,
+                opacity: pressed ? 0.72 : 1,
+              },
+            ]}
+          >
+            <Ionicons
+              name={copiedFeed ? 'checkmark' : 'link-outline'}
+              size={16}
+              color={copiedFeed ? theme.gruvGreen : theme.textSecondary}
+            />
+          </Pressable>
+          <Pressable
             onPress={handleSyncNotifications}
             disabled={syncingNotifs}
+            accessibilityLabel="Sincronizar avisos iOS"
             style={({ pressed }) => [
-              styles.notifPill,
+              styles.headerIconCircle,
               {
-                backgroundColor: theme.accentSoft,
-                borderColor: theme.accentBorder,
-                opacity: syncingNotifs ? 0.6 : pressed ? 0.8 : 1,
+                backgroundColor: theme.glassFillSubtle,
+                borderColor: theme.glassBorder,
+                opacity: syncingNotifs ? 0.5 : pressed ? 0.72 : 1,
               },
             ]}
           >
             <Ionicons
               name="notifications-outline"
-              size={13}
-              color={theme.accent}
+              size={16}
+              color={theme.textSecondary}
             />
-            <Text style={[styles.notifPillText, { color: theme.accent }]}>
-              {scheduledCount !== null
-                ? `iOS · ${scheduledCount}`
-                : 'Programar iOS'}
-            </Text>
           </Pressable>
         </View>
       </View>
@@ -520,126 +534,54 @@ export function RemindersScreen({
         </Text>
       ) : null}
 
-      {/* ==================== SECTION 1: NOTA FIJADA · MADO & ARCH ==================== */}
+      {/* ==================== SECTION 1: NOTA RÁPIDA (Tap to edit, zero noise) ==================== */}
       <Animated.View
         entering={FadeInDown.delay(0).springify().damping(18).stiffness(160)}
         style={styles.sectionBlock}
       >
-        <View style={styles.sectionHeaderRow}>
-          <Text
-            style={[styles.groupTitle, { color: theme.textTertiary, flex: 1, flexShrink: 1, marginRight: 8 }]}
-            numberOfLines={1}
-          >
-            NOTA · MADO & ARCH
-          </Text>
-          <View style={[styles.sectionActions, { flexShrink: 0 }]}>
-            <Pressable
-              onPress={handleCopyFeedUrl}
-              hitSlop={6}
-              style={({ pressed }) => [
-                styles.miniActionPill,
-                {
-                  backgroundColor: theme.glassFillSubtle,
-                  borderColor: theme.glassBorder,
-                  opacity: pressed ? 0.72 : 1,
-                },
-              ]}
-            >
-              <Ionicons
-                name={copiedFeed ? 'checkmark' : 'link-outline'}
-                size={12}
-                color={copiedFeed ? theme.gruvGreen : theme.textSecondary}
-              />
-              <Text
-                style={[
-                  styles.miniActionText,
-                  {
-                    color: copiedFeed ? theme.gruvGreen : theme.textSecondary,
-                  },
-                ]}
-              >
-                {copiedFeed ? 'Copiado' : 'URL'}
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                Haptics.selectionAsync().catch(() => {});
-                setEditingNote((v) => !v);
-                setNoteFeedback(null);
-              }}
-              hitSlop={6}
-              style={({ pressed }) => [
-                styles.miniActionPill,
-                editingNote
-                  ? {
-                      backgroundColor: theme.accent,
-                      borderColor: theme.accent,
-                    }
-                  : {
-                      backgroundColor: theme.glassFillSubtle,
-                      borderColor: theme.glassBorder,
-                    },
-                pressed && { opacity: 0.78 },
-              ]}
-            >
-              <Ionicons
-                name={editingNote ? 'close' : 'create-outline'}
-                size={12}
-                color={editingNote ? theme.accentText : theme.accent}
-              />
-              <Text
-                style={[
-                  styles.miniActionText,
-                  { color: editingNote ? theme.accentText : theme.accent },
-                ]}
-              >
-                {editingNote ? 'Cerrar' : 'Editar'}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-
         <GlassCard radius={20} contentStyle={styles.feedCard}>
-          <View style={styles.feedHeader}>
-            <View style={styles.feedLiveLeft}>
-              <PulsingSyncDot color={theme.gruvGreen} />
-              <Text style={[styles.feedStatusLabel, { color: theme.gruvGreen }]}>
-                /api/feed/text · sincronizado
-              </Text>
-            </View>
-            {noteFeedback ? (
-              <Text style={[styles.noteFeedback, { color: theme.accent }]}>
-                {noteFeedback}
-              </Text>
-            ) : savedNotePinned && savedNoteText.trim() ? (
-              <View
-                style={[
-                  styles.pinTag,
-                  { backgroundColor: theme.accentSoft },
-                ]}
-              >
-                <Ionicons name="pin" size={10} color={theme.accent} />
-                <Text style={[styles.pinTagText, { color: theme.accent }]}>
-                  Fijada
-                </Text>
-              </View>
-            ) : null}
-          </View>
-
-          <Text
-            style={[
-              styles.feedText,
-              {
-                color: savedNoteText.trim()
-                  ? theme.text
-                  : theme.textTertiary,
-              },
-            ]}
-            numberOfLines={editingNote ? 2 : 4}
+          <Pressable
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              setEditingNote((v) => !v);
+              setNoteFeedback(null);
+            }}
+            style={styles.cleanNoteHeader}
           >
-            {savedNoteText.trim() ||
-              'Sin nota fijada. Toca Editar para escribir una nota rápida.'}
-          </Text>
+            <View style={{ flex: 1, gap: 4 }}>
+              <View style={styles.feedLiveLeft}>
+                <Ionicons name="document-text-outline" size={14} color={theme.accent} />
+                <Text style={[styles.cleanNoteTitle, { color: theme.textSecondary }]}>
+                  Nota rápida
+                </Text>
+                {noteFeedback ? (
+                  <Text style={[styles.noteFeedback, { color: theme.gruvGreen }]}>
+                    · {noteFeedback}
+                  </Text>
+                ) : null}
+              </View>
+              {!editingNote && (
+                <Text
+                  style={[
+                    styles.feedText,
+                    {
+                      color: savedNoteText.trim()
+                        ? theme.text
+                        : theme.textTertiary,
+                    },
+                  ]}
+                  numberOfLines={3}
+                >
+                  {savedNoteText.trim() || 'Toca para escribir una nota rápida...'}
+                </Text>
+              )}
+            </View>
+            <Ionicons
+              name={editingNote ? 'chevron-up' : 'create-outline'}
+              size={17}
+              color={theme.textTertiary}
+            />
+          </Pressable>
 
           {editingNote && (
             <View
@@ -654,9 +596,10 @@ export function RemindersScreen({
                   setNoteText(t);
                   if (noteFeedback) setNoteFeedback(null);
                 }}
-                placeholder="Escribe tu nota fijada para Mado y Arch..."
+                placeholder="Escribe tu nota rápida (sincronizada con Mado y Arch)..."
                 placeholderTextColor={theme.textTertiary}
                 multiline
+                autoFocus
                 textAlignVertical="top"
                 style={[
                   styles.noteInput,
@@ -684,7 +627,7 @@ export function RemindersScreen({
                   <Text
                     style={[styles.pinSwitchLabel, { color: theme.textSecondary }]}
                   >
-                    Fijar en feed
+                    Mostrar en escritorio
                   </Text>
                 </View>
                 <GlassButton
@@ -1385,5 +1328,23 @@ const styles = StyleSheet.create({
   centerPad: {
     paddingVertical: 40,
     alignItems: 'center',
+  },
+  headerIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cleanNoteHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  cleanNoteTitle: {
+    fontSize: 12,
+    fontWeight: '600',
   },
 });
