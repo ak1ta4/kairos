@@ -324,12 +324,15 @@ export function DevicesScreen({
         mtp_pct: st.mtp_pct || 0,
         telemetry: st.telemetry ?? null,
         last_error: st.last_error ?? null,
-        models: st.models?.length
-          ? st.models
-          : [
-              { id: 'iq3', label: 'IQ3_XXS', desc: 'Rápido · ~130-167 tok/s' },
-              { id: 'q4', label: 'Q4_K_M', desc: 'Alta calidad · Q4' },
-            ],
+        models:
+          Array.isArray(st.models) &&
+          st.models.length > 0 &&
+          st.models.every((m) => m && typeof m === 'object' && typeof m.id === 'string' && typeof m.label === 'string')
+            ? st.models
+            : [
+                { id: 'iq3', label: 'IQ3_XXS', desc: 'Turbo (-Turbo) · DFlash2 · ~130 tok/s' },
+                { id: 'q4', label: 'Q4_K_M', desc: 'Alta calidad · DFlash2 · ~90 tok/s' },
+              ],
         engines,
       });
       setSelectedEngine((prev) =>
@@ -1633,8 +1636,8 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
   aiSheetBody: {
-    gap: 12,
-    paddingBottom: 10,
+    gap: 10,
+    paddingBottom: 14,
   },
   aiSectionLbl: {
     fontSize: 11,
@@ -1707,11 +1710,11 @@ const styles = StyleSheet.create({
   },
   aiStatTile: {
     width: '48.4%',
-    borderRadius: 14,
+    borderRadius: 13,
     borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    gap: 2,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    gap: 1,
   },
   aiStatLbl: {
     fontSize: 10,

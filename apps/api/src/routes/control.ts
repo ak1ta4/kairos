@@ -460,9 +460,20 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
       }
 
       const active = Boolean(agentData.active ?? base.running ?? telemetry);
+      const validModels =
+        Array.isArray(agentData.models) &&
+        agentData.models.every((m) => m && typeof m === 'object' && 'id' in m && 'label' in m)
+          ? agentData.models
+          : [
+              { id: 'iq3', label: 'IQ3_XXS', desc: 'Turbo (-Turbo) · DFlash2 · ~130 tok/s' },
+              { id: 'q4', label: 'Q4_K_M', desc: 'Alta calidad · DFlash2 · ~90 tok/s' },
+            ];
+      const { models: loadedModels, ...baseRest } = base;
       return c.json({
-        ...base,
+        ...baseRest,
         ...agentData,
+        loaded_models: loadedModels,
+        models: validModels,
         ...(detectedOs ? { os: detectedOs } : {}),
         active,
         telemetry,
