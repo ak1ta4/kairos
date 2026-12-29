@@ -279,7 +279,7 @@ function checkTcpLocal(port, timeoutMs = 450) {
 }
 
 async function getWinPortOwner(port) {
-  const ps = `$c = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $p = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue; "$($c.OwningProcess):$($p.ProcessName)" }`;
+  const ps = `$c = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -in @('127.0.0.1','0.0.0.0','::','::1') } | Select-Object -First 1; if ($c) { $p = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue; if ($p -and $p.ProcessName -ne 'tailscaled') { "$($c.OwningProcess):$($p.ProcessName)" } }`;
   const r = await runCmd('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], 4000);
   return r.ok && r.stdout ? r.stdout.trim() : null;
 }
@@ -457,8 +457,23 @@ async function runWinEngineAction(engine, action) {
       lastActionError = r.stderr || 'Fallo al lanzar tintero.exe';
     }
 
-    // 2) Fallback: run tintero-qwen4.ps1 with full stdout/stderr logging
+    // 2) Run tintero-qwen4.ps1 via a temp copy that filters out tailscaled on 100.x.x.x:8085
     if (paths.tinteroScript) {
+      let scriptToRun = paths.tinteroScript;
+      try {
+        const orig = readFileSync(paths.tinteroScript, 'utf8');
+        // Exclude tailscaled's Tailscale-IP listener (100.x.x.x:8085) from port-busy checks
+        const patched = orig.replace(
+          /Get-NetTCPConnection\s+-LocalPort\s+(\$Puerto|8085)([^\r\n|]*)/gi,
+          "Get-NetTCPConnection -LocalPort $1$2 | Where-Object { $_.LocalAddress -in @('127.0.0.1','0.0.0.0','::','::1') }"
+        );
+        const tempScript = path.join(os.tmpdir(), 'tintero-qwen4-kairos.ps1');
+        writeFileSync(tempScript, patched, 'utf8');
+        scriptToRun = tempScript;
+        logAction(`Patched temp script written to ${tempScript} (ignores tailscaled on Tailscale IP)`);
+      } catch (e) {
+        logAction(`Could not patch temp script, using original: ${e?.message}`);
+      }
       const psArgs = [
         '-NoProfile',
         '-WindowStyle',
@@ -466,7 +481,7 @@ async function runWinEngineAction(engine, action) {
         '-ExecutionPolicy',
         'Bypass',
         '-File',
-        paths.tinteroScript,
+        scriptToRun,
         'on',
         ...(profile === 'iq3' ? ['-Turbo'] : []),
       ];
