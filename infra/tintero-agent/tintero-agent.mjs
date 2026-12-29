@@ -4,7 +4,7 @@
  * and quantization profiles (IQ3_XXS, Q4_K_M) on BOTH Arch Linux and Windows 11.
  */
 import http from 'node:http';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -151,10 +151,20 @@ async function runWinEngineAction(engine, action) {
   if (engine === 'tintero') {
     if (existsSync(WIN_QWEN_SCRIPT)) {
       const psAction = action === 'stop' ? 'stop' : 'start';
+      if (psAction === 'start') {
+        // Launch detached so 35B model load (~20-30s) never times out the HTTP response
+        const child = spawn(
+          'powershell.exe',
+          ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', WIN_QWEN_SCRIPT, 'start'],
+          { detached: true, stdio: 'ignore', windowsHide: true }
+        );
+        child.unref();
+        return { ok: true, stdout: 'Tintero iniciándose en segundo plano…', stderr: '' };
+      }
       return runCmd(
         'powershell.exe',
-        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', WIN_QWEN_SCRIPT, psAction],
-        20_000
+        ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', WIN_QWEN_SCRIPT, 'stop'],
+        15_000
       );
     }
     if (action === 'stop') {
