@@ -558,7 +558,21 @@ export function createDevicesRoutes(
       : [];
     const rootDisk = discosArr.find((d) => d.punto === '/') ?? discosArr[0];
     const loadArr = Array.isArray(hostObj.load_avg) ? hostObj.load_avg : [];
-    const tsPeers = await readTailscalePeers();
+
+    // Run Tailscale, LAN port probes, and Tintero check in parallel with tight timeouts (<450ms total)
+    const [tsPeers, sshReachable, smbReachable, moonlightReachable, tintero] = await Promise.all([
+      readTailscalePeers(),
+      pcHost ? checkTcp(pcHost, pcPort, 250) : Promise.resolve(false),
+      pcHost ? checkTcp(pcHost, 445, 250) : Promise.resolve(false),
+      pcHost ? checkTcp(pcHost, 47989, 250) : Promise.resolve(false),
+      Promise.race([
+        checkTinteroStatus(config),
+        new Promise<{ running: boolean; models: string[] }>((resolve) =>
+          setTimeout(() => resolve({ running: false, models: [] }), 450)
+        ),
+      ]),
+    ]);
+
     const homelabTs = tsPeers.get('homelab');
     const archTs = tsPeers.get('archlinux');
     const winTs = tsPeers.get('akita-pc');
@@ -623,13 +637,8 @@ export function createDevicesRoutes(
     };
 
     // 2. PC Principal status (Dual-boot auto-detect: Arch Linux vs Windows 11) + Tintero + Moonlight
-    const sshReachable = pcHost ? await checkTcp(pcHost, pcPort, 450) : false;
-    const winPortReachable =
-      !sshReachable && pcHost
-        ? (await checkTcp(pcHost, 445, 350)) || (await checkTcp(pcHost, 47989, 350))
-        : false;
-
-    const isWinOnline = Boolean(winTs?.online) || winPortReachable;
+    const winPortReachable = smbReachable || moonlightReachable;
+    const isWinOnline = Boolean(winTs?.online) || (!sshReachable && winPortReachable);
     const isArchOnline = sshReachable || Boolean(archTs?.online);
 
     let pcStatus: 'online' | 'offline' | 'unknown' = 'offline';
@@ -649,7 +658,6 @@ export function createDevicesRoutes(
         ? (winTs?.ip ?? '100.126.21.119')
         : (archTs?.ip ?? '100.79.156.27');
 
-    const tintero = await checkTinteroStatus(config);
     const moonlightUrl = process.env.PC_MOONLIGHT_URL || (pcHost ? `moonlight://${pcHost}` : 'moonlight://');
     const pcCpuSpec =
       (process.env.PC_CPU_SPEC || '').trim() ||
