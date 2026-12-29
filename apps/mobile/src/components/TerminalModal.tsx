@@ -67,18 +67,19 @@ const MONO_FONT = Platform.select({
 });
 
 const PTY_QUICK_KEYS: Array<{ label: string; seq: string; danger?: boolean }> = [
-  { label: 'Ctrl+C', seq: '\x03', danger: true },
   { label: 'Esc', seq: '\x1b' },
   { label: 'Tab', seq: '\t' },
+  { label: 'Ctrl+C', seq: '\x03', danger: true },
   { label: '↑', seq: '\x1b[A' },
   { label: '↓', seq: '\x1b[B' },
   { label: '←', seq: '\x1b[D' },
   { label: '→', seq: '\x1b[C' },
+  { label: 'PgUp', seq: '\x1b[5~' },
+  { label: 'PgDn', seq: '\x1b[6~' },
   { label: '|', seq: '|' },
   { label: '/', seq: '/' },
   { label: '~', seq: '~' },
   { label: '-', seq: '-' },
-  { label: 'q', seq: 'q' },
 ];
 
 function buildXtermHtml(wsUrl: string): string {
@@ -183,10 +184,29 @@ function buildXtermHtml(wsUrl: string): string {
       term.writeln('\\r\\n\\x1b[31m[Error de WebSocket SSH]\\x1b[0m');
     };
 
+    let ctrlArmed = false;
+    let altArmed = false;
+
     term.onData(function (data) {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'input', data: data }));
+      if (ws.readyState !== WebSocket.OPEN) return;
+      let out = data;
+      if (ctrlArmed && data.length === 1) {
+        const ch = data.toUpperCase().charCodeAt(0);
+        if (ch >= 64 && ch <= 95) {
+          out = String.fromCharCode(ch - 64);
+        }
+        ctrlArmed = false;
+        if (window.ReactNativeWebView) {
+          window.ReactNativeWebView.postMessage('ctrl_off');
+        }
+      } else if (altArmed && data.length === 1) {
+        out = '\\x1b' + data;
+        altArmed = false;
+        if (window.ReactNativeWebView) {
+          window.ReactNativeWebView.postMessage('alt_off');
+        }
       }
+      ws.send(JSON.stringify({ type: 'input', data: out }));
     });
 
     window.addEventListener('resize', sendResize);
@@ -194,7 +214,13 @@ function buildXtermHtml(wsUrl: string): string {
     function handleNativeMsg(raw) {
       try {
         const msg = typeof raw === 'string' ? JSON.parse(raw) : raw;
-        if (msg.type === 'input' && typeof msg.data === 'string' && ws.readyState === WebSocket.OPEN) {
+        if (msg.type === 'ctrl') {
+          ctrlArmed = Boolean(msg.active);
+          term.focus();
+        } else if (msg.type === 'alt') {
+          altArmed = Boolean(msg.active);
+          term.focus();
+        } else if (msg.type === 'input' && typeof msg.data === 'string' && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'input', data: msg.data }));
           term.focus();
         } else if (msg.type === 'resize') {
@@ -240,6 +266,8 @@ export function TerminalModal({
   const [historyIndex, setHistoryIndex] = useState<number>(-1);
   const [snippets, setSnippets] = useState<TerminalSnippet[]>(DEFAULT_SNIPPETS);
   const [serverUrl, setServerUrl] = useState<string>('');
+  const [ctrlActive, setCtrlActive] = useState(false);
+  const [altActive, setAltActive] = useState(false);
   const webViewRef = useRef<React.ComponentRef<typeof WebView>>(null);
 
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -431,6 +459,28 @@ export function TerminalModal({
       `window.dispatchEvent(new MessageEvent('message', { data: ${JSON.stringify(payload)} })); true;`
     );
   }, []);
+
+  const toggleModifier = useCallback(
+    (mod: 'ctrl' | 'alt') => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      if (mod === 'ctrl') {
+        const next = !ctrlActive;
+        setCtrlActive(next);
+        const payload = JSON.stringify({ type: 'ctrl', active: next });
+        webViewRef.current?.injectJavaScript(
+          `window.dispatchEvent(new MessageEvent('message', { data: ${JSON.stringify(payload)} })); true;`
+        );
+      } else {
+        const next = !altActive;
+        setAltActive(next);
+        const payload = JSON.stringify({ type: 'alt', active: next });
+        webViewRef.current?.injectJavaScript(
+          `window.dispatchEvent(new MessageEvent('message', { data: ${JSON.stringify(payload)} })); true;`
+        );
+      }
+    },
+    [ctrlActive, altActive]
+  );
 
   const ptyHtml = useMemo(() => {
     if (!isUnlocked || !terminalToken || !serverUrl) return null;
@@ -791,6 +841,10 @@ export function TerminalModal({
                   keyboardDisplayRequiresUserAction={false}
                   scrollEnabled={false}
                   bounces={false}
+                  onMessage={(e) => {
+                    if (e.nativeEvent.data === 'ctrl_off') setCtrlActive(false);
+                    if (e.nativeEvent.data === 'alt_off') setAltActive(false);
+                  }}
                   style={styles.ptyWebView}
                 />
               ) : (
@@ -814,6 +868,40 @@ export function TerminalModal({
                 keyboardShouldPersistTaps="always"
                 contentContainerStyle={styles.quickKeyRow}
               >
+                <Pressable
+                  onPress={() => toggleModifier('ctrl')}
+                  style={({ pressed }) => [
+                    styles.quickKeyBtn,
+                    ctrlActive && styles.quickKeyBtnActive,
+                    pressed && { opacity: 0.7 },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.quickKeyText,
+                      ctrlActive && { color: '#14110F', fontWeight: '800' },
+                    ]}
+                  >
+                    Ctrl
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => toggleModifier('alt')}
+                  style={({ pressed }) => [
+                    styles.quickKeyBtn,
+                    altActive && styles.quickKeyBtnActive,
+                    pressed && { opacity: 0.7 },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.quickKeyText,
+                      altActive && { color: '#14110F', fontWeight: '800' },
+                    ]}
+                  >
+                    Alt
+                  </Text>
+                </Pressable>
                 {PTY_QUICK_KEYS.map((qk) => (
                   <Pressable
                     key={qk.label}
@@ -1127,6 +1215,10 @@ const styles = StyleSheet.create({
   quickKeyBtnClear: {
     backgroundColor: 'rgba(251, 73, 52, 0.12)',
     borderColor: 'rgba(251, 73, 52, 0.25)',
+  },
+  quickKeyBtnActive: {
+    backgroundColor: '#FE8019',
+    borderColor: '#FE8019',
   },
   quickKeyText: {
     color: '#ECECEE',
