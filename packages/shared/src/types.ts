@@ -208,14 +208,15 @@ export interface FeedResponse {
 }
 
 export interface DeviceSummary {
-  id: 'homelab' | 'pc-principal' | string;
+  id: 'homelab' | 'pc-principal' | 'ipad-air-m2' | string;
   name: string;
   subtitle: string;
   os: string;
   gpu: string;
-  role: 'server' | 'workstation';
+  role: 'server' | 'workstation' | 'tablet';
   status: 'online' | 'offline' | 'unknown';
   host: string | null;
+  tailscale_ip?: string | null;
   uptime_sec: number | null;
   cpu_load: number | null;
   ram_used_mib: number | null;
@@ -230,6 +231,12 @@ export interface DeviceSummary {
   moonlight_url: string | null;
   can_wol: boolean;
   can_terminal: boolean;
+  can_reboot?: boolean;
+  cpu_label?: string | null;
+  ram_label?: string | null;
+  disk_label?: string | null;
+  gpu_label?: string | null;
+  network_label?: string | null;
   checked_at: string;
 }
 

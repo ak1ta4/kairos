@@ -27,8 +27,69 @@ const TERMINAL_TTL_MS = 15 * 60 * 1000; // 15 minutes sliding idle TTL
 const MAX_OUTPUT_BYTES = 32 * 1024; // 32 KB
 
 const powerActionSchema = z.object({
-  action: z.enum(['wake', 'tintero_start', 'tintero_stop']),
+  action: z.enum(['wake', 'tintero_start', 'tintero_stop', 'reboot']),
 });
+
+interface TailscalePeerInfo {
+  online: boolean;
+  ip: string | null;
+  os: string | null;
+  lastSeen: string | null;
+}
+
+function readTailscalePeers(): Promise<Map<string, TailscalePeerInfo>> {
+  return new Promise((resolve) => {
+    execFile(
+      'tailscale',
+      ['status', '--json'],
+      { timeout: 1200, maxBuffer: 512 * 1024, encoding: 'utf8' },
+      (err, stdout) => {
+        const map = new Map<string, TailscalePeerInfo>();
+        if (err || !stdout) {
+          resolve(map);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(stdout) as {
+            Self?: { HostName?: string; TailscaleIPs?: string[]; OS?: string; Online?: boolean };
+            Peer?: Record<
+              string,
+              {
+                HostName?: string;
+                TailscaleIPs?: string[];
+                OS?: string;
+                Online?: boolean;
+                LastSeen?: string;
+              }
+            >;
+          };
+          if (parsed.Self?.HostName) {
+            map.set(parsed.Self.HostName.toLowerCase(), {
+              online: parsed.Self.Online !== false,
+              ip: parsed.Self.TailscaleIPs?.[0] ?? null,
+              os: parsed.Self.OS ?? null,
+              lastSeen: null,
+            });
+          }
+          if (parsed.Peer) {
+            for (const peer of Object.values(parsed.Peer)) {
+              if (!peer?.HostName) continue;
+              map.set(peer.HostName.toLowerCase(), {
+                online: Boolean(peer.Online),
+                ip: peer.TailscaleIPs?.[0] ?? null,
+                os: peer.OS ?? null,
+                lastSeen: peer.LastSeen ?? null,
+              });
+            }
+          }
+        } catch {
+          // ignore malformed output
+        }
+        resolve(map);
+      }
+    );
+  });
+}
 
 const terminalUnlockSchema = z.object({
   totp_code: z.string().trim().length(6).optional(),
@@ -196,51 +257,93 @@ export function createDevicesRoutes(
       : [];
     const rootDisk = discosArr.find((d) => d.punto === '/') ?? discosArr[0];
     const loadArr = Array.isArray(hostObj.load_avg) ? hostObj.load_avg : [];
+    const tsPeers = await readTailscalePeers();
+    const homelabTs = tsPeers.get('homelab');
+    const archTs = tsPeers.get('archlinux') ?? tsPeers.get('akita-pc');
+    const ipadTs = tsPeers.get('ipad148') ?? tsPeers.get('ipad-air-m2');
+
+    const homelabRamUsed = asNumber(memObj.ram_usada_mib);
+    const homelabRamTotal = asNumber(memObj.ram_total_mib);
+    const homelabDiskUsed = asNumber(rootDisk?.usado_gb);
+    const homelabDiskTotal = asNumber(rootDisk?.total_gb);
+    const homelabGpuTemp = asNumber(gpuObj.temp_c);
+    const homelabDockerRun = asNumber(dockerObj.running);
+    const homelabDockerTot = asNumber(dockerObj.total);
 
     const homelabDevice: DeviceSummary = {
       id: 'homelab',
       name: 'Homelab',
-      subtitle: 'Debian · RTX 3050',
+      subtitle: 'HP Victus · Debian · RTX 3050',
       os: 'Debian GNU/Linux',
-      gpu: 'NVIDIA RTX 3050',
+      gpu: 'NVIDIA RTX 3050 (4 GB)',
       role: 'server',
       status: 'online',
-      host: process.env.HOMELAB_HOST || '127.0.0.1',
-      uptime_sec: asNumber(hostObj.uptime_sec),
+      host: process.env.HOMELAB_HOST || '192.168.1.46',
+      tailscale_ip: homelabTs?.ip ?? '100.114.132.124',
+      uptime_sec: asNumber(hostObj.uptime_sec ?? hostObj.uptime_segundos),
       cpu_load: asNumber(loadArr[0]),
-      ram_used_mib: asNumber(memObj.ram_usada_mib),
-      ram_total_mib: asNumber(memObj.ram_total_mib),
+      ram_used_mib: homelabRamUsed,
+      ram_total_mib: homelabRamTotal,
       disk_pct: asNumber(rootDisk?.pct),
-      gpu_temp_c: asNumber(gpuObj.temp_c),
+      gpu_temp_c: homelabGpuTemp,
       gpu_util_pct: asNumber(gpuObj.uso_pct),
-      docker_running: asNumber(dockerObj.running),
-      docker_total: asNumber(dockerObj.total),
+      docker_running: homelabDockerRun,
+      docker_total: homelabDockerTot,
       tintero_running: null,
       tintero_models: [],
       moonlight_url: null,
       can_wol: false,
       can_terminal: true,
+      can_reboot: true,
+      cpu_label:
+        loadArr.length > 0
+          ? `Load ${loadArr.slice(0, 3).map((n) => Number(n).toFixed(2)).join(' · ')}`
+          : 'Debian 24/7',
+      ram_label:
+        homelabRamUsed != null && homelabRamTotal != null
+          ? `${(homelabRamUsed / 1024).toFixed(1)} / ${(homelabRamTotal / 1024).toFixed(1)} GB`
+          : null,
+      disk_label:
+        homelabDiskUsed != null && homelabDiskTotal != null
+          ? `${homelabDiskUsed.toFixed(0)} / ${homelabDiskTotal.toFixed(0)} GB (${asNumber(rootDisk?.pct)?.toFixed(0) ?? '0'}%)`
+          : asNumber(rootDisk?.pct) != null
+            ? `${asNumber(rootDisk?.pct)?.toFixed(1)}% usado`
+            : null,
+      gpu_label: `RTX 3050 Laptop 4 GB${homelabGpuTemp != null ? ` · ${homelabGpuTemp}°C` : ''}`,
+      network_label: `LAN 192.168.1.46 · TS ${homelabTs?.ip ?? '100.114.132.124'}${
+        homelabDockerRun != null && homelabDockerTot != null
+          ? ` · Docker ${homelabDockerRun}/${homelabDockerTot}`
+          : ''
+      }`,
       checked_at: nowIso,
     };
 
-    // 2. PC Principal status + Tintero + Moonlight
+    // 2. PC Principal status + Tintero + Moonlight + Full Specs
     let pcStatus: 'online' | 'offline' | 'unknown' = 'unknown';
     if (pcHost) {
       const online = await checkTcp(pcHost, pcPort, 500);
-      pcStatus = online ? 'online' : 'offline';
+      pcStatus = online ? 'online' : archTs?.online ? 'online' : 'offline';
+    } else if (archTs) {
+      pcStatus = archTs.online ? 'online' : 'offline';
     }
     const tintero = await checkTinteroStatus(config);
     const moonlightUrl = process.env.PC_MOONLIGHT_URL || (pcHost ? `moonlight://${pcHost}` : 'moonlight://');
+    const pcCpuSpec = (process.env.PC_CPU_SPEC || 'Arch Linux · Dual-boot W11').trim();
+    const pcRamSpec = (process.env.PC_RAM_SPEC || '32 GB DDR5').trim();
+    const pcDiskSpec = (process.env.PC_DISK_SPEC || 'NVMe · Syncthing activo').trim();
+    const pcGpuSpec = (process.env.PC_GPU_SPEC || 'NVIDIA RTX 4070 (12 GB)').trim();
+    const pcTsIp = archTs?.ip ?? '100.79.156.27';
 
     const pcDevice: DeviceSummary = {
       id: 'pc-principal',
       name: 'PC Principal',
-      subtitle: 'Arch · RTX 4070',
+      subtitle: 'Fractal North · Arch · RTX 4070',
       os: 'Arch Linux',
-      gpu: 'NVIDIA RTX 4070',
+      gpu: pcGpuSpec,
       role: 'workstation',
       status: pcStatus,
-      host: pcHost || null,
+      host: pcHost || pcTsIp,
+      tailscale_ip: pcTsIp,
       uptime_sec: null,
       cpu_load: null,
       ram_used_mib: null,
@@ -255,10 +358,54 @@ export function createDevicesRoutes(
       moonlight_url: moonlightUrl,
       can_wol: Boolean(mac),
       can_terminal: Boolean((process.env.PC_SSH_HOST || '').trim()),
+      can_reboot: false,
+      cpu_label: pcStatus === 'online' ? `${pcCpuSpec} · Activo` : `${pcCpuSpec} · En suspensión`,
+      ram_label: pcRamSpec,
+      disk_label: pcDiskSpec,
+      gpu_label: tintero.running
+        ? `${pcGpuSpec.replace(/^NVIDIA\s+/i, '')} · Tintero :8085 (${tintero.models[0] ?? 'activo'})`
+        : `${pcGpuSpec.replace(/^NVIDIA\s+/i, '')} · Tintero en espera`,
+      network_label: `${pcHost ? `LAN ${pcHost} · ` : ''}TS ${pcTsIp}`,
       checked_at: nowIso,
     };
 
-    return c.json({ devices: [homelabDevice, pcDevice] });
+    // 3. iPad Air 11" M2 (Tailscale peer ipad148)
+    const ipadIp = ipadTs?.ip ?? '100.68.127.102';
+    const ipadOnline = Boolean(ipadTs?.online);
+    const ipadDevice: DeviceSummary = {
+      id: 'ipad-air-m2',
+      name: 'iPad Air 11" M2',
+      subtitle: 'Apple M2 · iPadOS · Tailscale',
+      os: 'iPadOS',
+      gpu: 'Apple M2 (9-core GPU)',
+      role: 'tablet',
+      status: ipadOnline ? 'online' : 'offline',
+      host: ipadIp,
+      tailscale_ip: ipadIp,
+      uptime_sec: null,
+      cpu_load: null,
+      ram_used_mib: null,
+      ram_total_mib: null,
+      disk_pct: null,
+      gpu_temp_c: null,
+      gpu_util_pct: null,
+      docker_running: null,
+      docker_total: null,
+      tintero_running: null,
+      tintero_models: [],
+      moonlight_url: null,
+      can_wol: false,
+      can_terminal: false,
+      can_reboot: false,
+      cpu_label: 'Apple M2 · CPU 8 núcleos',
+      ram_label: '8 GB memoria unificada',
+      disk_label: 'Pantalla 11" Liquid Retina',
+      gpu_label: 'Apple M2 · GPU 9 núcleos',
+      network_label: `Tailscale · ${ipadIp}`,
+      checked_at: nowIso,
+    };
+
+    return c.json({ devices: [homelabDevice, pcDevice, ipadDevice] });
   });
 
   app.post('/:id/power', async (c) => {
@@ -270,12 +417,34 @@ export function createDevicesRoutes(
       return c.json({ error: 'Invalid power action', details: parsed.error.flatten() }, 400);
     }
 
+    const { action } = parsed.data;
+    const now = new Date().toISOString();
+
+    if (action === 'reboot') {
+      if (deviceId !== 'homelab') {
+        return c.json({ error: `Reboot is only supported on 'homelab'` }, 400);
+      }
+      db.prepare(
+        `INSERT INTO control_audit (user_id, action, target, result, created_at)
+         VALUES (?, 'device:reboot', ?, 'scheduled', ?)`
+      ).run(auth.user.id, deviceId, now);
+
+      if (process.env.NODE_ENV !== 'test') {
+        setTimeout(() => {
+          execFile('sudo', ['-n', 'systemctl', 'reboot'], { timeout: 5000 }, () => {});
+        }, 800);
+      }
+      return c.json({
+        ok: true,
+        action: 'reboot',
+        device_id: deviceId,
+        message: 'Reinicio del Homelab programado. Volverá en ~45 segundos.',
+      });
+    }
+
     if (deviceId !== 'pc-principal') {
       return c.json({ error: `Power actions are not supported for device '${deviceId}'` }, 400);
     }
-
-    const { action } = parsed.data;
-    const now = new Date().toISOString();
 
     if (action === 'wake') {
       const mac = config.wolMac ?? process.env.WOL_MAC ?? process.env.WOL_TARGET_MAC ?? '';

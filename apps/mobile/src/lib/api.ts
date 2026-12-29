@@ -508,10 +508,12 @@ export const api = {
     return rawList.map((raw): DeviceSummary => {
       const id = String(raw.id ?? '');
       const role = typeof raw.role === 'string' ? raw.role : undefined;
-      const kind: 'server' | 'desktop' | 'other' =
+      const kind: 'server' | 'desktop' | 'tablet' | 'other' =
         raw.kind === 'server' || role === 'server' || id === 'homelab'
           ? 'server'
-          : 'desktop';
+          : raw.kind === 'tablet' || role === 'tablet' || id === 'ipad-air-m2'
+            ? 'tablet'
+            : 'desktop';
       const online =
         typeof raw.online === 'boolean'
           ? raw.online
@@ -557,32 +559,54 @@ export const api = {
             : typeof raw.can_wol === 'boolean'
               ? raw.can_wol || kind === 'desktop'
               : kind === 'desktop',
+        can_terminal:
+          typeof raw.can_terminal === 'boolean'
+            ? raw.can_terminal
+            : kind !== 'tablet',
+        can_reboot:
+          typeof raw.can_reboot === 'boolean'
+            ? raw.can_reboot
+            : kind === 'server',
         moonlight_url: typeof raw.moonlight_url === 'string' ? raw.moonlight_url : null,
         metrics: {
           ...existingMetrics,
+          cpu_label:
+            existingMetrics?.cpu_label ??
+            (typeof raw.cpu_label === 'string' ? raw.cpu_label : undefined),
           load_avg: existingMetrics?.load_avg ?? (cpuLoad != null ? [cpuLoad] : undefined),
           ram_used_mib: existingMetrics?.ram_used_mib ?? ramUsed,
           ram_total_mib: existingMetrics?.ram_total_mib ?? ramTotal,
           ram_pct: existingMetrics?.ram_pct ?? ramPct,
+          ram_label:
+            existingMetrics?.ram_label ??
+            (typeof raw.ram_label === 'string' ? raw.ram_label : undefined),
           disk_label:
             existingMetrics?.disk_label ??
-            (diskPct != null ? `${diskPct.toFixed(1)}% usado` : undefined),
+            (typeof raw.disk_label === 'string'
+              ? raw.disk_label
+              : diskPct != null
+                ? `${diskPct.toFixed(1)}% usado`
+                : undefined),
           gpu_model: existingMetrics?.gpu_model ?? gpuModel,
           gpu_temp_c: existingMetrics?.gpu_temp_c ?? gpuTemp,
           gpu_label:
             existingMetrics?.gpu_label ??
-            (gpuModel
-              ? `${gpuModel.replace(/^NVIDIA\s+(GeForce\s+)?/i, '')}${
-                  gpuTemp != null ? ` · ${gpuTemp}°C` : ''
-                }${gpuUtil != null ? ` · ${gpuUtil}%` : ''}`
-              : undefined),
+            (typeof raw.gpu_label === 'string'
+              ? raw.gpu_label
+              : gpuModel
+                ? `${gpuModel.replace(/^NVIDIA\s+(GeForce\s+)?/i, '')}${
+                    gpuTemp != null ? ` · ${gpuTemp}°C` : ''
+                  }${gpuUtil != null ? ` · ${gpuUtil}%` : ''}`
+                : undefined),
           network_label:
             existingMetrics?.network_label ??
-            (dockerRun != null && dockerTot != null
-              ? `Docker ${dockerRun}/${dockerTot} · Tailscale`
-              : typeof raw.host === 'string' && raw.host
-                ? raw.host
-                : 'Tailscale / LAN'),
+            (typeof raw.network_label === 'string'
+              ? raw.network_label
+              : dockerRun != null && dockerTot != null
+                ? `Docker ${dockerRun}/${dockerTot} · Tailscale`
+                : typeof raw.host === 'string' && raw.host
+                  ? raw.host
+                  : 'Tailscale / LAN'),
         },
         tintero:
           existingTintero ??
@@ -693,7 +717,7 @@ export const api = {
   async listFiles(
     root: string,
     path = '',
-    sort: 'name' | 'date' | 'size' = 'name'
+    sort: 'name' | 'date' | 'size' = 'date'
   ): Promise<FileListResponse> {
     const qs = `root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}&sort=${encodeURIComponent(sort)}`;
     return request<FileListResponse>(`/api/files/list?${qs}`);

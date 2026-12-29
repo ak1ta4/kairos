@@ -375,12 +375,13 @@ export interface DeviceSummary {
   name: string;
   subtitle?: string;
   os?: string;
-  kind?: 'server' | 'desktop' | 'laptop' | 'other';
+  kind?: 'server' | 'desktop' | 'laptop' | 'tablet' | 'other';
   host?: string;
   online: boolean;
   state: 'online' | 'asleep' | 'offline' | 'unknown';
   can_wake?: boolean;
   can_terminal?: boolean;
+  can_reboot?: boolean;
   moonlight_url?: string | null;
   tintero?: {
     running?: boolean;

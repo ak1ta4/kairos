@@ -1139,10 +1139,11 @@ describe('Kairos API', () => {
       const devicesRes = await jsonRequest(app, '/api/devices', { token: adminToken });
       assert.equal(devicesRes.res.status, 200);
       const devices = (devicesRes.data as { devices: Array<{ id: string; status: string }> }).devices;
-      assert.equal(devices.length, 2);
+      assert.equal(devices.length, 3);
       assert.equal(devices[0].id, 'homelab');
       assert.equal(devices[1].id, 'pc-principal');
       assert.equal(devices[1].status, 'online');
+      assert.equal(devices[2].id, 'ipad-air-m2');
 
       // 5. Terminal unlock (password mode when TOTP not enabled) + exec
       const unlockPw = await jsonRequest(app, '/api/devices/terminal/unlock', {

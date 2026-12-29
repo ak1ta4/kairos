@@ -22,7 +22,9 @@
         {
           "color": "#6366F1"
         }
-      ]
+      ],
+      "expo-sharing",
+      "expo-video"
     ]
   }
 }

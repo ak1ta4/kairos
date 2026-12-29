@@ -25,6 +25,25 @@ function clampPct(val: number): number {
   return Math.max(0, Math.min(100, val));
 }
 
+export function getApertureRingColors(
+  cpuPct: number,
+  ramPct: number,
+  tempPct: number,
+  isDark: boolean
+): { cpu: string; ram: string; temp: string } {
+  const green = isDark ? '#34C759' : '#248A3D';
+  const blue = isDark ? '#38BDF8' : '#0284C7';
+  const mint = isDark ? '#30D158' : '#16A34A';
+  const amber = isDark ? '#FBBF24' : '#D97706';
+  const red = isDark ? '#FF453A' : '#DC2626';
+
+  return {
+    cpu: cpuPct >= 88 ? red : cpuPct >= 70 ? amber : green,
+    ram: ramPct >= 90 ? red : ramPct >= 78 ? amber : blue,
+    temp: tempPct >= 84 ? red : tempPct >= 68 ? amber : mint,
+  };
+}
+
 interface AnimatedRingProps {
   cx: number;
   cy: number;
@@ -103,6 +122,7 @@ export function ApertureRings({
   const cy = size / 2;
 
   const trackColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.07)';
+  const ringColors = getApertureRingColors(cpuPct, ramPct, tempPct, isDark);
 
   // Gentle breathing pulse on live status dot
   const dotScale = useSharedValue(1);
@@ -155,33 +175,33 @@ export function ApertureRings({
           </RadialGradient>
         </Defs>
 
-        {/* Outer: CPU (Gruvbox Orange #FE8019) */}
+        {/* Outer: CPU (Intuitive Green -> Amber -> Red) */}
         <AnimatedRing
           cx={cx}
           cy={cy}
           r={58}
           pct={cpuPct}
-          color={theme.accent}
+          color={ringColors.cpu}
           trackColor={trackColor}
         />
 
-        {/* Middle: RAM (Gruvbox Yellow #FABD2F) */}
+        {/* Middle: RAM (Intuitive Cyan-Blue -> Amber -> Red) */}
         <AnimatedRing
           cx={cx}
           cy={cy}
           r={48}
           pct={ramPct}
-          color={theme.gruvYellow}
+          color={ringColors.ram}
           trackColor={trackColor}
         />
 
-        {/* Inner: Temp (Gruvbox Red #FB4934) */}
+        {/* Inner: Temp (Intuitive Emerald -> Amber -> Red) */}
         <AnimatedRing
           cx={cx}
           cy={cy}
           r={38}
           pct={tempPct}
-          color={theme.gruvRed}
+          color={ringColors.temp}
           trackColor={trackColor}
         />
 
@@ -190,7 +210,7 @@ export function ApertureRings({
           cy={cy}
           r={27}
           fill="url(#coreSphere)"
-          stroke={isDark ? 'rgba(254,128,25,0.22)' : 'rgba(0,0,0,0.14)'}
+          stroke={isDark ? 'rgba(52,199,89,0.28)' : 'rgba(0,0,0,0.14)'}
           strokeWidth={1}
         />
       </Svg>

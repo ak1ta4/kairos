@@ -436,7 +436,7 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
       }
     }
 
-    const sort = c.req.query('sort') ?? 'name';
+    const sort = c.req.query('sort') ?? 'date';
     entries.sort((a, b) => {
       if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
       if (sort === 'date') {
@@ -523,6 +523,11 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
     };
 
     walk(resolved.absPath, '', 0);
+
+    hits.sort((a, b) => {
+      if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
+      return b.mtime.localeCompare(a.mtime) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    });
 
     return c.json({ root: root.id, query, entries: hits });
   });

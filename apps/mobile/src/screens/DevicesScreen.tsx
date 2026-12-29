@@ -14,6 +14,13 @@ import {
 
 const FRACTAL_NORTH_IMG = require('../../assets/devices/fractal-north.jpg');
 const HP_VICTUS_IMG = require('../../assets/devices/hp-victus.jpg');
+const IPAD_AIR_IMG = require('../../assets/devices/ipad-air-m2.jpg');
+
+function getDeviceImage(device: DeviceSummary) {
+  if (device.kind === 'server' || device.id === 'homelab') return HP_VICTUS_IMG;
+  if (device.kind === 'tablet' || device.id === 'ipad-air-m2') return IPAD_AIR_IMG;
+  return FRACTAL_NORTH_IMG;
+}
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
@@ -254,6 +261,40 @@ export function DevicesScreen({
     [loadDevices, showFeedback]
   );
 
+  const handleReboot = useCallback(
+    (device: DeviceSummary) => {
+      if (busyAction) return;
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+      Alert.alert(
+        `Reiniciar ${device.name}`,
+        '¿Seguro que quieres reiniciar el servidor ahora? Kairos y los servicios tardarán unos 45 segundos en volver.',
+        [
+          { text: 'Cancelar', style: 'cancel' },
+          {
+            text: 'Reiniciar',
+            style: 'destructive',
+            onPress: async () => {
+              setBusyAction(`reboot:${device.id}`);
+              try {
+                const res = await api.devicePower(device.id, 'reboot');
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                showFeedback(res.message || 'Reinicio programado en Homelab.');
+              } catch (err) {
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+                showFeedback(
+                  err instanceof Error ? err.message : 'No se pudo reiniciar el servidor.'
+                );
+              } finally {
+                setBusyAction(null);
+              }
+            },
+          },
+        ]
+      );
+    },
+    [busyAction, showFeedback]
+  );
+
   const openTerminalFor = useCallback((device: DeviceSummary) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setSelectedId(null);
@@ -272,6 +313,9 @@ export function DevicesScreen({
 
   const renderDeviceSummaryLine = (d: DeviceSummary): string => {
     const m = d.metrics;
+    if (d.kind === 'tablet' || d.id === 'ipad-air-m2') {
+      return `Apple M2 · 11" · ${d.host || 'Tailscale'}`;
+    }
     if (d.kind === 'server' || d.id === 'homelab') {
       const parts: string[] = [];
       if (m?.load_avg && m.load_avg.length > 0) {
@@ -352,6 +396,7 @@ export function DevicesScreen({
           <View style={styles.cardsList}>
             {devices.map((device, index) => {
               const isServer = device.kind === 'server' || device.id === 'homelab';
+              const isTablet = device.kind === 'tablet' || device.id === 'ipad-air-m2';
               const isWaking = busyAction === `wake:${device.id}`;
               return (
                 <Animated.View
@@ -379,7 +424,7 @@ export function DevicesScreen({
                           ]}
                         >
                           <Image
-                            source={isServer ? HP_VICTUS_IMG : FRACTAL_NORTH_IMG}
+                            source={getDeviceImage(device)}
                             style={styles.devicePhoto}
                             resizeMode="cover"
                           />
@@ -416,10 +461,10 @@ export function DevicesScreen({
                               numberOfLines={1}
                             >
                               {device.online
-                                ? isServer
-                                  ? `On · ${device.os || 'Debian'}`
-                                  : `On · ${device.os || 'Arch'}`
-                                : 'Dormido'}
+                                ? `On · ${device.os || (isServer ? 'Debian' : isTablet ? 'iPadOS' : 'Arch')}`
+                                : isTablet
+                                  ? 'En reposo · Tailscale'
+                                  : 'Dormido'}
                             </Text>
                           </View>
                           <Text
@@ -429,7 +474,7 @@ export function DevicesScreen({
                             ]}
                             numberOfLines={1}
                           >
-                            {isServer
+                            {isServer || isTablet
                               ? renderDeviceSummaryLine(device)
                               : device.online
                                 ? renderDeviceSummaryLine(device)
@@ -437,7 +482,7 @@ export function DevicesScreen({
                           </Text>
                         </View>
 
-                        {!device.online && device.can_wake !== false ? (
+                        {!device.online && !isTablet && device.can_wake !== false ? (
                           <Pressable
                             onPress={(e) => {
                               e.stopPropagation();
@@ -488,94 +533,6 @@ export function DevicesScreen({
             })}
           </View>
         )}
-
-        {/* Quick Actions Strip (eliminates dead space cleanly) */}
-        {devices.length > 0 && (
-          <Animated.View entering={FadeInDown.delay(140).duration(280)} style={styles.quickStrip}>
-            <Text style={[styles.stripTitle, { color: theme.textTertiary }]}>
-              ACCIONES DIRECTAS · TAILSCALE
-            </Text>
-            <View style={styles.quickStripRow}>
-              <Pressable
-                onPress={() => {
-                  const homelab = devices.find((d) => d.kind === 'server' || d.id === 'homelab') ?? devices[0];
-                  if (homelab) openTerminalFor(homelab);
-                }}
-                style={({ pressed }) => [
-                  styles.quickTile,
-                  {
-                    backgroundColor: theme.glassFill,
-                    borderColor: theme.glassBorder,
-                    opacity: pressed ? 0.78 : 1,
-                    transform: [{ scale: pressed ? 0.97 : 1 }],
-                  },
-                ]}
-              >
-                <View style={[styles.quickTileIcon, { backgroundColor: theme.accentSoft }]}>
-                  <Ionicons name="terminal-outline" size={18} color={theme.accent} />
-                </View>
-                <Text style={[styles.quickTileLabel, { color: theme.text }]} numberOfLines={1}>
-                  Terminal 2FA
-                </Text>
-                <Text style={[styles.quickTileSub, { color: theme.textTertiary }]} numberOfLines={1}>
-                  Homelab · Termius
-                </Text>
-              </Pressable>
-
-                <Pressable
-                  onPress={() => {
-                    const homelab = devices.find((d) => d.kind === 'server' || d.id === 'homelab') ?? devices[0];
-                    if (homelab) openFilesFor(homelab);
-                  }}
-                style={({ pressed }) => [
-                  styles.quickTile,
-                  {
-                    backgroundColor: theme.glassFill,
-                    borderColor: theme.glassBorder,
-                    opacity: pressed ? 0.78 : 1,
-                    transform: [{ scale: pressed ? 0.97 : 1 }],
-                  },
-                ]}
-              >
-                <View style={[styles.quickTileIcon, { backgroundColor: theme.accentSoft }]}>
-                  <Ionicons name="folder-outline" size={18} color={theme.accent} />
-                </View>
-                <Text style={[styles.quickTileLabel, { color: theme.text }]} numberOfLines={1}>
-                  Archivos
-                </Text>
-                <Text style={[styles.quickTileSub, { color: theme.textTertiary }]} numberOfLines={1}>
-                  PC & Homelab
-                </Text>
-              </Pressable>
-
-                <Pressable
-                  onPress={() => {
-                    const pc = devices.find((d) => d.kind === 'desktop' || d.id === 'pc-principal' || d.id === 'pc');
-                    if (pc) handleOpenScreen(pc);
-                  }}
-                style={({ pressed }) => [
-                  styles.quickTile,
-                  {
-                    backgroundColor: theme.glassFill,
-                    borderColor: theme.glassBorder,
-                    opacity: pressed ? 0.78 : 1,
-                    transform: [{ scale: pressed ? 0.97 : 1 }],
-                  },
-                ]}
-              >
-                <View style={[styles.quickTileIcon, { backgroundColor: theme.glassFillSubtle }]}>
-                  <Ionicons name="tv-outline" size={18} color={theme.text} />
-                </View>
-                <Text style={[styles.quickTileLabel, { color: theme.text }]} numberOfLines={1}>
-                  Moonlight
-                </Text>
-                <Text style={[styles.quickTileSub, { color: theme.textTertiary }]} numberOfLines={1}>
-                  Escritorio remoto
-                </Text>
-              </Pressable>
-            </View>
-          </Animated.View>
-        )}
       </ScrollView>
 
       {/* Plugged In Device Detail Sheet */}
@@ -619,42 +576,80 @@ export function DevicesScreen({
                 ]}
               >
                 <Image
-                  source={
-                    selectedDevice.kind === 'server' || selectedDevice.id === 'homelab'
-                      ? HP_VICTUS_IMG
-                      : FRACTAL_NORTH_IMG
-                  }
+                  source={getDeviceImage(selectedDevice)}
                   style={styles.sheetHeroPhoto}
                   resizeMode="cover"
                 />
               </View>
             </View>
 
-            {/* 4 Circular Quick Action Buttons */}
-            <View style={styles.quickActionsRow}>
-              <QuickCircleAction
-                icon="terminal-outline"
-                label="Terminal"
-                accent
-                onPress={() => openTerminalFor(selectedDevice)}
-              />
-              <QuickCircleAction
-                icon="folder-outline"
-                label="Archivos"
-                onPress={() => openFilesFor(selectedDevice)}
-              />
-              <QuickCircleAction
-                icon="tv-outline"
-                label="Pantalla"
-                onPress={() => handleOpenScreen(selectedDevice)}
-              />
-              <QuickCircleAction
-                icon="hardware-chip-outline"
-                label="IA / GPU"
-                busy={busyAction === `tintero:${selectedDevice.id}`}
-                onPress={() => handleAiGpuAction(selectedDevice)}
-              />
-            </View>
+            {/* Circular Quick Action Buttons (contextual per device) */}
+            {selectedDevice.kind === 'tablet' || selectedDevice.id === 'ipad-air-m2' ? (
+              <View style={styles.quickActionsRow}>
+                <QuickCircleAction
+                  icon="folder-outline"
+                  label="Archivos"
+                  accent
+                  onPress={() => openFilesFor({ ...selectedDevice, id: 'pc-principal', name: 'PC & Syncthing' })}
+                />
+                <QuickCircleAction
+                  icon="refresh-outline"
+                  label="Actualizar"
+                  onPress={() => loadDevices(true)}
+                />
+              </View>
+            ) : selectedDevice.kind === 'server' || selectedDevice.id === 'homelab' ? (
+              <View style={styles.quickActionsRow}>
+                <QuickCircleAction
+                  icon="terminal-outline"
+                  label="Terminal"
+                  accent
+                  onPress={() => openTerminalFor(selectedDevice)}
+                />
+                <QuickCircleAction
+                  icon="folder-outline"
+                  label="Archivos"
+                  onPress={() => openFilesFor(selectedDevice)}
+                />
+                <QuickCircleAction
+                  icon="hardware-chip-outline"
+                  label="GPU"
+                  onPress={() => handleAiGpuAction(selectedDevice)}
+                />
+                <QuickCircleAction
+                  icon="power-outline"
+                  label="Reiniciar"
+                  danger
+                  busy={busyAction === `reboot:${selectedDevice.id}`}
+                  onPress={() => handleReboot(selectedDevice)}
+                />
+              </View>
+            ) : (
+              <View style={styles.quickActionsRow}>
+                <QuickCircleAction
+                  icon="terminal-outline"
+                  label="Terminal"
+                  accent
+                  onPress={() => openTerminalFor(selectedDevice)}
+                />
+                <QuickCircleAction
+                  icon="folder-outline"
+                  label="Archivos"
+                  onPress={() => openFilesFor(selectedDevice)}
+                />
+                <QuickCircleAction
+                  icon="tv-outline"
+                  label="Pantalla"
+                  onPress={() => handleOpenScreen(selectedDevice)}
+                />
+                <QuickCircleAction
+                  icon="hardware-chip-outline"
+                  label="IA / GPU"
+                  busy={busyAction === `tintero:${selectedDevice.id}`}
+                  onPress={() => handleAiGpuAction(selectedDevice)}
+                />
+              </View>
+            )}
 
             {/* Clean Hairline Metric Rows */}
             <View
@@ -769,15 +764,32 @@ function QuickCircleAction({
   label,
   onPress,
   accent = false,
+  danger = false,
   busy = false,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   onPress: () => void;
   accent?: boolean;
+  danger?: boolean;
   busy?: boolean;
 }) {
   const { theme } = useTheme();
+  const circleBg = danger
+    ? theme.dangerSoft
+    : accent
+      ? theme.accent
+      : theme.glassFillStrong;
+  const circleBorder = danger
+    ? theme.danger
+    : accent
+      ? theme.accent
+      : theme.glassBorder;
+  const iconColor = danger
+    ? theme.danger
+    : accent
+      ? theme.accentText
+      : theme.text;
   return (
     <Pressable
       onPress={onPress}
@@ -791,26 +803,22 @@ function QuickCircleAction({
         style={[
           styles.quickCircle,
           {
-            backgroundColor: accent ? theme.accent : theme.glassFillStrong,
-            borderColor: accent ? theme.accent : theme.glassBorder,
+            backgroundColor: circleBg,
+            borderColor: circleBorder,
           },
         ]}
       >
         {busy ? (
-          <ActivityIndicator
-            size="small"
-            color={accent ? theme.accentText : theme.text}
-          />
+          <ActivityIndicator size="small" color={iconColor} />
         ) : (
-          <Ionicons
-            name={icon}
-            size={22}
-            color={accent ? theme.accentText : theme.text}
-          />
+          <Ionicons name={icon} size={22} color={iconColor} />
         )}
       </View>
       <Text
-        style={[styles.quickActionLabel, { color: theme.textSecondary }]}
+        style={[
+          styles.quickActionLabel,
+          { color: danger ? theme.danger : theme.textSecondary },
+        ]}
         numberOfLines={1}
       >
         {label}

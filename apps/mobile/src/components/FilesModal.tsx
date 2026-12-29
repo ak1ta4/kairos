@@ -19,7 +19,10 @@ import {
   View,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
+import * as Sharing from 'expo-sharing';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
 import { api, getStoredServerUrl } from '../lib/api';
 import { useTheme } from '../theme';
@@ -136,6 +139,37 @@ function getKindMeta(
   }
 }
 
+function VideoPreviewPlayer({
+  uri,
+  headers,
+}: {
+  uri: string;
+  headers: Record<string, string>;
+}) {
+  const player = useVideoPlayer(
+    {
+      uri,
+      headers,
+    },
+    (p) => {
+      p.loop = false;
+      p.play();
+    }
+  );
+
+  return (
+    <View style={styles.videoPreviewWrap}>
+      <VideoView
+        player={player}
+        style={styles.videoPreview}
+        nativeControls
+        allowsPictureInPicture
+        contentFit="contain"
+      />
+    </View>
+  );
+}
+
 export function FilesModal({
   visible,
   deviceId,
@@ -154,7 +188,8 @@ export function FilesModal({
   const [error, setError] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
-  const [sortMode, setSortMode] = useState<SortMode>('name');
+  const [sortMode, setSortMode] = useState<SortMode>('date');
+  const [savingLocal, setSavingLocal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<FileEntry[] | null>(null);
   const [searching, setSearching] = useState(false);
@@ -461,6 +496,47 @@ export function FilesModal({
       setPromptBusy(false);
     }
   }, [activeRootId, currentPath, loadDirectory, promptMode, promptTarget, promptValue, sortMode]);
+
+  const handleSaveToDevice = useCallback(
+    async (entry: FileEntry) => {
+      if (!activeRootId || savingLocal) return;
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      setSavingLocal(true);
+      try {
+        const rawUrl = buildRawUrl(activeRootId, entry.path, true);
+        if (!rawUrl) {
+          throw new Error('Servidor no disponible');
+        }
+        const safeName = entry.name.replace(/[/\\?%*:|"<>]/g, '_');
+        const destUri = `${FileSystem.cacheDirectory ?? ''}${Date.now()}-${safeName}`;
+        const result = await FileSystem.downloadAsync(rawUrl, destUri, {
+          headers: authHeaders,
+        });
+        if (result.status < 200 || result.status >= 300) {
+          throw new Error(`Error descargando archivo (HTTP ${result.status})`);
+        }
+        const canShare = await Sharing.isAvailableAsync();
+        if (canShare) {
+          await Sharing.shareAsync(result.uri, {
+            mimeType: entry.mime || undefined,
+            dialogTitle: `Guardar ${entry.name}`,
+          });
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        } else {
+          Alert.alert('Descargado', `Archivo guardado temporalmente en ${result.uri}`);
+        }
+      } catch (err) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+        Alert.alert(
+          'No se pudo guardar',
+          err instanceof Error ? err.message : 'Error descargando el archivo al móvil.'
+        );
+      } finally {
+        setSavingLocal(false);
+      }
+    },
+    [activeRootId, authHeaders, buildRawUrl, savingLocal]
+  );
 
   const handleOpenExternal = useCallback(
     async (entry: FileEntry, download = false) => {
@@ -1073,20 +1149,29 @@ export function FilesModal({
 
                 <View style={styles.headerActions}>
                   <Pressable
-                    onPress={() => handleOpenExternal(previewEntry, true)}
+                    onPress={() => handleSaveToDevice(previewEntry)}
+                    disabled={savingLocal}
                     style={[
-                      styles.iconCircleBtn,
+                      styles.saveLocalPill,
                       {
                         backgroundColor: theme.accentSoft,
                         borderColor: theme.accentBorder,
+                        opacity: savingLocal ? 0.65 : 1,
                       },
                     ]}
                   >
-                    <Ionicons
-                      name="download-outline"
-                      size={18}
-                      color={theme.accent}
-                    />
+                    {savingLocal ? (
+                      <ActivityIndicator size="small" color={theme.accent} />
+                    ) : (
+                      <Ionicons
+                        name="download-outline"
+                        size={16}
+                        color={theme.accent}
+                      />
+                    )}
+                    <Text style={[styles.saveLocalText, { color: theme.accent }]}>
+                      {savingLocal ? 'Guardando…' : 'Guardar'}
+                    </Text>
                   </Pressable>
                   <Pressable
                     onPress={() => setPreviewEntry(null)}
@@ -1105,14 +1190,38 @@ export function FilesModal({
 
               {previewEntry.kind === 'image' && activeRootId ? (
                 <View style={styles.imagePreviewWrap}>
-                  <Image
-                    source={{
-                      uri: buildRawUrl(activeRootId, previewEntry.path),
-                      headers: authHeaders,
-                    }}
-                    style={styles.imagePreview}
-                    resizeMode="contain"
+                  <ScrollView
+                    style={styles.zoomScroll}
+                    contentContainerStyle={styles.zoomScrollContent}
+                    maximumZoomScale={5}
+                    minimumZoomScale={1}
+                    bouncesZoom
+                    centerContent
+                    showsHorizontalScrollIndicator={false}
+                    showsVerticalScrollIndicator={false}
+                  >
+                    <Image
+                      source={{
+                        uri: buildRawUrl(activeRootId, previewEntry.path),
+                        headers: authHeaders,
+                      }}
+                      style={styles.imagePreview}
+                      resizeMode="contain"
+                    />
+                  </ScrollView>
+                  <Text style={[styles.zoomHint, { color: theme.textTertiary }]}>
+                    Pellizca para hacer zoom · Pulsa Guardar para bajarlo al móvil
+                  </Text>
+                </View>
+              ) : previewEntry.kind === 'video' && activeRootId ? (
+                <View style={styles.imagePreviewWrap}>
+                  <VideoPreviewPlayer
+                    uri={buildRawUrl(activeRootId, previewEntry.path)}
+                    headers={authHeaders}
                   />
+                  <Text style={[styles.zoomHint, { color: theme.textTertiary }]}>
+                    Pantalla completa y zoom en controles · Pulsa Guardar para bajarlo
+                  </Text>
                 </View>
               ) : previewEntry.kind === 'text' ? (
                 loadingPreview ? (
@@ -1191,27 +1300,32 @@ export function FilesModal({
                     </Text>
 
                     <Pressable
-                      onPress={() => handleOpenExternal(previewEntry, false)}
+                      onPress={() => handleSaveToDevice(previewEntry)}
+                      disabled={savingLocal}
                       style={({ pressed }) => [
                         styles.primaryBtn,
                         {
                           backgroundColor: theme.accent,
-                          opacity: pressed ? 0.85 : 1,
+                          opacity: savingLocal ? 0.6 : pressed ? 0.85 : 1,
                         },
                       ]}
                     >
-                      <Ionicons
-                        name="open-outline"
-                        size={18}
-                        color={theme.accentText}
-                      />
+                      {savingLocal ? (
+                        <ActivityIndicator size="small" color={theme.accentText} />
+                      ) : (
+                        <Ionicons
+                          name="download-outline"
+                          size={18}
+                          color={theme.accentText}
+                        />
+                      )}
                       <Text
                         style={[
                           styles.primaryBtnText,
                           { color: theme.accentText },
                         ]}
                       >
-                        Abrir en Safari / Descargar
+                        {savingLocal ? 'Descargando…' : 'Guardar en el móvil'}
                       </Text>
                     </Pressable>
                   </View>
@@ -1567,12 +1681,52 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 16,
+    padding: 12,
+    gap: 10,
+  },
+  zoomScroll: {
+    flex: 1,
+    width: '100%',
+  },
+  zoomScrollContent: {
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   imagePreview: {
+    width: SCREEN_WIDTH - 24,
+    height: Math.round(Dimensions.get('window').height * 0.68),
+    borderRadius: 14,
+  },
+  videoPreviewWrap: {
+    flex: 1,
+    width: '100%',
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: '#000000',
+  },
+  videoPreview: {
     width: '100%',
     height: '100%',
-    borderRadius: 14,
+  },
+  zoomHint: {
+    fontSize: 12,
+    fontWeight: '500',
+    textAlign: 'center',
+    paddingBottom: 6,
+  },
+  saveLocalPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+  },
+  saveLocalText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   textPreviewScroll: {
     flex: 1,

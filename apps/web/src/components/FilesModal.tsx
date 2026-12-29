@@ -101,7 +101,7 @@ export function FilesModal({ deviceId, deviceName, onClose }: FilesModalProps) {
   const [error, setError] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [sort, setSort] = useState<FileSort>('name');
+  const [sort, setSort] = useState<FileSort>('date');
 
   // Search
   const [searchQuery, setSearchQuery] = useState('');

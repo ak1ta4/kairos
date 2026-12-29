@@ -26,7 +26,7 @@ import { api } from '../lib/api';
 import { cache } from '../lib/cache';
 import { useTheme } from '../theme';
 import { GlassButton, GlassCard, GlassSheetModal } from '../components/Glass';
-import { ApertureRings } from '../components/ApertureRings';
+import { ApertureRings, getApertureRingColors } from '../components/ApertureRings';
 import { AnimatedBar } from '../components/AnimatedBar';
 import { ServiceIcon } from '../components/ServiceIcon';
 import { DraggableShortcutGrid } from '../components/DraggableShortcutGrid';
@@ -410,6 +410,7 @@ export function ControlScreen({
   }, [snap?.temperaturas]);
 
   const tempRingPct = cpuTemp !== null ? clampPct((cpuTemp / 95) * 100) : 0;
+  const ringColors = getApertureRingColors(cpuLoadPct, ramPct, tempRingPct, theme.isDark);
 
   const dockerTotal = snap?.docker?.total ?? 0;
   const dockerRunning = snap?.docker?.running ?? 0;
@@ -699,7 +700,7 @@ export function ControlScreen({
                         <View
                           style={[
                             styles.ringLegendDot,
-                            { backgroundColor: theme.accent },
+                            { backgroundColor: ringColors.cpu },
                           ]}
                         />
                         <Text
@@ -726,7 +727,7 @@ export function ControlScreen({
                         <View
                           style={[
                             styles.ringLegendDot,
-                            { backgroundColor: theme.gruvYellow },
+                            { backgroundColor: ringColors.ram },
                           ]}
                         />
                         <Text
@@ -753,7 +754,7 @@ export function ControlScreen({
                         <View
                           style={[
                             styles.ringLegendDot,
-                            { backgroundColor: theme.gruvRed },
+                            { backgroundColor: ringColors.temp },
                           ]}
                         />
                         <Text
