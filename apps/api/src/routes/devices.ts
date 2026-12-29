@@ -560,7 +560,8 @@ export function createDevicesRoutes(
     const loadArr = Array.isArray(hostObj.load_avg) ? hostObj.load_avg : [];
     const tsPeers = await readTailscalePeers();
     const homelabTs = tsPeers.get('homelab');
-    const archTs = tsPeers.get('archlinux') ?? tsPeers.get('akita-pc');
+    const archTs = tsPeers.get('archlinux');
+    const winTs = tsPeers.get('akita-pc');
     const ipadTs = tsPeers.get('ipad148') ?? tsPeers.get('ipad-air-m2');
 
     const homelabRamUsed = asNumber(memObj.ram_usada_mib);
@@ -621,32 +622,56 @@ export function createDevicesRoutes(
       checked_at: nowIso,
     };
 
-    // 2. PC Principal status + Tintero + Moonlight + Full Specs
-    let pcStatus: 'online' | 'offline' | 'unknown' = 'unknown';
-    if (pcHost) {
-      const online = await checkTcp(pcHost, pcPort, 500);
-      pcStatus = online ? 'online' : archTs?.online ? 'online' : 'offline';
-    } else if (archTs) {
-      pcStatus = archTs.online ? 'online' : 'offline';
+    // 2. PC Principal status (Dual-boot auto-detect: Arch Linux vs Windows 11) + Tintero + Moonlight
+    const sshReachable = pcHost ? await checkTcp(pcHost, pcPort, 450) : false;
+    const winPortReachable =
+      !sshReachable && pcHost
+        ? (await checkTcp(pcHost, 445, 350)) || (await checkTcp(pcHost, 47989, 350))
+        : false;
+
+    const isWinOnline = Boolean(winTs?.online) || winPortReachable;
+    const isArchOnline = sshReachable || Boolean(archTs?.online);
+
+    let pcStatus: 'online' | 'offline' | 'unknown' = 'offline';
+    if (isArchOnline || isWinOnline) {
+      pcStatus = 'online';
+    } else if (!pcHost && !archTs && !winTs) {
+      pcStatus = 'unknown';
     }
+
+    const activeOs = isWinOnline && !isArchOnline
+      ? 'Windows 11'
+      : isArchOnline
+        ? 'Arch Linux'
+        : 'Dual-boot (Arch / W11)';
+    const activeTsIp =
+      isWinOnline && !isArchOnline
+        ? (winTs?.ip ?? '100.126.21.119')
+        : (archTs?.ip ?? '100.79.156.27');
+
     const tintero = await checkTinteroStatus(config);
     const moonlightUrl = process.env.PC_MOONLIGHT_URL || (pcHost ? `moonlight://${pcHost}` : 'moonlight://');
-    const pcCpuSpec = (process.env.PC_CPU_SPEC || 'Arch Linux · Dual-boot W11').trim();
+    const pcCpuSpec =
+      (process.env.PC_CPU_SPEC || '').trim() ||
+      (activeOs === 'Windows 11'
+        ? 'Windows 11 · Dual-boot Arch'
+        : activeOs === 'Arch Linux'
+          ? 'Arch Linux · Dual-boot W11'
+          : 'Dual-boot Arch / Windows 11');
     const pcRamSpec = (process.env.PC_RAM_SPEC || '32 GB DDR5').trim();
     const pcDiskSpec = (process.env.PC_DISK_SPEC || 'NVMe · Syncthing activo').trim();
     const pcGpuSpec = (process.env.PC_GPU_SPEC || 'NVIDIA RTX 4070 (12 GB)').trim();
-    const pcTsIp = archTs?.ip ?? '100.79.156.27';
 
     const pcDevice: DeviceSummary = {
       id: 'pc-principal',
       name: 'PC Principal',
-      subtitle: 'Fractal North · Arch · RTX 4070',
-      os: 'Arch Linux',
+      subtitle: `Fractal North · ${activeOs} · RTX 4070`,
+      os: activeOs,
       gpu: pcGpuSpec,
       role: 'workstation',
       status: pcStatus,
-      host: pcHost || pcTsIp,
-      tailscale_ip: pcTsIp,
+      host: pcHost || activeTsIp,
+      tailscale_ip: activeTsIp,
       uptime_sec: null,
       cpu_load: null,
       ram_used_mib: null,
@@ -668,7 +693,7 @@ export function createDevicesRoutes(
       gpu_label: tintero.running
         ? `${pcGpuSpec.replace(/^NVIDIA\s+/i, '')} · Tintero :8085 (${tintero.models[0] ?? 'activo'})`
         : `${pcGpuSpec.replace(/^NVIDIA\s+/i, '')} · Tintero en espera`,
-      network_label: `${pcHost ? `LAN ${pcHost} · ` : ''}TS ${pcTsIp}`,
+      network_label: `${pcHost ? `LAN ${pcHost} · ` : ''}TS ${activeTsIp}`,
       checked_at: nowIso,
     };
 
