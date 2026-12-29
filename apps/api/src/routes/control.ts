@@ -374,11 +374,17 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
       }
 
       // Direct telemetry fallback via Tailscale/LAN (:8085/metrics) if agent didn't include it
+      // or returned an older idle snapshot with tok_s=0 while requests>0
       let telemetry = (agentData.telemetry as Record<string, unknown> | null | undefined) ?? null;
+      const needsEnrich =
+        !telemetry ||
+        (Number(telemetry.requests || 0) > 0 &&
+          Number(telemetry.tok_s || 0) === 0 &&
+          telemetry.peak_decode == null);
       let detectedOs: 'windows' | 'linux' | undefined =
         agentData.os === 'windows' || agentData.os === 'linux' ? agentData.os : undefined;
 
-      if (!telemetry) {
+      if (needsEnrich) {
         const metricsHosts: Array<{ url: string; os?: 'windows' | 'linux' }> = [
           ...(process.env.TINTERO_METRICS_URL ? [{ url: process.env.TINTERO_METRICS_URL }] : []),
           { url: 'http://100.126.21.119:8085/metrics', os: 'windows' },
