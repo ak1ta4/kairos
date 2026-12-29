@@ -359,14 +359,14 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
         try {
           const res = await fetch(`${agentUrl.replace(/\/+$/, '')}/status`, {
             headers: { Authorization: `Bearer ${agentToken}` },
-            signal: AbortSignal.timeout(4000),
+            signal: AbortSignal.timeout(1200),
           });
           if (res.ok) {
             const agentData = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-            return c.json({ ...base, ...agentData });
+            return c.json({ ...base, ...agentData, agent_reachable: true });
           }
         } catch {
-          // fallback to base status
+          return c.json({ ...base, agent_reachable: false });
         }
       }
       return c.json(base);
@@ -401,7 +401,15 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
       ).run(auth.user.id, profile, res.ok ? 'ok' : `error: HTTP ${res.status}`, now);
       return c.json(data, res.ok ? 200 : 502);
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : 'Agent unreachable' }, 502);
+      const detail = err instanceof Error ? err.message : 'Agent unreachable';
+      return c.json(
+        {
+          error:
+            'El agente de control (:8086) no responde en el PC. Si estás en Windows 11, ejecuta install-windows.ps1 como Administrador.',
+          detail,
+        },
+        502
+      );
     }
   });
 
@@ -435,7 +443,15 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
       ).run(auth.user.id, `ai_engine:${action}`, engine, res.ok ? 'ok' : `error: HTTP ${res.status}`, now);
       return c.json(data, res.ok ? 200 : (res.status as 404 | 502));
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : 'Agent unreachable' }, 502);
+      const detail = err instanceof Error ? err.message : 'Agent unreachable';
+      return c.json(
+        {
+          error:
+            'El agente de control (:8086) no responde en el PC. Si estás en Windows 11, ejecuta install-windows.ps1 como Administrador.',
+          detail,
+        },
+        502
+      );
     }
   });
 
