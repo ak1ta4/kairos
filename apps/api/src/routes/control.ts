@@ -418,8 +418,8 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
     const body = (await c.req.json().catch(() => null)) as { engine?: string; action?: string } | null;
     const engine = String(body?.engine || '');
     const action = body?.action === 'stop' ? 'stop' : 'start';
-    if (!['tintero', 'strata', 'ollama'].includes(engine)) {
-      return c.json({ error: 'engine must be tintero, strata or ollama' }, 400);
+    if (!['tintero', 'llama', 'strata', 'ollama'].includes(engine)) {
+      return c.json({ error: 'engine must be tintero, llama, strata or ollama' }, 400);
     }
     const agentUrl = (config.tinteroAgentUrl ?? process.env.TINTERO_AGENT_URL ?? '').trim();
     const agentToken = (config.tinteroAgentToken ?? process.env.TINTERO_AGENT_TOKEN ?? '').trim();

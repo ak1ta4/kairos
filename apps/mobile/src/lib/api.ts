@@ -477,6 +477,7 @@ export const api = {
 
   async getTinteroAgentStatus(): Promise<{
     ok: boolean;
+    os?: 'windows' | 'linux';
     active: boolean;
     state: string;
     profile: 'iq3' | 'q4';
@@ -484,8 +485,9 @@ export const api = {
     port: number;
     gen_tps: string;
     mtp_pct: number;
+    last_error?: string | null;
     models: Array<{ id: 'iq3' | 'q4'; label: string; desc: string }>;
-    engines: Array<{ id: 'tintero' | 'strata' | 'ollama'; label: string; installed: boolean; active: boolean }>;
+    engines: Array<{ id: 'tintero' | 'llama' | 'strata' | 'ollama'; label: string; installed: boolean; active: boolean }>;
   }> {
     return request('/api/control/tintero/status');
   },
@@ -498,7 +500,7 @@ export const api = {
   },
 
   async controlAiEngine(
-    engine: 'tintero' | 'strata' | 'ollama',
+    engine: 'tintero' | 'llama' | 'strata' | 'ollama',
     action: 'start' | 'stop'
   ): Promise<Record<string, unknown>> {
     return request('/api/control/tintero/engine', {

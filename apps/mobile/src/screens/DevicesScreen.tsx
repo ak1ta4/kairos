@@ -141,20 +141,23 @@ export function DevicesScreen({
   const [terminalExpiresAt, setTerminalExpiresAt] = useState<string | null>(null);
   const [filesDevice, setFilesDevice] = useState<DeviceSummary | null>(null);
 
-  // PC Principal AI / GPU modal state (engines + quantization models)
+  // PC Principal AI / GPU modal state (OS-aware engines + quantization models)
   const [aiSheetOpen, setAiSheetOpen] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
-  const [selectedEngine, setSelectedEngine] = useState<'tintero' | 'strata' | 'ollama'>('tintero');
+  const [aiBootMsg, setAiBootMsg] = useState<string | null>(null);
+  const [selectedEngine, setSelectedEngine] = useState<'tintero' | 'llama' | 'strata' | 'ollama'>('tintero');
   const [aiAgentState, setAiAgentState] = useState<{
+    os: 'windows' | 'linux';
     active: boolean;
     profile: 'iq3' | 'q4';
     model: string;
     port: number;
     gen_tps: string;
     mtp_pct: number;
+    last_error?: string | null;
     models: Array<{ id: 'iq3' | 'q4'; label: string; desc: string }>;
-    engines: Array<{ id: 'tintero' | 'strata' | 'ollama'; label: string; installed: boolean; active: boolean }>;
+    engines: Array<{ id: 'tintero' | 'llama' | 'strata' | 'ollama'; label: string; installed: boolean; active: boolean }>;
   } | null>(null);
 
   const showFeedback = useCallback((msg: string) => {
@@ -260,53 +263,80 @@ export function DevicesScreen({
     []
   );
 
-  const loadAiAgentStatus = useCallback(async () => {
-    setAiLoading(true);
+  const loadAiAgentStatus = useCallback(async (silent = false) => {
+    if (!silent) setAiLoading(true);
     try {
       const st = await api.getTinteroAgentStatus();
+      const detectedOs: 'windows' | 'linux' = st.os === 'windows' ? 'windows' : 'linux';
+      const engines: Array<{ id: 'tintero' | 'llama' | 'strata' | 'ollama'; label: string; installed: boolean; active: boolean }> =
+        st.engines?.length
+          ? st.engines
+          : detectedOs === 'windows'
+            ? [
+                { id: 'tintero', label: 'Tintero', installed: true, active: Boolean(st.active) },
+                { id: 'llama', label: 'llama-server', installed: true, active: false },
+                { id: 'ollama', label: 'Ollama', installed: false, active: false },
+              ]
+            : [
+                { id: 'tintero', label: 'Tintero', installed: true, active: Boolean(st.active) },
+                { id: 'strata', label: 'Strata', installed: false, active: false },
+                { id: 'ollama', label: 'Ollama', installed: false, active: false },
+              ];
       setAiAgentState({
+        os: detectedOs,
         active: Boolean(st.active),
         profile: st.profile === 'q4' ? 'q4' : 'iq3',
         model: st.model || 'Qwen4-35B-A3B-Cyber',
         port: st.port || 8085,
         gen_tps: st.gen_tps || '0.0',
         mtp_pct: st.mtp_pct || 0,
+        last_error: st.last_error ?? null,
         models: st.models?.length
           ? st.models
           : [
               { id: 'iq3', label: 'IQ3_XXS', desc: 'Rápido · ~130-167 tok/s' },
               { id: 'q4', label: 'Q4_K_M', desc: 'Alta calidad · Q4' },
             ],
-        engines: st.engines?.length
-          ? st.engines
-          : [
-              { id: 'tintero', label: 'Tintero', installed: true, active: Boolean(st.active) },
-              { id: 'strata', label: 'Strata', installed: false, active: false },
-              { id: 'ollama', label: 'Ollama', installed: false, active: false },
-            ],
+        engines,
       });
+      setSelectedEngine((prev) =>
+        engines.some((e) => e.id === prev) ? prev : engines[0]?.id ?? 'tintero'
+      );
+      return { ...st, engines };
     } catch {
+      const pcDev = devices.find((d) => d.kind === 'desktop' || d.id === 'pc' || d.id === 'pc-principal');
+      const fallbackOs: 'windows' | 'linux' = pcDev?.os?.toLowerCase().includes('win') ? 'windows' : 'linux';
       setAiAgentState({
+        os: fallbackOs,
         active: false,
         profile: 'iq3',
         model: 'Qwen4-35B-A3B-Cyber',
         port: 8085,
         gen_tps: '0.0',
         mtp_pct: 0,
+        last_error: null,
         models: [
           { id: 'iq3', label: 'IQ3_XXS', desc: 'Rápido · ~130-167 tok/s' },
           { id: 'q4', label: 'Q4_K_M', desc: 'Alta calidad · Q4' },
         ],
-        engines: [
-          { id: 'tintero', label: 'Tintero', installed: true, active: false },
-          { id: 'strata', label: 'Strata', installed: false, active: false },
-          { id: 'ollama', label: 'Ollama', installed: false, active: false },
-        ],
+        engines:
+          fallbackOs === 'windows'
+            ? [
+                { id: 'tintero', label: 'Tintero', installed: true, active: false },
+                { id: 'llama', label: 'llama-server', installed: true, active: false },
+                { id: 'ollama', label: 'Ollama', installed: false, active: false },
+              ]
+            : [
+                { id: 'tintero', label: 'Tintero', installed: true, active: false },
+                { id: 'strata', label: 'Strata', installed: false, active: false },
+                { id: 'ollama', label: 'Ollama', installed: false, active: false },
+              ],
       });
+      return null;
     } finally {
-      setAiLoading(false);
+      if (!silent) setAiLoading(false);
     }
-  }, []);
+  }, [devices]);
 
   const handleSelectModelProfile = useCallback(
     async (profile: 'iq3' | 'q4') => {
@@ -328,14 +358,32 @@ export function DevicesScreen({
   );
 
   const handleEnginePower = useCallback(
-    async (engine: 'tintero' | 'strata' | 'ollama', action: 'start' | 'stop') => {
+    async (engine: 'tintero' | 'llama' | 'strata' | 'ollama', action: 'start' | 'stop') => {
       if (aiBusy) return;
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
       setAiBusy(true);
+      setAiBootMsg(
+        action === 'start'
+          ? `Iniciando ${engine === 'llama' ? 'llama-server' : engine}… cargando modelo en VRAM`
+          : `Deteniendo ${engine === 'llama' ? 'llama-server' : engine}…`
+      );
       try {
         await api.controlAiEngine(engine, action);
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        await loadAiAgentStatus();
+        const first = await loadAiAgentStatus(true);
+        const alreadyDesired = Boolean(
+          first?.engines?.find((e) => e.id === engine)?.active === (action === 'start')
+        );
+        if (action === 'start' && !alreadyDesired) {
+          // Poll every 2.5s up to ~25s while model loads into VRAM on Windows/Arch
+          for (let i = 0; i < 10; i += 1) {
+            await new Promise((r) => setTimeout(r, 2500));
+            const st = await loadAiAgentStatus(true);
+            const cur = st?.engines?.find((e) => e.id === engine);
+            if (cur?.active) break;
+            if (st?.last_error) break;
+          }
+        }
         await loadDevices(false);
       } catch (err) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
@@ -345,6 +393,7 @@ export function DevicesScreen({
         );
       } finally {
         setAiBusy(false);
+        setAiBootMsg(null);
       }
     },
     [aiBusy, loadAiAgentStatus, loadDevices]
@@ -872,12 +921,12 @@ export function DevicesScreen({
         }}
       />
 
-      {/* PC Principal IA / GPU Control Sheet (Tintero, Strata, Ollama + IQ3_XXS / Q4_K_M) */}
+      {/* PC Principal IA / GPU Control Sheet (OS-aware: Windows 11 vs Arch Linux) */}
       <GlassSheetModal
         visible={aiSheetOpen}
         onClose={() => setAiSheetOpen(false)}
         title="IA & GPU · PC Principal"
-        subtitle="NVIDIA RTX 4070 (12 GB) · Motores locales"
+        subtitle={`${aiAgentState?.os === 'windows' ? 'Windows 11' : 'Arch Linux'} · NVIDIA RTX 4070 (12 GB)`}
       >
         {aiLoading && !aiAgentState ? (
           <View style={styles.centerBox}>
@@ -885,8 +934,40 @@ export function DevicesScreen({
           </View>
         ) : (
           <View style={styles.aiSheetBody}>
+            {aiBootMsg ? (
+              <View
+                style={[
+                  styles.feedbackBanner,
+                  {
+                    backgroundColor: theme.accentSoft,
+                    borderColor: theme.accentBorder,
+                  },
+                ]}
+              >
+                <ActivityIndicator size="small" color={theme.accent} />
+                <Text style={[styles.feedbackText, { color: theme.text }]}>{aiBootMsg}</Text>
+              </View>
+            ) : null}
+
+            {aiAgentState?.last_error ? (
+              <View
+                style={[
+                  styles.feedbackBanner,
+                  {
+                    backgroundColor: theme.dangerSoft,
+                    borderColor: theme.danger,
+                  },
+                ]}
+              >
+                <Ionicons name="alert-circle" size={16} color={theme.danger} />
+                <Text style={[styles.feedbackText, { color: theme.text }]}>
+                  {aiAgentState.last_error}
+                </Text>
+              </View>
+            ) : null}
+
             <Text style={[styles.aiSectionLbl, { color: theme.textTertiary }]}>
-              MOTOR DE INFERENCIA
+              MOTOR DE INFERENCIA ({aiAgentState?.os === 'windows' ? 'WINDOWS 11' : 'ARCH LINUX'})
             </Text>
             <View style={styles.aiEngineRow}>
               {(aiAgentState?.engines ?? [
@@ -928,6 +1009,7 @@ export function DevicesScreen({
                           styles.aiEngineName,
                           { color: chosen ? theme.accent : theme.text },
                         ]}
+                        numberOfLines={1}
                       >
                         {eng.label}
                       </Text>
@@ -1001,10 +1083,28 @@ export function DevicesScreen({
               </>
             )}
 
+            {selectedEngine === 'llama' && (
+              <View
+                style={[
+                  styles.aiTelemetryRow,
+                  {
+                    backgroundColor: theme.glassFillSubtle,
+                    borderColor: theme.glassBorder,
+                  },
+                ]}
+              >
+                <Text style={[styles.aiEngineSub, { color: theme.textSecondary }]}>
+                  Puerto :8080 · Qwen4-35B-A3B-Cyber (96k + visión CPU) · qwen4.ps1
+                </Text>
+              </View>
+            )}
+
             {(() => {
               const curEng = (aiAgentState?.engines ?? []).find((e) => e.id === selectedEngine);
               const isRunning = Boolean(curEng?.active);
               const isInstalled = curEng ? curEng.installed : selectedEngine === 'tintero';
+              const engLabel = curEng?.label ?? (selectedEngine === 'llama' ? 'llama-server' : selectedEngine.charAt(0).toUpperCase() + selectedEngine.slice(1));
+              const osName = aiAgentState?.os === 'windows' ? 'Windows 11' : 'Arch Linux';
               return (
                 <Pressable
                   disabled={aiBusy || !isInstalled}
@@ -1051,10 +1151,10 @@ export function DevicesScreen({
                     ]}
                   >
                     {!isInstalled
-                      ? `${selectedEngine.charAt(0).toUpperCase() + selectedEngine.slice(1)} no instalado en Arch`
+                      ? `${engLabel} no instalado en ${osName}`
                       : isRunning
-                        ? `Detener ${selectedEngine.charAt(0).toUpperCase() + selectedEngine.slice(1)}`
-                        : `Encender ${selectedEngine.charAt(0).toUpperCase() + selectedEngine.slice(1)}`}
+                        ? `Detener ${engLabel}`
+                        : `Encender ${engLabel}`}
                   </Text>
                 </Pressable>
               );

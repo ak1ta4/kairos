@@ -1,12 +1,20 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency Node 24 HTTP agent for controlling local AI engines (Tintero, Strata, Ollama)
- * and quantization profiles (IQ3_XXS, Q4_K_M) on BOTH Arch Linux and Windows 11.
+ * Zero-dependency Node 24 HTTP agent for controlling local AI engines
+ * (Tintero, llama-server, Strata, Ollama) and quantization profiles
+ * (IQ3_XXS, Q4_K_M) on BOTH Arch Linux and Windows 11.
  */
 import http from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { timingSafeEqual } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -19,17 +27,26 @@ const PORT = Number(process.env.PORT || 8086);
 const TOKEN = (process.env.TINTERO_AGENT_TOKEN || '').trim();
 const SERVICE_NAME = process.env.TINTERO_SERVICE_NAME || 'tintero.service';
 const CLANKER_SCRIPT = path.join(os.homedir(), '.local/bin/clanker-tintero.sh');
-const WIN_TINTERO_SCRIPT =
-  process.env.WIN_TINTERO_SCRIPT ||
-  'C:\\Users\\akita\\Documents\\Proyectos\\agente-w11\\scripts\\tintero-qwen4.ps1';
-const WIN_QWEN_SCRIPT =
-  process.env.WIN_QWEN_SCRIPT ||
-  'C:\\Users\\akita\\Documents\\Proyectos\\agente-w11\\scripts\\qwen4.ps1';
+
+const AGENT_DATA_DIR = IS_WIN
+  ? path.join(os.homedir(), 'bin', 'tintero-agent')
+  : path.join(os.homedir(), '.local', 'state', 'tintero-agent');
+const ACTION_LOG_FILE = path.join(AGENT_DATA_DIR, 'last-action.log');
 const WIN_PROFILE_FILE = path.join(os.homedir(), '.tintero-profile');
+
+let lastActionError = null;
+let lastActionLog = '';
+let lastActionAt = null;
 
 if (!TOKEN) {
   console.error('[tintero-agent] ERROR: TINTERO_AGENT_TOKEN is required');
   process.exit(1);
+}
+
+try {
+  mkdirSync(AGENT_DATA_DIR, { recursive: true });
+} catch {
+  // ignore
 }
 
 const tokenBuf = Buffer.from(TOKEN, 'utf8');
@@ -67,9 +84,36 @@ function readJsonBody(req) {
   });
 }
 
-async function runCmd(cmd, args, timeout = 15_000) {
+function logAction(line) {
+  const entry = `[${new Date().toISOString()}] ${line}\n`;
+  lastActionAt = new Date().toISOString();
+  lastActionLog = (lastActionLog + entry).slice(-4000);
   try {
-    const { stdout, stderr } = await execFileAsync(cmd, args, { timeout });
+    appendFileSync(ACTION_LOG_FILE, entry, 'utf8');
+  } catch {
+    // ignore
+  }
+}
+
+function resetActionLog(header) {
+  lastActionError = null;
+  lastActionAt = new Date().toISOString();
+  const entry = `[${lastActionAt}] === ${header} ===\n`;
+  lastActionLog = entry;
+  try {
+    writeFileSync(ACTION_LOG_FILE, entry, 'utf8');
+  } catch {
+    // ignore
+  }
+}
+
+async function runCmd(cmd, args, timeout = 15_000, cwd = undefined) {
+  try {
+    const { stdout, stderr } = await execFileAsync(cmd, args, {
+      timeout,
+      cwd,
+      windowsHide: true,
+    });
     return { ok: true, stdout: stdout.trim(), stderr: stderr.trim() };
   } catch (err) {
     return {
@@ -79,6 +123,105 @@ async function runCmd(cmd, args, timeout = 15_000) {
       stderr: String(err?.stderr ?? err?.message ?? '').trim(),
     };
   }
+}
+
+/**
+ * Auto-discover Tintero & Qwen4 paths across E:\ (AI drive) and C:\ on Windows 11.
+ */
+function discoverWinPaths() {
+  const home = os.homedir();
+  const tinteroScriptCandidates = [
+    process.env.WIN_TINTERO_SCRIPT,
+    path.join(home, 'Documents', 'Proyectos', 'agente-w11', 'scripts', 'tintero-qwen4.ps1'),
+    'E:\\agente-w11\\scripts\\tintero-qwen4.ps1',
+    'E:\\scripts\\tintero-qwen4.ps1',
+    'E:\\tintero\\tintero-qwen4.ps1',
+  ].filter(Boolean);
+
+  const qwenScriptCandidates = [
+    process.env.WIN_QWEN_SCRIPT,
+    path.join(home, 'Documents', 'Proyectos', 'agente-w11', 'scripts', 'qwen4.ps1'),
+    'E:\\agente-w11\\scripts\\qwen4.ps1',
+    'E:\\scripts\\qwen4.ps1',
+  ].filter(Boolean);
+
+  const tinteroDirCandidates = [
+    process.env.WIN_TINTERO_DIR,
+    'E:\\tintero',
+    'E:\\Tintero',
+    'E:\\IA\\tintero',
+    'E:\\AI\\tintero',
+    'E:\\Proyectos\\tintero',
+    path.join(home, 'Documents', 'Proyectos', 'tintero'),
+  ].filter(Boolean);
+
+  // Also scan top-level folders of E:\ for anything containing "tintero"
+  if (IS_WIN && existsSync('E:\\')) {
+    try {
+      for (const entry of readdirSync('E:\\', { withFileTypes: true })) {
+        if (entry.isDirectory() && entry.name.toLowerCase().includes('tintero')) {
+          tinteroDirCandidates.push(path.join('E:\\', entry.name));
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const tinteroScript = tinteroScriptCandidates.find((p) => existsSync(p)) || null;
+  const qwenScript = qwenScriptCandidates.find((p) => existsSync(p)) || null;
+
+  let tinteroDir = null;
+  let tinteroExe = null;
+  for (const dir of [...new Set(tinteroDirCandidates)]) {
+    if (!existsSync(dir)) continue;
+    const exeCandidates = [
+      path.join(dir, 'build', 'bin', 'Release', 'tintero.exe'),
+      path.join(dir, 'build', 'bin', 'tintero.exe'),
+      path.join(dir, 'build', 'Release', 'tintero.exe'),
+      path.join(dir, 'bin', 'tintero.exe'),
+      path.join(dir, 'tintero.exe'),
+    ];
+    const foundExe = exeCandidates.find((e) => existsSync(e));
+    if (foundExe) {
+      tinteroDir = dir;
+      tinteroExe = foundExe;
+      break;
+    }
+    if (!tinteroDir) tinteroDir = dir;
+  }
+
+  if (!tinteroExe && existsSync('E:\\tintero.exe')) {
+    tinteroExe = 'E:\\tintero.exe';
+    tinteroDir = 'E:\\';
+  }
+
+  const findConfig = (names) => {
+    if (!tinteroDir) return null;
+    for (const rel of names) {
+      const p = path.join(tinteroDir, rel);
+      if (existsSync(p)) return p;
+    }
+    return null;
+  };
+
+  const iq3Config = findConfig([
+    path.join('docs', 'qwen4', 'rtx4070-12gb-iq3-dflash2.json'),
+    'rtx4070-12gb-iq3-dflash2.json',
+  ]);
+  const q4Config = findConfig([
+    path.join('docs', 'qwen4', 'rtx4070-12gb-dflash2.json'),
+    'rtx4070-12gb-dflash2.json',
+  ]);
+
+  return {
+    tinteroScript,
+    qwenScript,
+    tinteroDir,
+    tinteroExe,
+    iq3Config,
+    q4Config,
+  };
 }
 
 async function checkUnitStateLinux(unit, scope = 'user') {
@@ -107,6 +250,15 @@ async function checkWinCommand(cmd) {
   return r.ok && Boolean(r.stdout);
 }
 
+async function checkHttpUp(url) {
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(650) });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
 function readWinProfile() {
   try {
     const v = readFileSync(WIN_PROFILE_FILE, 'utf8').trim();
@@ -117,29 +269,37 @@ function readWinProfile() {
 }
 
 async function getFullStatusWindows() {
-  const [tinteroProc, strataRunning, ollamaRunning, ollamaInstalled, strataInstalled] = await Promise.all([
-    checkWinProcess(['tintero.exe', 'llama-server.exe']),
-    checkWinProcess(['strata.exe']),
+  const paths = discoverWinPaths();
+  const [
+    tinteroProc,
+    llamaProc,
+    ollamaRunning,
+    ollamaInstalled,
+    tinteroHttpUp,
+    llamaHttpUp,
+  ] = await Promise.all([
+    checkWinProcess(['tintero.exe']),
+    checkWinProcess(['llama-server.exe']),
     checkWinProcess(['ollama.exe', 'ollama app.exe']),
     checkWinCommand('ollama'),
-    checkWinCommand('strata'),
+    checkHttpUp('http://127.0.0.1:8085/v1/models'),
+    checkHttpUp('http://127.0.0.1:8080/v1/models'),
   ]);
-  let tinteroHttpUp = false;
-  try {
-    const r = await fetch('http://127.0.0.1:8085/v1/models', { signal: AbortSignal.timeout(700) });
-    tinteroHttpUp = r.ok;
-  } catch {
-    tinteroHttpUp = false;
-  }
+
   const tinteroRunning = tinteroProc || tinteroHttpUp;
-  const tinteroInstalled =
-    existsSync(WIN_TINTERO_SCRIPT) || existsSync(WIN_QWEN_SCRIPT) || (await checkWinCommand('tintero'));
+  const llamaRunning = llamaProc || llamaHttpUp;
+  const tinteroInstalled = Boolean(paths.tinteroExe || paths.tinteroScript || (await checkWinCommand('tintero')));
+  const llamaInstalled = Boolean(paths.qwenScript || (await checkWinCommand('llama-server')));
   const profile = readWinProfile();
 
   return {
     ok: true,
     os: 'windows',
-    service: existsSync(WIN_TINTERO_SCRIPT) ? 'tintero-qwen4.ps1' : 'qwen4.ps1',
+    service: paths.tinteroExe
+      ? path.basename(paths.tinteroExe)
+      : paths.tinteroScript
+        ? 'tintero-qwen4.ps1'
+        : 'windows-ai',
     active: tinteroRunning,
     state: tinteroRunning ? 'active' : 'inactive',
     profile,
@@ -147,90 +307,170 @@ async function getFullStatusWindows() {
     port: 8085,
     gen_tps: '0.0',
     mtp_pct: 0,
+    last_error: lastActionError,
+    last_action_at: lastActionAt,
+    detected_paths: paths,
     models: [
-      { id: 'iq3', label: 'IQ3_XXS', desc: 'Turbo (-Turbo) · DFlash2' },
-      { id: 'q4', label: 'Q4_K_M', desc: 'Alta calidad · DFlash2' },
+      { id: 'iq3', label: 'IQ3_XXS', desc: 'Turbo (-Turbo) · DFlash2 · ~130 tok/s' },
+      { id: 'q4', label: 'Q4_K_M', desc: 'Alta calidad · DFlash2 · ~90 tok/s' },
     ],
     engines: [
       { id: 'tintero', label: 'Tintero', installed: tinteroInstalled, active: tinteroRunning },
-      { id: 'strata', label: 'Strata', installed: strataInstalled, active: strataRunning },
+      { id: 'llama', label: 'llama-server', installed: llamaInstalled, active: llamaRunning },
       { id: 'ollama', label: 'Ollama', installed: ollamaInstalled, active: ollamaRunning },
     ],
   };
 }
 
+function spawnLoggedDetached(cmd, args, opts = {}) {
+  logAction(`SPAWN: ${cmd} ${args.join(' ')}${opts.cwd ? ` (cwd=${opts.cwd})` : ''}`);
+  const child = spawn(cmd, args, {
+    cwd: opts.cwd,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let errBuf = '';
+  child.stdout?.on('data', (chunk) => {
+    const text = chunk.toString('utf8').trim();
+    if (text) logAction(`[out] ${text}`);
+  });
+  child.stderr?.on('data', (chunk) => {
+    const text = chunk.toString('utf8').trim();
+    if (text) {
+      errBuf += text + '\n';
+      logAction(`[err] ${text}`);
+    }
+  });
+  child.on('error', (err) => {
+    lastActionError = `Error lanzando ${cmd}: ${err.message}`;
+    logAction(`[error] ${err.message}`);
+  });
+  child.on('exit', (code, signal) => {
+    logAction(`[exit] code=${code} signal=${signal}`);
+    if (code && code !== 0) {
+      const cleanErr = errBuf.trim().split('\n').slice(-4).join(' | ');
+      lastActionError = cleanErr || `Proceso terminó con código ${code}`;
+    }
+  });
+  return child;
+}
+
 async function runWinEngineAction(engine, action) {
+  const paths = discoverWinPaths();
+  resetActionLog(`engine=${engine} action=${action} paths=${JSON.stringify(paths)}`);
+
   if (engine === 'tintero') {
     const profile = readWinProfile();
-    if (existsSync(WIN_TINTERO_SCRIPT)) {
-      if (action === 'start') {
-        const psArgs = [
-          '-NoProfile',
-          '-WindowStyle',
-          'Hidden',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-File',
-          WIN_TINTERO_SCRIPT,
-          'on',
-          ...(profile === 'iq3' ? ['-Turbo'] : []),
-        ];
-        const child = spawn('powershell.exe', psArgs, {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true,
-        });
-        child.unref();
-        return {
-          ok: true,
-          stdout: `Iniciando tintero-qwen4.ps1 on${profile === 'iq3' ? ' -Turbo' : ''}…`,
-          stderr: '',
-        };
-      }
-      return runCmd(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-WindowStyle',
-          'Hidden',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-File',
-          WIN_TINTERO_SCRIPT,
-          'off',
-        ],
-        15_000
-      );
-    }
-    if (existsSync(WIN_QWEN_SCRIPT)) {
-      const psAction = action === 'stop' ? 'off' : 'on';
-      const child = spawn(
-        'powershell.exe',
-        ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', WIN_QWEN_SCRIPT, psAction],
-        { detached: true, stdio: 'ignore', windowsHide: true }
-      );
-      child.unref();
-      return { ok: true, stdout: `qwen4.ps1 ${psAction}`, stderr: '' };
-    }
     if (action === 'stop') {
+      if (paths.tinteroScript) {
+        const r = await runCmd(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-WindowStyle',
+            'Hidden',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-File',
+            paths.tinteroScript,
+            'off',
+          ],
+          12_000
+        );
+        logAction(`tintero-qwen4.ps1 off -> ok=${r.ok} out=${r.stdout} err=${r.stderr}`);
+      }
       await runCmd('taskkill', ['/F', '/IM', 'tintero.exe'], 5000);
-      return runCmd('taskkill', ['/F', '/IM', 'llama-server.exe'], 5000);
+      return { ok: true, stdout: 'Tintero detenido', stderr: '' };
     }
-    return { ok: false, stderr: `Script ${WIN_TINTERO_SCRIPT} no encontrado en Windows.` };
+
+    // START Tintero:
+    // 1) If we found tintero.exe directly on E:\ (or C:\) + config JSON, launch it cleanly in background!
+    const cfgFile = profile === 'q4' ? paths.q4Config : paths.iq3Config;
+    if (paths.tinteroExe && cfgFile) {
+      logAction(`Direct launch via tintero.exe (${paths.tinteroExe}) + config (${cfgFile})`);
+      const psCmd = `$p = Start-Process -FilePath '${paths.tinteroExe.replace(/'/g, "''")}' -ArgumentList @('--config','${cfgFile.replace(/'/g, "''")}','--host','0.0.0.0','--port','8085') -WorkingDirectory '${paths.tinteroDir.replace(/'/g, "''")}' -WindowStyle Hidden -PassThru -RedirectStandardOutput '${path.join(os.tmpdir(), 'tintero-qwen4.log').replace(/'/g, "''")}' -RedirectStandardError '${path.join(os.tmpdir(), 'tintero-qwen4.err.log').replace(/'/g, "''")}'; Write-Output "PID=$($p.Id)"`;
+      const r = await runCmd('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCmd], 10_000);
+      logAction(`Start-Process result: ok=${r.ok} out=${r.stdout} err=${r.stderr}`);
+      if (r.ok) {
+        return { ok: true, stdout: `Tintero iniciado (${profile.toUpperCase()}) · ${r.stdout}`, stderr: '' };
+      }
+      lastActionError = r.stderr || 'Fallo al lanzar tintero.exe';
+    }
+
+    // 2) Fallback: run tintero-qwen4.ps1 with full stdout/stderr logging
+    if (paths.tinteroScript) {
+      const psArgs = [
+        '-NoProfile',
+        '-WindowStyle',
+        'Hidden',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        paths.tinteroScript,
+        'on',
+        ...(profile === 'iq3' ? ['-Turbo'] : []),
+      ];
+      spawnLoggedDetached('powershell.exe', psArgs, {
+        cwd: path.dirname(paths.tinteroScript),
+      });
+      // Wait 1.5s to catch immediate PowerShell path errors!
+      await new Promise((res) => setTimeout(res, 1500));
+      if (lastActionError) {
+        return { ok: false, stdout: lastActionLog, stderr: lastActionError };
+      }
+      return {
+        ok: true,
+        stdout: `Iniciando tintero-qwen4.ps1 on${profile === 'iq3' ? ' -Turbo' : ''}…`,
+        stderr: '',
+      };
+    }
+
+    lastActionError = 'No se encontró tintero.exe ni tintero-qwen4.ps1 en E:\\ ni en C:\\';
+    return { ok: false, stderr: lastActionError };
+  }
+
+  if (engine === 'llama') {
+    if (action === 'stop') {
+      if (paths.qwenScript) {
+        await runCmd(
+          'powershell.exe',
+          ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', paths.qwenScript, 'off'],
+          12_000
+        );
+      }
+      await runCmd('taskkill', ['/F', '/IM', 'llama-server.exe'], 5000);
+      return { ok: true, stdout: 'llama-server detenido', stderr: '' };
+    }
+    if (paths.qwenScript) {
+      spawnLoggedDetached(
+        'powershell.exe',
+        ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', paths.qwenScript, 'on'],
+        { cwd: path.dirname(paths.qwenScript) }
+      );
+      await new Promise((res) => setTimeout(res, 1500));
+      if (lastActionError) return { ok: false, stdout: lastActionLog, stderr: lastActionError };
+      return { ok: true, stdout: 'Iniciando llama-server (qwen4.ps1 on)…', stderr: '' };
+    }
+    lastActionError = 'Script qwen4.ps1 no encontrado en Windows.';
+    return { ok: false, stderr: lastActionError };
   }
 
   if (engine === 'ollama') {
     if (action === 'stop') {
       return runCmd('taskkill', ['/F', '/IM', 'ollama.exe'], 5000);
     }
-    return runCmd('powershell.exe', ['-NoProfile', '-Command', 'Start-Process ollama -ArgumentList "serve" -WindowStyle Hidden'], 8000);
+    return runCmd(
+      'powershell.exe',
+      ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', 'Start-Process ollama -ArgumentList "serve" -WindowStyle Hidden'],
+      8000
+    );
   }
 
   if (engine === 'strata') {
     if (action === 'stop') {
       return runCmd('taskkill', ['/F', '/IM', 'strata.exe'], 5000);
     }
-    return { ok: false, stderr: 'Strata no está instalado todavía en Windows.' };
+    return { ok: false, stderr: 'Strata no está instalado todavía en Windows 11.' };
   }
 
   return { ok: false, stderr: 'Unknown engine' };
@@ -270,6 +510,8 @@ async function getFullStatusLinux() {
     port: Number(clanker?.port || 8085),
     gen_tps: clanker?.gen_tps ?? '0.0',
     mtp_pct: clanker?.mtp_pct ?? 0,
+    last_error: lastActionError,
+    last_action_at: lastActionAt,
     models: [
       { id: 'iq3', label: 'IQ3_XXS', desc: 'Rápido · ~130-167 tok/s' },
       { id: 'q4', label: 'Q4_K_M', desc: 'Alta calidad · Q4' },
@@ -286,6 +528,16 @@ async function getFullStatus() {
   return IS_WIN ? getFullStatusWindows() : getFullStatusLinux();
 }
 
+function readTailSafe(filePath, maxBytes = 4000) {
+  try {
+    if (!existsSync(filePath)) return null;
+    const content = readFileSync(filePath, 'utf8');
+    return content.slice(-maxBytes);
+  } catch {
+    return null;
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   if (!isAuthorized(req)) {
     return sendJson(res, 401, { error: 'Unauthorized' });
@@ -298,6 +550,29 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, st);
   }
 
+  if (req.method === 'GET' && url.pathname === '/logs') {
+    const eRoot = IS_WIN && existsSync('E:\\')
+      ? (() => {
+          try {
+            return readdirSync('E:\\').slice(0, 40);
+          } catch {
+            return [];
+          }
+        })()
+      : [];
+    return sendJson(res, 200, {
+      ok: true,
+      os: IS_WIN ? 'windows' : 'linux',
+      last_error: lastActionError,
+      last_action_at: lastActionAt,
+      action_log: readTailSafe(ACTION_LOG_FILE) || lastActionLog,
+      tintero_log: IS_WIN ? readTailSafe(path.join(os.tmpdir(), 'tintero-qwen4.log')) : null,
+      tintero_err_log: IS_WIN ? readTailSafe(path.join(os.tmpdir(), 'tintero-qwen4.err.log')) : null,
+      detected_paths: IS_WIN ? discoverWinPaths() : { clanker: CLANKER_SCRIPT },
+      e_drive_entries: eRoot,
+    });
+  }
+
   if (req.method === 'POST' && (url.pathname === '/start' || url.pathname === '/stop')) {
     const action = url.pathname.slice(1);
     const r = IS_WIN
@@ -306,7 +581,13 @@ const server = http.createServer(async (req, res) => {
         ? await runCmd(CLANKER_SCRIPT, [action], 15_000)
         : await runCmd('systemctl', ['--user', action, SERVICE_NAME], 15_000);
     const st = await getFullStatus();
-    return sendJson(res, r.ok ? 200 : 500, { ...st, ok: r.ok, action, stderr: r.stderr || undefined });
+    return sendJson(res, r.ok ? 200 : 500, {
+      ...st,
+      ok: r.ok,
+      action,
+      error: r.ok ? undefined : r.stderr || lastActionError,
+      stderr: r.stderr || undefined,
+    });
   }
 
   if (req.method === 'POST' && url.pathname === '/model') {
@@ -331,13 +612,19 @@ const server = http.createServer(async (req, res) => {
     const body = await readJsonBody(req);
     const engine = String(body?.engine || '');
     const action = body?.action === 'stop' ? 'stop' : 'start';
-    if (!['tintero', 'strata', 'ollama'].includes(engine)) {
-      return sendJson(res, 400, { error: 'engine must be tintero, strata or ollama' });
+    if (!['tintero', 'llama', 'strata', 'ollama'].includes(engine)) {
+      return sendJson(res, 400, { error: 'engine must be tintero, llama, strata or ollama' });
     }
     if (IS_WIN) {
       const r = await runWinEngineAction(engine, action);
       const st = await getFullStatus();
-      return sendJson(res, r.ok ? 200 : 500, { ...st, ok: r.ok, engine, action, error: r.ok ? undefined : r.stderr });
+      return sendJson(res, r.ok ? 200 : 500, {
+        ...st,
+        ok: r.ok,
+        engine,
+        action,
+        error: r.ok ? undefined : r.stderr || lastActionError,
+      });
     }
     if (engine === 'tintero') {
       const r = existsSync(CLANKER_SCRIPT)
@@ -346,7 +633,7 @@ const server = http.createServer(async (req, res) => {
       const st = await getFullStatus();
       return sendJson(res, r.ok ? 200 : 500, { ...st, ok: r.ok, engine, action, stderr: r.stderr || undefined });
     }
-    const unit = engine === 'strata' ? 'strata.service' : 'ollama.service';
+    const unit = engine === 'strata' ? 'strata.service' : engine === 'llama' ? 'llama-server.service' : 'ollama.service';
     const check = await checkUnitStateLinux(unit, 'user');
     if (!check.installed) {
       return sendJson(res, 404, { error: `El motor ${engine} (${unit}) no está instalado todavía en Arch Linux.` });
