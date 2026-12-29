@@ -521,12 +521,23 @@ export function createDevicesRoutes(
 ): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const terminalSessions = sharedTerminalSessions;
+  let devicesCache: { expiresAt: number; payload: { devices: DeviceSummary[] } } | null = null;
 
   const pruneTerminalSessions = pruneSharedTerminalSessions;
 
   app.use('*', requireAuth(db, ['full']), requireAdmin());
 
   app.get('/', async (c) => {
+    const forceRefresh = c.req.query('refresh') === '1';
+    if (
+      !forceRefresh &&
+      process.env.NODE_ENV !== 'test' &&
+      devicesCache &&
+      devicesCache.expiresAt > Date.now()
+    ) {
+      return c.json(devicesCache.payload);
+    }
+
     const nowIso = new Date().toISOString();
     const mac = config.wolMac ?? process.env.WOL_MAC ?? process.env.WOL_TARGET_MAC ?? '';
     const pcHost = (config.wolCheckHost ?? process.env.WOL_CHECK_HOST ?? '').trim();
@@ -559,16 +570,16 @@ export function createDevicesRoutes(
     const rootDisk = discosArr.find((d) => d.punto === '/') ?? discosArr[0];
     const loadArr = Array.isArray(hostObj.load_avg) ? hostObj.load_avg : [];
 
-    // Run Tailscale, LAN port probes, and Tintero check in parallel with tight timeouts (<450ms total)
+    // Run Tailscale, LAN port probes, and Tintero check in parallel with tight timeouts (<250ms total)
     const [tsPeers, sshReachable, smbReachable, moonlightReachable, tintero] = await Promise.all([
       readTailscalePeers(),
-      pcHost ? checkTcp(pcHost, pcPort, 250) : Promise.resolve(false),
-      pcHost ? checkTcp(pcHost, 445, 250) : Promise.resolve(false),
-      pcHost ? checkTcp(pcHost, 47989, 250) : Promise.resolve(false),
+      pcHost ? checkTcp(pcHost, pcPort, 180) : Promise.resolve(false),
+      pcHost ? checkTcp(pcHost, 445, 180) : Promise.resolve(false),
+      pcHost ? checkTcp(pcHost, 47989, 180) : Promise.resolve(false),
       Promise.race([
         checkTinteroStatus(config),
         new Promise<{ running: boolean; models: string[] }>((resolve) =>
-          setTimeout(() => resolve({ running: false, models: [] }), 450)
+          setTimeout(() => resolve({ running: false, models: [] }), 250)
         ),
       ]),
     ]);
@@ -741,7 +752,9 @@ export function createDevicesRoutes(
       checked_at: nowIso,
     };
 
-    return c.json({ devices: [homelabDevice, pcDevice, ipadDevice] });
+    const payload = { devices: [homelabDevice, pcDevice, ipadDevice] };
+    devicesCache = { expiresAt: Date.now() + 4000, payload };
+    return c.json(payload);
   });
 
   app.post('/:id/power', async (c) => {

@@ -22,7 +22,11 @@ function getDeviceImage(device: DeviceSummary) {
   return FRACTAL_NORTH_IMG;
 }
 import Animated, { FadeInDown } from 'react-native-reanimated';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
+
+const DEVICES_CACHE_KEY = 'kairos:devices:v1';
+let memoryDevicesCache: DeviceSummary[] | null = null;
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../lib/api';
 import { useTheme } from '../theme';
@@ -124,8 +128,8 @@ export function DevicesScreen({
   bottomInset = 100,
 }: DevicesScreenProps) {
   const { theme } = useTheme();
-  const [devices, setDevices] = useState<DeviceSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [devices, setDevices] = useState<DeviceSummary[]>(() => memoryDevicesCache ?? []);
+  const [loading, setLoading] = useState(() => !memoryDevicesCache);
   const [refreshing, setRefreshing] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -164,11 +168,15 @@ export function DevicesScreen({
     if (isRefresh) setRefreshing(true);
     try {
       const list = await api.getDevices();
+      memoryDevicesCache = list;
       setDevices(list);
+      AsyncStorage.setItem(DEVICES_CACHE_KEY, JSON.stringify(list)).catch(() => {});
     } catch {
       try {
         const status = await api.getControlStatus();
-        setDevices(buildFallbackDevices(status));
+        const fb = buildFallbackDevices(status);
+        memoryDevicesCache = fb;
+        setDevices(fb);
       } catch {
         // keep previous state
       }
@@ -179,6 +187,19 @@ export function DevicesScreen({
   }, []);
 
   useEffect(() => {
+    if (!memoryDevicesCache) {
+      AsyncStorage.getItem(DEVICES_CACHE_KEY)
+        .then((raw) => {
+          if (!raw) return;
+          const parsed = JSON.parse(raw) as DeviceSummary[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            memoryDevicesCache = parsed;
+            setDevices(parsed);
+            setLoading(false);
+          }
+        })
+        .catch(() => {});
+    }
     loadDevices();
   }, [loadDevices]);
 
