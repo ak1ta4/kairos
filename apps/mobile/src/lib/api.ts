@@ -15,6 +15,7 @@ import type {
   ExpenseListResponse,
   ExpenseSource,
   FeedResponse,
+  Fail2banStatusResponse,
   FileEntry,
   FileListResponse,
   FileRoot,
@@ -480,12 +481,27 @@ export const api = {
 
   async controlQbitTorrent(
     hash: string,
-    action: 'pause' | 'resume'
+    action: 'pause' | 'resume' | 'delete',
+    options?: { delete_files?: boolean }
   ): Promise<ControlActionResponse> {
     return request<ControlActionResponse>(
       `/api/control/qbittorrent/${encodeURIComponent(hash)}/${encodeURIComponent(action)}`,
-      { method: 'POST' }
+      {
+        method: 'POST',
+        body: options ? JSON.stringify(options) : undefined,
+      }
     );
+  },
+
+  async getFail2banStatus(): Promise<Fail2banStatusResponse> {
+    return request<Fail2banStatusResponse>('/api/control/fail2ban');
+  },
+
+  async unbanFail2banIp(ip: string, jail = 'sshd'): Promise<ControlActionResponse> {
+    return request<ControlActionResponse>('/api/control/fail2ban/unban', {
+      method: 'POST',
+      body: JSON.stringify({ ip, jail }),
+    });
   },
 
   async getNote(): Promise<QuickNote> {

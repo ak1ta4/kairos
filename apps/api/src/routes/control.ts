@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import dgram from 'node:dgram';
 import { readFileSync } from 'node:fs';
 import net from 'node:net';
@@ -509,26 +510,60 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
       if (!/^[a-fA-F0-9]{16,64}$/.test(hash) && hash !== 'all') {
         return c.json({ error: 'Invalid torrent hash' }, 400);
       }
-      if (action !== 'pause' && action !== 'resume') {
-        return c.json({ error: 'Action must be pause or resume' }, 400);
+      if (action !== 'pause' && action !== 'resume' && action !== 'delete') {
+        return c.json({ error: 'Action must be pause, resume or delete' }, 400);
       }
 
       const baseUrl = (process.env.QBITTORRENT_URL || 'http://172.30.0.13:8080').replace(/\/+$/, '');
       const now = new Date().toISOString();
-      const v5Endpoint = action === 'pause' ? 'stop' : 'start';
-      const v4Endpoint = action === 'pause' ? 'pause' : 'resume';
+      const qbitHeaders = {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Referer: `${baseUrl}/`,
+        Origin: baseUrl,
+      };
 
       try {
-        let res = await fetch(`${baseUrl}/api/v2/torrents/${v5Endpoint}`, {
+        let res: Response;
+        if (action === 'delete') {
+          const bodyJson = (await c.req.json().catch(() => ({}))) as { delete_files?: boolean };
+          const deleteFiles = bodyJson?.delete_files !== false;
+          res = await fetch(`${baseUrl}/api/v2/torrents/delete`, {
+            method: 'POST',
+            headers: qbitHeaders,
+            body: `hashes=${encodeURIComponent(hash)}&deleteFiles=${deleteFiles ? 'true' : 'false'}`,
+            signal: AbortSignal.timeout(5000),
+          });
+          if (!res.ok) {
+            db.prepare(
+              `INSERT INTO control_audit (user_id, action, target, result, created_at)
+               VALUES (?, 'qbit:delete', ?, ?, ?)`
+            ).run(auth.user.id, hash.slice(0, 12), `error: HTTP ${res.status}`, now);
+            return c.json({ error: `qBittorrent HTTP ${res.status}` }, 502);
+          }
+          db.prepare(
+            `INSERT INTO control_audit (user_id, action, target, result, created_at)
+             VALUES (?, 'qbit:delete', ?, ?, ?)`
+          ).run(auth.user.id, hash.slice(0, 12), deleteFiles ? 'ok:with_files' : 'ok:torrent_only', now);
+          return c.json({
+            ok: true,
+            action,
+            message: deleteFiles ? 'Torrent y archivos eliminados' : 'Torrent eliminado de la cola',
+          });
+        }
+
+        const v5Endpoint = action === 'pause' ? 'stop' : 'start';
+        const v4Endpoint = action === 'pause' ? 'pause' : 'resume';
+
+        res = await fetch(`${baseUrl}/api/v2/torrents/${v5Endpoint}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          headers: qbitHeaders,
           body: `hashes=${encodeURIComponent(hash)}`,
           signal: AbortSignal.timeout(4000),
         });
         if (res.status === 404) {
           res = await fetch(`${baseUrl}/api/v2/torrents/${v4Endpoint}`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            headers: qbitHeaders,
             body: `hashes=${encodeURIComponent(hash)}`,
             signal: AbortSignal.timeout(4000),
           });
@@ -556,6 +591,80 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
       }
     }
   );
+
+  app.get('/fail2ban', requireAuth(db, ['full']), requireAdmin(), async (c) => {
+    const runCmd = (cmd: string, args: string[]): Promise<string> =>
+      new Promise((resolve) => {
+        execFile(cmd, args, { timeout: 3000, encoding: 'utf8' }, (_err, stdout) => {
+          resolve(stdout || '');
+        });
+      });
+
+    const out = await runCmd('sudo', ['-n', 'fail2ban-client', 'status', 'sshd']);
+    const numMatch = (re: RegExp) => {
+      const m = out.match(re);
+      return m ? Number(m[1]) : 0;
+    };
+    const bannedLine = out.match(/Banned IP list:\s*(.*)/i)?.[1]?.trim() ?? '';
+    const bannedIps = bannedLine ? bannedLine.split(/\s+/).filter(Boolean) : [];
+
+    // Parse recent bans from fail2ban logs if available
+    const logOut = await runCmd('sudo', [
+      '-n',
+      'grep',
+      '-h',
+      ' Ban ',
+      '/var/log/fail2ban.log',
+      '/var/log/fail2ban.log.1',
+    ]);
+    const recentBans = logOut
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .slice(-15)
+      .reverse()
+      .map((line) => {
+        const m = line.match(/^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}).*\[([^\]]+)\]\s+Ban\s+(\S+)/);
+        if (!m) return null;
+        return { time: m[1], jail: m[2], ip: m[3] };
+      })
+      .filter((x): x is { time: string; jail: string; ip: string } => x !== null);
+
+    return c.json({
+      available: Boolean(out.trim()),
+      jail: 'sshd',
+      currently_failed: numMatch(/Currently failed:\s*(\d+)/i),
+      total_failed: numMatch(/Total failed:\s*(\d+)/i),
+      currently_banned: numMatch(/Currently banned:\s*(\d+)/i),
+      total_banned: numMatch(/Total banned:\s*(\d+)/i),
+      banned_ips: bannedIps,
+      recent_bans: recentBans,
+    });
+  });
+
+  app.post('/fail2ban/unban', requireAuth(db, ['full']), requireAdmin(), async (c) => {
+    const auth = c.get('auth');
+    const body = (await c.req.json().catch(() => null)) as { ip?: string; jail?: string } | null;
+    const ip = (body?.ip ?? '').trim();
+    const jail = (body?.jail ?? 'sshd').trim();
+    if (!/^[0-9a-fA-F:.]{3,45}$/.test(ip) || !/^[a-zA-Z0-9_-]{1,32}$/.test(jail)) {
+      return c.json({ error: 'Invalid IP or jail' }, 400);
+    }
+    const now = new Date().toISOString();
+    const ok = await new Promise<boolean>((resolve) => {
+      execFile('sudo', ['-n', 'fail2ban-client', 'set', jail, 'unbanip', ip], { timeout: 4000 }, (err) => {
+        resolve(!err);
+      });
+    });
+    db.prepare(
+      `INSERT INTO control_audit (user_id, action, target, result, created_at)
+       VALUES (?, 'fail2ban:unban', ?, ?, ?)`
+    ).run(auth.user.id, `${jail}:${ip}`, ok ? 'ok' : 'error', now);
+    if (!ok) {
+      return c.json({ error: `No se pudo desbanear ${ip}` }, 502);
+    }
+    return c.json({ ok: true, message: `IP ${ip} desbaneada de ${jail}` });
+  });
 
   app.get('/audit', requireAuth(db, ['full']), requireAdmin(), (c) => {
     const limitParam = Number(c.req.query('limit'));

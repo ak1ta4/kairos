@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Linking,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -36,6 +37,7 @@ import type {
   ContainerAction,
   ControlAuditEntry,
   ControlStatusResponse,
+  Fail2banStatusResponse,
   HomelabContainer,
   HomelabServiceItem,
   QbitQueueResponse,
@@ -50,7 +52,7 @@ interface ControlScreenProps {
 
 type SubTabKey = 'resumen' | 'contenedores' | 'descargas' | 'seguridad';
 type ContainerFilter = 'all' | 'running' | 'issues';
-type QbitFilter = 'all' | 'active' | 'completed';
+type QbitFilter = 'active' | 'completed';
 
 const SUB_TABS: ReadonlyArray<{ key: SubTabKey; label: string }> = [
   { key: 'resumen', label: 'Resumen' },
@@ -231,8 +233,10 @@ export function ControlScreen({
   const [audit, setAudit] = useState<ControlAuditEntry[]>([]);
   const [aiStatus, setAiStatus] = useState<AiStatusResponse | null>(null);
   const [qbit, setQbit] = useState<QbitQueueResponse | null>(null);
-  const [qbitFilter, setQbitFilter] = useState<QbitFilter>('all');
+  const [qbitFilter, setQbitFilter] = useState<QbitFilter>('active');
   const [qbitBusyHash, setQbitBusyHash] = useState<string | null>(null);
+  const [fail2ban, setFail2ban] = useState<Fail2banStatusResponse | null>(null);
+  const [unbanBusyIp, setUnbanBusyIp] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [offline, setOffline] = useState(false);
@@ -327,17 +331,19 @@ export function ControlScreen({
       }
     }
     try {
-      const [st, aud, prefs, qb, aiSt] = await Promise.all([
+      const [st, aud, prefs, qb, aiSt, f2b] = await Promise.all([
         api.getControlStatus(),
         api.getControlAudit().catch(() => []),
         api.getPreferences().catch(() => null),
         api.getQbitQueue().catch(() => null),
         api.getAiStatus().catch(() => null),
+        api.getFail2banStatus().catch(() => null),
       ]);
       setStatus(st);
       setAudit(aud);
       if (qb) setQbit(qb);
       if (aiSt) setAiStatus(aiSt);
+      if (f2b) setFail2ban(f2b);
       if (prefs) {
         setShortcutOrder(prefs.shortcut_order ?? []);
         cache.setPreferences(prefs).catch(() => {});
@@ -417,25 +423,96 @@ export function ControlScreen({
     try {
       await api.controlQbitTorrent(item.hash, nextAction);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      await new Promise((r) => setTimeout(r, 450));
       const updated = await api.getQbitQueue().catch(() => null);
       if (updated) setQbit(updated);
-    } catch {
+    } catch (err) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+      Alert.alert(
+        'Error en qBittorrent',
+        err instanceof Error ? err.message : 'No se pudo cambiar el estado del torrent.'
+      );
     } finally {
       setQbitBusyHash(null);
     }
   }
 
-  const filteredTorrents = useMemo(() => {
-    const list = qbit?.torrents ?? [];
-    if (qbitFilter === 'active') {
-      return list.filter((t) => t.progress < 1 || t.dlspeed > 0 || t.upspeed > 0);
+  function handleDeleteTorrent(item: QbitTorrentItem) {
+    if (qbitBusyHash) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    Alert.alert(
+      'Eliminar descarga',
+      `¿Cómo quieres eliminar "${item.name}"?`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Solo de la cola',
+          onPress: async () => {
+            setQbitBusyHash(item.hash);
+            try {
+              await api.controlQbitTorrent(item.hash, 'delete', { delete_files: false });
+              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+              await new Promise((r) => setTimeout(r, 400));
+              const updated = await api.getQbitQueue().catch(() => null);
+              if (updated) setQbit(updated);
+            } catch (err) {
+              Alert.alert('Error', err instanceof Error ? err.message : 'No se pudo eliminar.');
+            } finally {
+              setQbitBusyHash(null);
+            }
+          },
+        },
+        {
+          text: 'Borrar archivos del disco',
+          style: 'destructive',
+          onPress: async () => {
+            setQbitBusyHash(item.hash);
+            try {
+              await api.controlQbitTorrent(item.hash, 'delete', { delete_files: true });
+              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+              await new Promise((r) => setTimeout(r, 400));
+              const updated = await api.getQbitQueue().catch(() => null);
+              if (updated) setQbit(updated);
+            } catch (err) {
+              Alert.alert('Error', err instanceof Error ? err.message : 'No se pudo eliminar.');
+            } finally {
+              setQbitBusyHash(null);
+            }
+          },
+        },
+      ]
+    );
+  }
+
+  async function handleUnbanIp(ip: string) {
+    if (unbanBusyIp) return;
+    setUnbanBusyIp(ip);
+    try {
+      await api.unbanFail2banIp(ip, fail2ban?.jail || 'sshd');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      const updated = await api.getFail2banStatus().catch(() => null);
+      if (updated) setFail2ban(updated);
+    } catch (err) {
+      Alert.alert('Error', err instanceof Error ? err.message : 'No se pudo desbanear la IP.');
+    } finally {
+      setUnbanBusyIp(null);
     }
-    if (qbitFilter === 'completed') {
-      return list.filter((t) => t.progress >= 1);
-    }
-    return list;
-  }, [qbit?.torrents, qbitFilter]);
+  }
+
+  const activeTorrents = useMemo(
+    () => (qbit?.torrents ?? []).filter((t) => t.progress < 1),
+    [qbit?.torrents]
+  );
+
+  const completedTorrents = useMemo(
+    () => (qbit?.torrents ?? []).filter((t) => t.progress >= 1),
+    [qbit?.torrents]
+  );
+
+  const filteredTorrents = useMemo(
+    () => (qbitFilter === 'active' ? activeTorrents : completedTorrents),
+    [qbitFilter, activeTorrents, completedTorrents]
+  );
 
   function openContainerSheet(c: HomelabContainer) {
     Haptics.selectionAsync().catch(() => {});
@@ -1634,10 +1711,10 @@ export function ControlScreen({
                 <View style={[styles.qbitDivider, { backgroundColor: theme.separator }]} />
                 <View style={styles.qbitStatCol}>
                   <Text style={[styles.qbitStatLabel, { color: theme.textTertiary }]}>
-                    COLA
+                    EN COLA
                   </Text>
                   <Text style={[styles.qbitStatVal, { color: theme.text }]}>
-                    {qbit?.torrents?.length ?? 0}
+                    {activeTorrents.length}
                   </Text>
                 </View>
               </View>
@@ -1647,20 +1724,13 @@ export function ControlScreen({
             <View style={styles.filterRow}>
               {(
                 [
-                  { key: 'all', label: `Todos (${qbit?.torrents?.length ?? 0})` },
                   {
                     key: 'active',
-                    label: `Activos (${
-                      (qbit?.torrents ?? []).filter(
-                        (t) => t.progress < 1 || t.dlspeed > 0 || t.upspeed > 0
-                      ).length
-                    })`,
+                    label: `En cola (${activeTorrents.length})`,
                   },
                   {
                     key: 'completed',
-                    label: `Listos (${
-                      (qbit?.torrents ?? []).filter((t) => t.progress >= 1).length
-                    })`,
+                    label: `Completados (${completedTorrents.length})`,
                   },
                 ] as const
               ).map((f) => {
@@ -1703,7 +1773,9 @@ export function ControlScreen({
                 </Text>
               ) : filteredTorrents.length === 0 ? (
                 <Text style={[styles.emptyMsg, { color: theme.textSecondary }]}>
-                  No hay descargas en esta vista.
+                  {qbitFilter === 'active'
+                    ? 'No hay descargas activas en cola.'
+                    : 'No hay descargas completadas.'}
                 </Text>
               ) : (
                 filteredTorrents.map((t, idx) => {
@@ -1746,28 +1818,48 @@ export function ControlScreen({
                           </Text>
                         </View>
 
-                        <Pressable
-                          onPress={() => handleToggleTorrent(t)}
-                          disabled={busy}
-                          style={({ pressed }) => [
-                            styles.qbitToggleBtn,
-                            {
-                              backgroundColor: theme.glassFillSubtle,
-                              borderColor: theme.glassBorder,
-                              opacity: busy ? 0.5 : pressed ? 0.75 : 1,
-                            },
-                          ]}
-                        >
-                          {busy ? (
-                            <ActivityIndicator size="small" color={theme.accent} />
-                          ) : (
+                        <View style={styles.qbitActionsRow}>
+                          <Pressable
+                            onPress={() => handleToggleTorrent(t)}
+                            disabled={busy}
+                            style={({ pressed }) => [
+                              styles.qbitToggleBtn,
+                              {
+                                backgroundColor: theme.glassFillSubtle,
+                                borderColor: theme.glassBorder,
+                                opacity: busy ? 0.5 : pressed ? 0.75 : 1,
+                              },
+                            ]}
+                          >
+                            {busy ? (
+                              <ActivityIndicator size="small" color={theme.accent} />
+                            ) : (
+                              <Ionicons
+                                name={paused ? 'play' : 'pause'}
+                                size={15}
+                                color={paused ? theme.gruvGreen : theme.text}
+                              />
+                            )}
+                          </Pressable>
+                          <Pressable
+                            onPress={() => handleDeleteTorrent(t)}
+                            disabled={busy}
+                            style={({ pressed }) => [
+                              styles.qbitToggleBtn,
+                              {
+                                backgroundColor: theme.dangerSoft,
+                                borderColor: 'rgba(255,69,58,0.35)',
+                                opacity: busy ? 0.5 : pressed ? 0.75 : 1,
+                              },
+                            ]}
+                          >
                             <Ionicons
-                              name={paused ? 'play' : 'pause'}
+                              name="trash-outline"
                               size={15}
-                              color={paused ? theme.gruvGreen : theme.text}
+                              color={theme.gruvRed}
                             />
-                          )}
-                        </Pressable>
+                          </Pressable>
+                        </View>
                       </View>
                       <AnimatedBar pct={pct} color={barColor} height={4} />
                     </View>
@@ -2739,12 +2831,86 @@ export function ControlScreen({
           </View>
         ) : inspectSheet === 'fail2ban' ? (
           <View style={styles.inspectBody}>
-            <Text style={[styles.secDetailSub, { color: theme.text }]}>
-              Baneos activos ahora: {seg?.fail2ban_sshd?.activos ?? 0}
+            <View style={styles.secRuleRow}>
+              <Text style={[styles.secDetailSub, { color: theme.textSecondary }]}>
+                Baneos activos ahora
+              </Text>
+              <Text style={[styles.secRuleCount, { color: (fail2ban?.currently_banned ?? seg?.fail2ban_sshd?.activos ?? 0) > 0 ? theme.gruvYellow : theme.gruvGreen }]}>
+                {fail2ban?.currently_banned ?? seg?.fail2ban_sshd?.activos ?? 0}
+              </Text>
+            </View>
+            <View style={styles.secRuleRow}>
+              <Text style={[styles.secDetailSub, { color: theme.textSecondary }]}>
+                Total histórico bloqueado (SSH)
+              </Text>
+              <Text style={[styles.secRuleCount, { color: theme.text }]}>
+                {fail2ban?.total_banned ?? seg?.fail2ban_sshd?.totales ?? 0}
+              </Text>
+            </View>
+            {fail2ban ? (
+              <View style={styles.secRuleRow}>
+                <Text style={[styles.secDetailSub, { color: theme.textSecondary }]}>
+                  Intentos fallidos (actuales / totales)
+                </Text>
+                <Text style={[styles.secRuleCount, { color: theme.text }]}>
+                  {fail2ban.currently_failed} / {fail2ban.total_failed}
+                </Text>
+              </View>
+            ) : null}
+
+            <Text style={[styles.groupTitle, { color: theme.textTertiary, marginTop: 8 }]}>
+              IPS BANEADAS ACTUALMENTE
             </Text>
-            <Text style={[styles.secDetailSub, { color: theme.textSecondary }]}>
-              Total histórico bloqueado en SSH: {seg?.fail2ban_sshd?.totales ?? 0}
-            </Text>
+            {fail2ban && fail2ban.banned_ips.length > 0 ? (
+              fail2ban.banned_ips.map((ip) => (
+                <View
+                  key={ip}
+                  style={[
+                    styles.f2bIpRow,
+                    {
+                      backgroundColor: theme.glassFillSubtle,
+                      borderColor: theme.glassBorder,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.f2bIpText, { color: theme.text }]}>{ip}</Text>
+                  <Pressable
+                    onPress={() => handleUnbanIp(ip)}
+                    disabled={unbanBusyIp === ip}
+                    style={[
+                      styles.okBadge,
+                      { backgroundColor: theme.dangerSoft },
+                    ]}
+                  >
+                    <Text style={[styles.okBadgeText, { color: theme.gruvRed }]}>
+                      {unbanBusyIp === ip ? '…' : 'Desbanear'}
+                    </Text>
+                  </Pressable>
+                </View>
+              ))
+            ) : (
+              <Text style={[styles.secDetailSub, { color: theme.gruvGreen }]}>
+                Sin IPs baneadas actualmente · SSH limpio.
+              </Text>
+            )}
+
+            {fail2ban && fail2ban.recent_bans.length > 0 ? (
+              <>
+                <Text style={[styles.groupTitle, { color: theme.textTertiary, marginTop: 8 }]}>
+                  HISTORIAL RECIENTE DE BLOQUEOS
+                </Text>
+                {fail2ban.recent_bans.map((b, i) => (
+                  <View key={`${b.ip}-${i}`} style={styles.secRuleRow}>
+                    <Text style={[styles.f2bIpText, { color: theme.text }]}>
+                      {b.ip}
+                    </Text>
+                    <Text style={[styles.secDetailSub, { color: theme.textTertiary }]}>
+                      {b.time}
+                    </Text>
+                  </View>
+                ))}
+              </>
+            ) : null}
           </View>
         ) : inspectSheet === 'ai' ? (
           <View style={styles.inspectBody}>
@@ -3371,6 +3537,25 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  qbitActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  f2bIpRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  f2bIpText: {
+    fontSize: 13,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   filterRow: {
     flexDirection: 'row',

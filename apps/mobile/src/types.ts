@@ -343,6 +343,17 @@ export interface QbitQueueResponse {
   torrents: QbitTorrentItem[];
 }
 
+export interface Fail2banStatusResponse {
+  available: boolean;
+  jail: string;
+  currently_failed: number;
+  total_failed: number;
+  currently_banned: number;
+  total_banned: number;
+  banned_ips: string[];
+  recent_bans: Array<{ time: string; jail: string; ip: string }>;
+}
+
 export interface ControlActionResponse {
   ok: boolean;
   message?: string;
