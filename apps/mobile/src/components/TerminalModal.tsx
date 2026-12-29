@@ -14,7 +14,8 @@ import {
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { api, ApiError } from '../lib/api';
+import { WebView } from 'react-native-webview';
+import { api, ApiError, getStoredServerUrl } from '../lib/api';
 import { useTheme } from '../theme';
 import { GlassButton, GlassIconButton } from './Glass';
 import type { DeviceSummary, TerminalSnippet, UserPublic } from '../types';
@@ -65,6 +66,151 @@ const MONO_FONT = Platform.select({
   default: 'monospace',
 });
 
+const PTY_QUICK_KEYS: Array<{ label: string; seq: string; danger?: boolean }> = [
+  { label: 'Ctrl+C', seq: '\x03', danger: true },
+  { label: 'Esc', seq: '\x1b' },
+  { label: 'Tab', seq: '\t' },
+  { label: '↑', seq: '\x1b[A' },
+  { label: '↓', seq: '\x1b[B' },
+  { label: '←', seq: '\x1b[D' },
+  { label: '→', seq: '\x1b[C' },
+  { label: '|', seq: '|' },
+  { label: '/', seq: '/' },
+  { label: '~', seq: '~' },
+  { label: '-', seq: '-' },
+  { label: 'q', seq: 'q' },
+];
+
+function buildXtermHtml(wsUrl: string): string {
+  const safeUrl = JSON.stringify(wsUrl);
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css" />
+<style>
+  html, body, #term {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: #0E0E11;
+    overflow: hidden;
+    -webkit-user-select: none;
+  }
+  .xterm {
+    padding: 6px 8px;
+    height: 100%;
+    box-sizing: border-box;
+  }
+</style>
+</head>
+<body>
+<div id="term"></div>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js"></script>
+<script>
+  (function () {
+    const term = new window.Terminal({
+      cursorBlink: true,
+      fontSize: 12.5,
+      lineHeight: 1.18,
+      scrollback: 3000,
+      fontFamily: 'Menlo, ui-monospace, SFMono-Regular, monospace',
+      theme: {
+        background: '#0E0E11',
+        foreground: '#ECECEE',
+        cursor: '#FE8019',
+        cursorAccent: '#0E0E11',
+        selectionBackground: 'rgba(254, 128, 25, 0.32)',
+        black: '#1D2021',
+        red: '#FB4934',
+        green: '#B8BB26',
+        yellow: '#FABD2F',
+        blue: '#83A598',
+        magenta: '#D3869B',
+        cyan: '#8EC07C',
+        white: '#EBDBB2',
+        brightBlack: '#665C54',
+        brightRed: '#FB4934',
+        brightGreen: '#34C759',
+        brightYellow: '#FABD2F',
+        brightBlue: '#83A598',
+        brightMagenta: '#D3869B',
+        brightCyan: '#8EC07C',
+        brightWhite: '#FBF1C7',
+      },
+    });
+    const fitAddon = new window.FitAddon.FitAddon();
+    term.loadAddon(fitAddon);
+    term.open(document.getElementById('term'));
+    fitAddon.fit();
+
+    const baseWsUrl = ${safeUrl};
+    const wsUrl = baseWsUrl + '&cols=' + term.cols + '&rows=' + term.rows;
+    const ws = new WebSocket(wsUrl);
+
+    function sendResize() {
+      fitAddon.fit();
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+      }
+    }
+
+    ws.onopen = function () {
+      sendResize();
+      term.focus();
+    };
+    ws.onmessage = function (ev) {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'data' && typeof msg.data === 'string') {
+          term.write(msg.data);
+        } else if (msg.type === 'error') {
+          term.writeln('\\r\\n\\x1b[31mError: ' + (msg.message || 'SSH') + '\\x1b[0m');
+        } else if (msg.type === 'exit') {
+          term.writeln('\\r\\n\\x1b[33m[Sesión cerrada]\\x1b[0m');
+        }
+      } catch (e) {
+        term.write(ev.data);
+      }
+    };
+    ws.onclose = function () {
+      term.writeln('\\r\\n\\x1b[90m[Desconectado]\\x1b[0m');
+    };
+    ws.onerror = function () {
+      term.writeln('\\r\\n\\x1b[31m[Error de WebSocket SSH]\\x1b[0m');
+    };
+
+    term.onData(function (data) {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'input', data: data }));
+      }
+    });
+
+    window.addEventListener('resize', sendResize);
+
+    function handleNativeMsg(raw) {
+      try {
+        const msg = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (msg.type === 'input' && typeof msg.data === 'string' && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'input', data: msg.data }));
+          term.focus();
+        } else if (msg.type === 'resize') {
+          sendResize();
+        }
+      } catch (e) {}
+    }
+
+    window.addEventListener('message', function (e) { handleNativeMsg(e.data); });
+    document.addEventListener('message', function (e) { handleNativeMsg(e.data); });
+  })();
+</script>
+</body>
+</html>`;
+}
+
 export function TerminalModal({
   visible,
   onClose,
@@ -93,6 +239,8 @@ export function TerminalModal({
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState<number>(-1);
   const [snippets, setSnippets] = useState<TerminalSnippet[]>(DEFAULT_SNIPPETS);
+  const [serverUrl, setServerUrl] = useState<string>('');
+  const webViewRef = useRef<React.ComponentRef<typeof WebView>>(null);
 
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -115,6 +263,9 @@ export function TerminalModal({
       return;
     }
     if (isUnlocked) {
+      getStoredServerUrl()
+        .then((url) => setServerUrl(url))
+        .catch(() => {});
       api
         .getSnippets()
         .then((remote) => {
@@ -272,6 +423,23 @@ export function TerminalModal({
       setUnlocking(false);
     }
   }, [device?.id, isHomelab, unlockStep, usernameInput, passwordInput, totpInput, onUnlocked]);
+
+  const sendToPty = useCallback((data: string) => {
+    Haptics.selectionAsync().catch(() => {});
+    const payload = JSON.stringify({ type: 'input', data });
+    webViewRef.current?.injectJavaScript(
+      `window.dispatchEvent(new MessageEvent('message', { data: ${JSON.stringify(payload)} })); true;`
+    );
+  }, []);
+
+  const ptyHtml = useMemo(() => {
+    if (!isUnlocked || !terminalToken || !serverUrl) return null;
+    const wsBase = serverUrl.replace(/^http/i, 'ws').replace(/\/+$/, '');
+    const wsUrl = `${wsBase}/api/devices/terminal/ws?token=${encodeURIComponent(
+      terminalToken
+    )}&device=${encodeURIComponent(device?.id || 'homelab')}`;
+    return buildXtermHtml(wsUrl);
+  }, [isUnlocked, terminalToken, serverUrl, device?.id]);
 
   const handleLock = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -584,20 +752,20 @@ export function TerminalModal({
             ) : null}
           </ScrollView>
         ) : (
-          /* Termius Mobile Console */
+          /* Termius Mobile Interactive PTY Console (xterm.js + WebSocket) */
           <View style={styles.consoleWrap}>
             {/* Horizontal Snippets Bar */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="always"
               contentContainerStyle={styles.snippetsBar}
               style={styles.snippetsBarWrap}
             >
               {snippets.map((snip) => (
                 <Pressable
                   key={snip.id}
-                  onPress={() => executeCommand(snip.command)}
-                  disabled={running}
+                  onPress={() => sendToPty(`${snip.command}\r`)}
                   style={({ pressed }) => [
                     styles.snippetChip,
                     pressed && { opacity: 0.72, transform: [{ scale: 0.97 }] },
@@ -611,102 +779,55 @@ export function TerminalModal({
               ))}
             </ScrollView>
 
-            {/* Dark Monospace Scrollable Output */}
-            <ScrollView
-              ref={scrollRef}
-              style={styles.outputScroll}
-              contentContainerStyle={styles.outputContent}
-              keyboardDismissMode="on-drag"
-              keyboardShouldPersistTaps="handled"
-            >
-              {entries.length === 0 ? (
-                <View style={styles.emptyConsole}>
-                  <Text style={styles.emptyConsolePrompt}>
-                    {connectedSshUser || 'ssh'}@{device?.id ?? 'host'}:~$
-                  </Text>
-                  <Text style={styles.emptyConsoleHint}>
-                    Toca un snippet superior o escribe un comando para comenzar.
-                  </Text>
-                </View>
+            {/* Full Interactive xterm.js PTY WebView */}
+            <View style={styles.ptyWrap}>
+              {ptyHtml ? (
+                <WebView
+                  ref={webViewRef}
+                  source={{ html: ptyHtml }}
+                  originWhitelist={['*']}
+                  javaScriptEnabled
+                  domStorageEnabled
+                  keyboardDisplayRequiresUserAction={false}
+                  scrollEnabled={false}
+                  bounces={false}
+                  style={styles.ptyWebView}
+                />
               ) : (
-                entries.map((entry) => {
-                  const ok = entry.exitCode === 0;
-                  return (
-                    <View key={entry.id} style={styles.entryBlock}>
-                      <View style={styles.entryHeader}>
-                        <Text style={styles.entryPrompt} numberOfLines={2}>
-                          <Text style={{ color: '#FE8019' }}>$ </Text>
-                          {entry.command}
-                        </Text>
-                        <View style={styles.entryMeta}>
-                          <View
-                            style={[
-                              styles.exitBadge,
-                              {
-                                backgroundColor: ok
-                                  ? 'rgba(184, 187, 38, 0.16)'
-                                  : 'rgba(251, 73, 52, 0.18)',
-                              },
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.exitBadgeText,
-                                { color: ok ? '#B8BB26' : '#FB4934' },
-                              ]}
-                            >
-                              {entry.exitCode}
-                            </Text>
-                          </View>
-                          <Text style={styles.durationText}>
-                            {entry.durationMs}ms
-                          </Text>
-                        </View>
-                      </View>
-                      {entry.stdout ? (
-                        <Text selectable style={styles.stdoutText}>
-                          {entry.stdout.trimEnd()}
-                        </Text>
-                      ) : null}
-                      {entry.stderr ? (
-                        <Text selectable style={styles.stderrText}>
-                          {entry.stderr.trimEnd()}
-                        </Text>
-                      ) : null}
-                    </View>
-                  );
-                })
-              )}
-              {running && (
-                <View style={styles.runningRow}>
+                <View style={styles.ptyLoading}>
                   <ActivityIndicator size="small" color="#FE8019" />
-                  <Text style={styles.runningText}>Ejecutando…</Text>
+                  <Text style={styles.runningText}>Abriendo PTY interactiva…</Text>
                 </View>
               )}
-            </ScrollView>
+            </View>
 
             {/* Termius Quick-Key Toolbar above keyboard */}
-            <View style={styles.quickKeyBar}>
+            <View
+              style={[
+                styles.quickKeyBar,
+                { paddingBottom: Math.max(insets.bottom, 8) },
+              ]}
+            >
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 keyboardShouldPersistTaps="always"
                 contentContainerStyle={styles.quickKeyRow}
               >
-                {QUICK_KEYS.map((qk) => (
+                {PTY_QUICK_KEYS.map((qk) => (
                   <Pressable
                     key={qk.label}
-                    onPress={() => handleQuickKey(qk)}
+                    onPress={() => sendToPty(qk.seq)}
                     style={({ pressed }) => [
                       styles.quickKeyBtn,
-                      qk.kind === 'clear' && styles.quickKeyBtnClear,
+                      qk.danger && styles.quickKeyBtnClear,
                       pressed && { opacity: 0.7 },
                     ]}
                   >
                     <Text
                       style={[
                         styles.quickKeyText,
-                        qk.kind === 'clear' && { color: '#FB4934' },
+                        qk.danger && { color: '#FB4934' },
                       ]}
                     >
                       {qk.label}
@@ -714,41 +835,6 @@ export function TerminalModal({
                   </Pressable>
                 ))}
               </ScrollView>
-            </View>
-
-            {/* Command Input Bar */}
-            <View
-              style={[
-                styles.inputBar,
-                { paddingBottom: Math.max(insets.bottom, 10) },
-              ]}
-            >
-              <Text style={styles.inputPrompt}>$</Text>
-              <TextInput
-                ref={inputRef}
-                value={command}
-                onChangeText={setCommand}
-                placeholder="Escribe un comando…"
-                placeholderTextColor="#686872"
-                autoCapitalize="none"
-                autoCorrect={false}
-                spellCheck={false}
-                returnKeyType="send"
-                onSubmitEditing={() => executeCommand(command)}
-                style={styles.commandInput}
-              />
-              <Pressable
-                onPress={() => executeCommand(command)}
-                disabled={running || !command.trim()}
-                accessibilityLabel="Ejecutar comando"
-                style={({ pressed }) => [
-                  styles.runBtn,
-                  (!command.trim() || running) && { opacity: 0.4 },
-                  pressed && { transform: [{ scale: 0.94 }] },
-                ]}
-              >
-                <Ionicons name="return-down-back" size={18} color="#14110F" />
-              </Pressable>
             </View>
           </View>
         )}
@@ -891,6 +977,20 @@ const styles = StyleSheet.create({
   },
   consoleWrap: {
     flex: 1,
+  },
+  ptyWrap: {
+    flex: 1,
+    backgroundColor: '#0E0E11',
+  },
+  ptyWebView: {
+    flex: 1,
+    backgroundColor: '#0E0E11',
+  },
+  ptyLoading: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
   },
   snippetsBarWrap: {
     flexGrow: 0,

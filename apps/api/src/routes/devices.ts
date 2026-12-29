@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { Client as SshClient } from 'ssh2';
+import { WebSocketServer } from 'ws';
 import { z } from 'zod';
 import type { DeviceSummary, TerminalExecResponse } from '@kairos/shared';
 import {
@@ -392,28 +394,135 @@ function seedDefaultSnippetsIfEmpty(db: DatabaseSync, userId: number): void {
   }
 }
 
+const sharedTerminalSessions = new Map<string, TerminalSession>();
+
+function pruneSharedTerminalSessions(now: number) {
+  for (const [k, sess] of sharedTerminalSessions) {
+    if (sess.expiresAt <= now) {
+      if (sess.ssh) {
+        try {
+          sess.ssh.client.end();
+        } catch {
+          // ignore
+        }
+      }
+      sharedTerminalSessions.delete(k);
+    }
+  }
+}
+
+export function attachTerminalWs(server: HttpServer): void {
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (req: IncomingMessage, socket, head) => {
+    const rawUrl = req.url || '';
+    if (!rawUrl.startsWith('/api/devices/terminal/ws')) {
+      return;
+    }
+
+    const parsedUrl = new URL(rawUrl, 'http://localhost');
+    const token = (parsedUrl.searchParams.get('token') || '').trim();
+    const deviceId = (parsedUrl.searchParams.get('device') || 'homelab').trim();
+    const cols = Math.max(20, Math.min(300, Number(parsedUrl.searchParams.get('cols')) || 80));
+    const rows = Math.max(8, Math.min(120, Number(parsedUrl.searchParams.get('rows')) || 24));
+
+    const nowMs = Date.now();
+    pruneSharedTerminalSessions(nowMs);
+    const session = token ? sharedTerminalSessions.get(hashToken(token)) : undefined;
+
+    if (!session || session.expiresAt <= nowMs || !session.ssh || !session.ssh.alive) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    if (session.ssh.deviceId !== deviceId) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      session.expiresAt = Date.now() + TERMINAL_TTL_MS;
+      const sshClient = session.ssh!.client;
+
+      sshClient.shell({ term: 'xterm-256color', cols, rows }, (err, stream) => {
+        if (err) {
+          ws.send(JSON.stringify({ type: 'error', message: err.message }));
+          ws.close();
+          return;
+        }
+
+        ws.send(
+          JSON.stringify({
+            type: 'ready',
+            user: session.ssh!.username,
+            device: session.ssh!.deviceId,
+          })
+        );
+
+        stream.on('data', (chunk: Buffer) => {
+          if (ws.readyState === ws.OPEN) {
+            ws.send(JSON.stringify({ type: 'data', data: chunk.toString('utf8') }));
+          }
+        });
+
+        stream.stderr?.on('data', (chunk: Buffer) => {
+          if (ws.readyState === ws.OPEN) {
+            ws.send(JSON.stringify({ type: 'data', data: chunk.toString('utf8') }));
+          }
+        });
+
+        stream.on('close', () => {
+          if (ws.readyState === ws.OPEN) {
+            ws.send(JSON.stringify({ type: 'exit' }));
+            ws.close();
+          }
+        });
+
+        ws.on('message', (raw) => {
+          session.expiresAt = Date.now() + TERMINAL_TTL_MS;
+          try {
+            const msg = JSON.parse(raw.toString('utf8')) as {
+              type?: string;
+              data?: string;
+              cols?: number;
+              rows?: number;
+            };
+            if (msg.type === 'input' && typeof msg.data === 'string') {
+              stream.write(msg.data);
+            } else if (msg.type === 'resize') {
+              const nextCols = Math.max(20, Math.min(300, Number(msg.cols) || cols));
+              const nextRows = Math.max(8, Math.min(120, Number(msg.rows) || rows));
+              stream.setWindow(nextRows, nextCols, 0, 0);
+            }
+          } catch {
+            // Raw text fallback
+            stream.write(raw.toString('utf8'));
+          }
+        });
+
+        ws.on('close', () => {
+          try {
+            stream.end();
+          } catch {
+            // ignore
+          }
+        });
+      });
+    });
+  });
+}
+
 export function createDevicesRoutes(
   db: DatabaseSync,
   config: ControlConfig = {},
   rateLimiter = new LoginRateLimiter()
 ): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
-  const terminalSessions = new Map<string, TerminalSession>();
+  const terminalSessions = sharedTerminalSessions;
 
-  const pruneTerminalSessions = (now: number) => {
-    for (const [k, sess] of terminalSessions) {
-      if (sess.expiresAt <= now) {
-        if (sess.ssh) {
-          try {
-            sess.ssh.client.end();
-          } catch {
-            // ignore
-          }
-        }
-        terminalSessions.delete(k);
-      }
-    }
-  };
+  const pruneTerminalSessions = pruneSharedTerminalSessions;
 
   app.use('*', requireAuth(db, ['full']), requireAdmin());
 
