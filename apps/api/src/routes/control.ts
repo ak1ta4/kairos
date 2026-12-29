@@ -352,28 +352,26 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
     requireAuth(db, ['full', 'wol', 'mcp']),
     requireAdmin(),
     async (c) => {
-      const status = await checkTinteroStatus(config);
-      return c.json(status);
+      const base = await checkTinteroStatus(config);
+      const agentUrl = (config.tinteroAgentUrl ?? process.env.TINTERO_AGENT_URL ?? '').trim();
+      const agentToken = (config.tinteroAgentToken ?? process.env.TINTERO_AGENT_TOKEN ?? '').trim();
+      if (agentUrl && agentToken) {
+        try {
+          const res = await fetch(`${agentUrl.replace(/\/+$/, '')}/status`, {
+            headers: { Authorization: `Bearer ${agentToken}` },
+            signal: AbortSignal.timeout(4000),
+          });
+          if (res.ok) {
+            const agentData = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+            return c.json({ ...base, ...agentData });
+          }
+        } catch {
+          // fallback to base status
+        }
+      }
+      return c.json(base);
     }
   );
-
-  app.get('/tintero/status', requireAuth(db, ['full']), requireAdmin(), async (c) => {
-    const agentUrl = (config.tinteroAgentUrl ?? process.env.TINTERO_AGENT_URL ?? '').trim();
-    const agentToken = (config.tinteroAgentToken ?? process.env.TINTERO_AGENT_TOKEN ?? '').trim();
-    if (!agentUrl || !agentToken) {
-      return c.json({ ok: false, error: 'TINTERO_AGENT no configurado' }, 400);
-    }
-    try {
-      const res = await fetch(`${agentUrl.replace(/\/+$/, '')}/status`, {
-        headers: { Authorization: `Bearer ${agentToken}` },
-        signal: AbortSignal.timeout(4000),
-      });
-      const data = await res.json().catch(() => ({}));
-      return c.json(data, res.ok ? 200 : 502);
-    } catch (err) {
-      return c.json({ ok: false, error: err instanceof Error ? err.message : 'Agent unreachable' }, 502);
-    }
-  });
 
   app.post('/tintero/model', requireAuth(db, ['full']), requireAdmin(), async (c) => {
     const auth = c.get('auth');
