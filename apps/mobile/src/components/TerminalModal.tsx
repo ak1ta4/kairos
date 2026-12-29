@@ -146,6 +146,13 @@ function buildXtermHtml(wsUrl: string): string {
     const fitAddon = new window.FitAddon.FitAddon();
     term.loadAddon(fitAddon);
     term.open(document.getElementById('term'));
+    const helperTa = document.querySelector('.xterm-helper-textarea');
+    if (helperTa) {
+      helperTa.setAttribute('autocomplete', 'off');
+      helperTa.setAttribute('autocorrect', 'off');
+      helperTa.setAttribute('autocapitalize', 'off');
+      helperTa.setAttribute('spellcheck', 'false');
+    }
     fitAddon.fit();
 
     const baseWsUrl = ${safeUrl};
@@ -839,6 +846,7 @@ export function TerminalModal({
                   javaScriptEnabled
                   domStorageEnabled
                   keyboardDisplayRequiresUserAction={false}
+                  hideKeyboardAccessoryView
                   scrollEnabled={false}
                   bounces={false}
                   onMessage={(e) => {
