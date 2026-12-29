@@ -32,8 +32,10 @@ import type {
   TerminalUnlockResponse,
   TinteroAction,
   TokenScope,
+  TotpSetupResponse,
   UserPreferences,
   UserPublic,
+  UserRole,
 } from '../types';
 
 const TOKEN_KEY = 'kairos_auth_token';
@@ -262,6 +264,36 @@ export const api = {
     return data as UserPublic;
   },
 
+  async changePassword(
+    current_password: string,
+    new_password: string
+  ): Promise<void> {
+    await request('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, new_password }),
+    });
+  },
+
+  async setupTotp(): Promise<TotpSetupResponse> {
+    return request<TotpSetupResponse>('/api/auth/totp/setup', {
+      method: 'POST',
+    });
+  },
+
+  async verifyTotp(code: string): Promise<void> {
+    await request('/api/auth/totp/verify', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+  },
+
+  async disableTotp(code: string): Promise<void> {
+    await request('/api/auth/totp/disable', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+  },
+
   async getSubscriptions(): Promise<Subscription[]> {
     const data = await request<
       { subscriptions?: Subscription[]; items?: Subscription[] } | Subscription[]
@@ -438,6 +470,56 @@ export const api = {
     return request<CreateTokenResponse>('/api/tokens', {
       method: 'POST',
       body: JSON.stringify({ name, scope }),
+    });
+  },
+
+  async deleteToken(id: number): Promise<void> {
+    await request<void>(`/api/tokens/${id}`, { method: 'DELETE' });
+  },
+
+  async listUsers(): Promise<UserPublic[]> {
+    const data = await request<{ users?: UserPublic[] } | UserPublic[]>('/api/users');
+    return Array.isArray(data) ? data : data.users ?? [];
+  },
+
+  async createUser(input: {
+    username: string;
+    password: string;
+    role: UserRole;
+    ai_daily_limit: number;
+  }): Promise<UserPublic> {
+    const data = await request<{ user?: UserPublic } & Partial<UserPublic>>(
+      '/api/users',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+    return data.user ?? (data as UserPublic);
+  },
+
+  async updateUser(
+    id: number,
+    patch: Partial<{
+      role: UserRole;
+      ai_daily_limit: number;
+      active: boolean;
+      password: string;
+    }>
+  ): Promise<UserPublic> {
+    const data = await request<{ user?: UserPublic } & Partial<UserPublic>>(
+      `/api/users/${id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    );
+    return data.user ?? (data as UserPublic);
+  },
+
+  async revokeUserSessions(id: number): Promise<{ ok?: boolean; revoked?: number }> {
+    return request<{ ok?: boolean; revoked?: number }>(`/api/users/${id}/sessions`, {
+      method: 'DELETE',
     });
   },
 

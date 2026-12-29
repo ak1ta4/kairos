@@ -225,6 +225,7 @@ function KairosShell() {
             user={user}
             topInset={contentTopInset}
             bottomInset={bottomChromeHeight}
+            onUserUpdated={(updated) => setUser(updated)}
             onLoggedOut={() => {
               setUser(null);
               setActiveTab('subscriptions');

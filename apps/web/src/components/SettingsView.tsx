@@ -40,11 +40,13 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
   // API Tokens
   const [tokens, setTokens] = useState<ApiTokenPublic[]>([]);
   const [tokenName, setTokenName] = useState('');
-  const [tokenScope, setTokenScope] = useState<TokenScope>('feed');
+  const [tokenScope, setTokenScope] = useState<TokenScope>('mcp');
   const [createdPlainToken, setCreatedPlainToken] = useState<string | null>(null);
+  const [createdTokenScope, setCreatedTokenScope] = useState<TokenScope | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<'url' | 'body' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'url' | 'body' | 'mado' | null>(null);
   const [applePayBusy, setApplePayBusy] = useState(false);
+  const [madoBusy, setMadoBusy] = useState(false);
   const [tokenError, setTokenError] = useState<string | null>(null);
 
   // Admin Users
@@ -157,10 +159,29 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
     try {
       const res = await api.createToken({ name: tokenName.trim(), scope: tokenScope });
       setCreatedPlainToken(res.token);
+      setCreatedTokenScope(tokenScope);
       setTokenName('');
       await loadTokensAndUsers();
     } catch (err) {
       setTokenError(err instanceof ApiError ? err.message : 'No se pudo crear el token.');
+    }
+  }
+
+  async function handleGenerateMadoToken() {
+    setMadoBusy(true);
+    setTokenError(null);
+    try {
+      const res = await api.createToken({
+        name: 'Mado Windows 11',
+        scope: 'mcp',
+      });
+      setCreatedPlainToken(res.token);
+      setCreatedTokenScope('mcp');
+      await loadTokensAndUsers();
+    } catch (err) {
+      setTokenError(err instanceof ApiError ? err.message : 'No se pudo generar el token para Mado.');
+    } finally {
+      setMadoBusy(false);
     }
   }
 
@@ -173,6 +194,7 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
         scope: 'expense',
       });
       setCreatedPlainToken(res.token);
+      setCreatedTokenScope('expense');
       await loadTokensAndUsers();
     } catch (err) {
       setTokenError(err instanceof ApiError ? err.message : 'No se pudo generar el token Apple Pay.');
@@ -201,7 +223,7 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
     }
   }
 
-  async function copySnippet(text: string, key: 'url' | 'body') {
+  async function copySnippet(text: string, key: 'url' | 'body' | 'mado') {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
@@ -480,9 +502,22 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
 
       {/* API Tokens */}
       <div className="glass-card space-y-5 p-5 sm:p-6">
-        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-          <KeyRound className="h-4 w-4 text-[var(--accent)]" />
-          Tokens de API (Mado, MCP, Apple Pay, Atajos iOS)
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+            <KeyRound className="h-4 w-4 text-[var(--accent)]" />
+            Tokens de API (Mado, MCP, Apple Pay, Atajos iOS)
+          </div>
+          {user.role === 'admin' && (
+            <button
+              type="button"
+              disabled={madoBusy}
+              onClick={() => void handleGenerateMadoToken()}
+              className="btn-secondary py-1.5 text-xs"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              {madoBusy ? 'Generando…' : 'Generar token Mado'}
+            </button>
+          )}
         </div>
 
         <form onSubmit={handleCreateToken} className="flex flex-col gap-2.5 sm:flex-row">
@@ -529,6 +564,31 @@ export function SettingsView({ user, onUserUpdated, onLogout }: SettingsViewProp
             <div className="mt-2 break-all font-mono text-xs text-[var(--text-primary)]">
               {createdPlainToken}
             </div>
+            {(createdTokenScope === 'mcp' || createdTokenScope === 'full') && (
+              <div className="mt-3 space-y-1.5 rounded-xl bg-black/20 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Snippet para %APPDATA%\mado\config.toml
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copySnippet(
+                        `kairos_url = "${window.location.origin}"\nkairos_token = "${createdPlainToken}"`,
+                        'mado'
+                      )
+                    }
+                    className="pressable inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                  >
+                    {copiedKey === 'mado' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    {copiedKey === 'mado' ? 'Copiado' : 'Copiar TOML'}
+                  </button>
+                </div>
+                <pre className="whitespace-pre-wrap break-all font-mono text-[11px] text-[var(--text-primary)]">
+                  {`kairos_url = "${window.location.origin}"\nkairos_token = "${createdPlainToken}"`}
+                </pre>
+              </div>
+            )}
           </div>
         )}
 

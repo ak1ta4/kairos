@@ -109,6 +109,19 @@ export interface ApiTokenPublic {
   created_at: string;
 }
 
+export interface TotpSetupResponse {
+  secret: string;
+  otpauth_uri: string;
+}
+
+export interface UserSessionPublic {
+  id: number;
+  device_id: string | null;
+  device_label: string | null;
+  created_at: string;
+  expires_at: string;
+}
+
 export interface CalendarDayBucket {
   day: number;
   date: string; // YYYY-MM-DD
