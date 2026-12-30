@@ -60,7 +60,9 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
       const msg =
         err instanceof ApiError
           ? err.message
-          : 'No se pudo conectar con el servidor.';
+          : err instanceof Error && err.message
+            ? `Error de conexión: ${err.message}`
+            : 'No se pudo conectar con el servidor.';
       setError(msg);
       if (msg.toLowerCase().includes('totp') || msg.toLowerCase().includes('2fa')) {
         setShowTotp(true);

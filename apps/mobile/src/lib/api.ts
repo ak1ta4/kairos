@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { cache } from './cache';
 import type {
   AiAskResponse,
@@ -57,16 +58,57 @@ function generateDeviceId(): string {
   return `ios-${Date.now().toString(36)}-${rand()}${rand()}`;
 }
 
+async function safeStoreGet(key: string): Promise<string | null> {
+  try {
+    const v = await SecureStore.getItemAsync(key);
+    if (v != null) return v;
+  } catch {
+    // Sideloaded apps without Keychain entitlement (-34018) fall back to AsyncStorage
+  }
+  try {
+    return await AsyncStorage.getItem(`@kairos_kv:${key}`);
+  } catch {
+    return null;
+  }
+}
+
+async function safeStoreSet(key: string, value: string): Promise<void> {
+  try {
+    await SecureStore.setItemAsync(key, value);
+    return;
+  } catch {
+    // Fallback to AsyncStorage if Keychain is unavailable under free Apple ID signing
+  }
+  try {
+    await AsyncStorage.setItem(`@kairos_kv:${key}`, value);
+  } catch {
+    // Keep value in memory cache
+  }
+}
+
+async function safeStoreDelete(key: string): Promise<void> {
+  try {
+    await SecureStore.deleteItemAsync(key);
+  } catch {
+    // ignore
+  }
+  try {
+    await AsyncStorage.removeItem(`@kairos_kv:${key}`);
+  } catch {
+    // ignore
+  }
+}
+
 export async function getOrCreateDeviceId(): Promise<string> {
   if (cachedDeviceId) return cachedDeviceId;
-  const saved = await SecureStore.getItemAsync(DEVICE_ID_KEY);
+  const saved = await safeStoreGet(DEVICE_ID_KEY);
   if (saved && saved.trim()) {
     cachedDeviceId = saved.trim();
     return cachedDeviceId;
   }
   const fresh = generateDeviceId();
   cachedDeviceId = fresh;
-  await SecureStore.setItemAsync(DEVICE_ID_KEY, fresh);
+  await safeStoreSet(DEVICE_ID_KEY, fresh);
   return fresh;
 }
 
@@ -76,7 +118,7 @@ export function normalizeServerUrl(url: string): string {
 
 export async function getStoredServerUrl(): Promise<string> {
   if (cachedServerUrl) return cachedServerUrl;
-  const saved = await SecureStore.getItemAsync(SERVER_URL_KEY);
+  const saved = await safeStoreGet(SERVER_URL_KEY);
   const normalized = saved ? normalizeServerUrl(saved) : '';
   if (!normalized) {
     cachedServerUrl = DEFAULT_SERVER_URL;
@@ -84,7 +126,7 @@ export async function getStoredServerUrl(): Promise<string> {
   }
   if (BLOCKED_SERVER_URLS.has(normalized)) {
     cachedServerUrl = DEFAULT_SERVER_URL;
-    await SecureStore.setItemAsync(SERVER_URL_KEY, DEFAULT_SERVER_URL);
+    await safeStoreSet(SERVER_URL_KEY, DEFAULT_SERVER_URL);
     return cachedServerUrl;
   }
   cachedServerUrl = normalized;
@@ -94,13 +136,13 @@ export async function getStoredServerUrl(): Promise<string> {
 export async function setStoredServerUrl(url: string): Promise<string> {
   const normalized = normalizeServerUrl(url);
   cachedServerUrl = normalized;
-  await SecureStore.setItemAsync(SERVER_URL_KEY, normalized);
+  await safeStoreSet(SERVER_URL_KEY, normalized);
   return normalized;
 }
 
 export async function getStoredToken(): Promise<string | null> {
   if (cachedToken) return cachedToken;
-  const saved = await SecureStore.getItemAsync(TOKEN_KEY);
+  const saved = await safeStoreGet(TOKEN_KEY);
   cachedToken = saved;
   return saved;
 }
@@ -108,9 +150,9 @@ export async function getStoredToken(): Promise<string | null> {
 export async function setStoredToken(token: string | null): Promise<void> {
   cachedToken = token;
   if (token) {
-    await SecureStore.setItemAsync(TOKEN_KEY, token);
+    await safeStoreSet(TOKEN_KEY, token);
   } else {
-    await SecureStore.deleteItemAsync(TOKEN_KEY);
+    await safeStoreDelete(TOKEN_KEY);
   }
 }
 
