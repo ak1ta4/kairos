@@ -83,8 +83,10 @@ const PTY_QUICK_KEYS: Array<{ label: string; seq: string; danger?: boolean }> = 
   { label: '-', seq: '-' },
 ];
 
-function buildXtermHtml(wsUrl: string): string {
+function buildXtermHtml(wsUrl: string, token: string, deviceId: string): string {
   const safeUrl = JSON.stringify(wsUrl);
+  const safeToken = JSON.stringify(token);
+  const safeDevice = JSON.stringify(deviceId);
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -156,8 +158,7 @@ function buildXtermHtml(wsUrl: string): string {
     }
     fitAddon.fit();
 
-    const baseWsUrl = ${safeUrl};
-    const wsUrl = baseWsUrl + '&cols=' + term.cols + '&rows=' + term.rows;
+    const wsUrl = ${safeUrl};
     const ws = new WebSocket(wsUrl);
 
     function sendResize() {
@@ -168,7 +169,14 @@ function buildXtermHtml(wsUrl: string): string {
     }
 
     ws.onopen = function () {
-      sendResize();
+      // Send auth token in first JSON handshake frame (never in URL query string)
+      ws.send(JSON.stringify({
+        type: 'auth',
+        token: ${safeToken},
+        device: ${safeDevice},
+        cols: term.cols,
+        rows: term.rows,
+      }));
       term.focus();
     };
     ws.onmessage = function (ev) {
@@ -519,10 +527,8 @@ export function TerminalModal({
   const ptyHtml = useMemo(() => {
     if (!isUnlocked || !terminalToken || !serverUrl) return null;
     const wsBase = serverUrl.replace(/^http/i, 'ws').replace(/\/+$/, '');
-    const wsUrl = `${wsBase}/api/devices/terminal/ws?token=${encodeURIComponent(
-      terminalToken
-    )}&device=${encodeURIComponent(device?.id || 'homelab')}`;
-    return buildXtermHtml(wsUrl);
+    const wsUrl = `${wsBase}/api/devices/terminal/ws`;
+    return buildXtermHtml(wsUrl, terminalToken, device?.id || 'homelab');
   }, [isUnlocked, terminalToken, serverUrl, device?.id]);
 
   const handleLock = useCallback(() => {

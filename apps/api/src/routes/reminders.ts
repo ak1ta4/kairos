@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import {
@@ -296,6 +297,116 @@ export function createFeedRoutes(db: DatabaseSync): Hono<AppEnv> {
     const etag = computeWeakEtag(
       JSON.stringify({ text: finalText, items: feed.items, note })
     );
+    if (matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
+      return c.body(null, 304, { ETag: etag });
+    }
+    return c.body(JSON.stringify(payload), 200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      ETag: etag,
+    });
+  });
+
+  app.get('/widget', requireAuth(db, ['feed', 'full', 'mcp']), requireAdmin(), (c) => {
+    const auth = c.get('auth');
+    const now = new Date();
+    const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+    // 1. Homelab live snapshot (ServerCat-style)
+    const snapshotPath = process.env.HOMELAB_SNAPSHOT_PATH ?? '/var/lib/homelab-estado/snapshot.json';
+    let homelab = {
+      online: false,
+      cpu_load: 0,
+      ram_pct: 0,
+      ram_used_gb: 0,
+      ram_total_gb: 0,
+      gpu_temp_c: null as number | null,
+      gpu_util_pct: null as number | null,
+      docker_running: 0,
+      docker_total: 0,
+    };
+    try {
+      const snap = JSON.parse(readFileSync(snapshotPath, 'utf8')) as Record<string, any>;
+      const ramUsed = Number(snap?.memoria?.ram_usada_mib ?? 0);
+      const ramTotal = Number(snap?.memoria?.ram_total_mib ?? 0);
+      const loadArr = Array.isArray(snap?.host?.load_avg) ? snap.host.load_avg : [];
+      homelab = {
+        online: true,
+        cpu_load: Number(Number(loadArr[0] ?? 0).toFixed(2)),
+        ram_pct: ramTotal > 0 ? Math.round((ramUsed / ramTotal) * 100) : 0,
+        ram_used_gb: Number((ramUsed / 1024).toFixed(1)),
+        ram_total_gb: Number((ramTotal / 1024).toFixed(1)),
+        gpu_temp_c: typeof snap?.gpu?.temp_c === 'number' ? Math.round(snap.gpu.temp_c) : null,
+        gpu_util_pct: typeof snap?.gpu?.uso_pct === 'number' ? Math.round(snap.gpu.uso_pct) : null,
+        docker_running: Number(snap?.docker?.running ?? 0),
+        docker_total: Number(snap?.docker?.total ?? 0),
+      };
+    } catch {
+      // snapshot unavailable
+    }
+
+    // 2. Spending / Subscriptions summary for current month
+    const subRows = db
+      .prepare("SELECT * FROM subscriptions WHERE user_id = ? AND status = 'active' ORDER BY next_charge_date ASC")
+      .all(auth.user.id) as Record<string, unknown>[];
+    const subs = subRows.map(toSubscription);
+    const expRow = db
+      .prepare('SELECT COALESCE(SUM(amount_eur), 0) AS total FROM expenses WHERE user_id = ? AND expense_date LIKE ?')
+      .get(auth.user.id, `${ym}%`) as { total?: number } | undefined;
+    const subsMonthly = subs.reduce((acc, s) => {
+      if (s.billing_cycle === 'yearly') return acc + s.amount_eur / 12;
+      if (s.billing_cycle === 'weekly') return acc + s.amount_eur * 4.33;
+      return acc + s.amount_eur;
+    }, 0);
+    const totalMonthEur = Number((subsMonthly + Number(expRow?.total ?? 0)).toFixed(2));
+    const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const upcoming = subs.slice(0, 3).map((s) => {
+      const targetMs = new Date(`${s.next_charge_date}T00:00:00`).getTime();
+      const daysUntil = Number.isFinite(targetMs) ? Math.max(0, Math.round((targetMs - todayMs) / 86_400_000)) : 0;
+      return {
+        name: s.name,
+        amount_eur: Number(s.amount_eur.toFixed(2)),
+        next_charge_date: s.next_charge_date,
+        days_until: daysUntil,
+      };
+    });
+
+    // 3. Reminders & Lock Screen single-text feed
+    const remRows = db
+      .prepare(
+        'SELECT * FROM reminders WHERE user_id = ? AND done = 0 ORDER BY position ASC, priority DESC, due_at ASC, id DESC'
+      )
+      .all(auth.user.id) as Record<string, unknown>[];
+    const remindersList = remRows.map(toReminder);
+    const note = getQuickNote(db, auth.user.id);
+    const feed = buildSingleTextFeed(remindersList, subs, { maxChars: 120 });
+    const pinnedText = note.pinned ? note.text.trim() : '';
+    const feedText = pinnedText
+      ? feed.items.length > 0
+        ? `${pinnedText} · ${feed.text}`.slice(0, 120)
+        : pinnedText.slice(0, 120)
+      : feed.text;
+
+    const payload = {
+      updated_at: now.toISOString(),
+      homelab,
+      spending: {
+        month: ym,
+        total_eur: totalMonthEur,
+        subs_count: subs.length,
+        upcoming,
+      },
+      reminders: {
+        feed_text: feedText,
+        pending_count: remindersList.length,
+        items: remindersList.slice(0, 4).map((r) => ({
+          id: r.id,
+          text: r.text,
+          due_at: r.due_at,
+        })),
+      },
+    };
+
+    const etag = computeWeakEtag(JSON.stringify({ homelab, spending: payload.spending, reminders: payload.reminders }));
     if (matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
       return c.body(null, 304, { ETag: etag });
     }

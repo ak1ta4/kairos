@@ -5,10 +5,29 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#141418"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "enabled": true,
+      "fallbackToCacheTimeout": 0,
+      "checkAutomatically": "ON_LOAD"
+    },
     "newArchEnabled": false,
     "ios": {
       "bundleIdentifier": "com.akit4.kairos",
       "supportsTablet": false,
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.akit4.kairos"
+        ]
+      },
       "infoPlist": {
         "CADisableMinimumFrameDurationOnPhone": true,
         "NSLocalNetworkUsageDescription": "Kairos se conecta a tu homelab en la red local o Tailscale.",
@@ -20,11 +39,12 @@
       [
         "expo-notifications",
         {
-          "color": "#6366F1"
+          "color": "#FE8019"
         }
       ],
       "expo-sharing",
-      "expo-video"
+      "expo-video",
+      "./plugins/withKairosWidgets"
     ]
   }
 }

@@ -61,6 +61,10 @@ export function createApp(options: CreateAppOptions = {}): {
     c.header('X-Frame-Options', 'DENY');
     c.header('Referrer-Policy', 'no-referrer');
     c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    const proto = c.req.header('x-forwarded-proto') || '';
+    if (proto === 'https' || process.env.COOKIE_SECURE === 'true') {
+      c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
   });
 
   app.get('/api/health', (c) => {

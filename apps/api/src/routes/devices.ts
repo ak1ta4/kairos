@@ -421,94 +421,138 @@ export function attachTerminalWs(server: HttpServer): void {
     }
 
     const parsedUrl = new URL(rawUrl, 'http://localhost');
-    const token = (parsedUrl.searchParams.get('token') || '').trim();
-    const deviceId = (parsedUrl.searchParams.get('device') || 'homelab').trim();
-    const cols = Math.max(20, Math.min(300, Number(parsedUrl.searchParams.get('cols')) || 80));
-    const rows = Math.max(8, Math.min(120, Number(parsedUrl.searchParams.get('rows')) || 24));
-
-    const nowMs = Date.now();
-    pruneSharedTerminalSessions(nowMs);
-    const session = token ? sharedTerminalSessions.get(hashToken(token)) : undefined;
-
-    if (!session || session.expiresAt <= nowMs || !session.ssh || !session.ssh.alive) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-
-    if (session.ssh.deviceId !== deviceId) {
-      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
-      socket.destroy();
-      return;
-    }
+    const queryToken = (parsedUrl.searchParams.get('token') || '').trim();
+    const queryDevice = (parsedUrl.searchParams.get('device') || 'homelab').trim();
+    const queryCols = Math.max(20, Math.min(300, Number(parsedUrl.searchParams.get('cols')) || 80));
+    const queryRows = Math.max(8, Math.min(120, Number(parsedUrl.searchParams.get('rows')) || 24));
 
     wss.handleUpgrade(req, socket, head, (ws) => {
-      session.expiresAt = Date.now() + TERMINAL_TTL_MS;
-      const sshClient = session.ssh!.client;
+      let authenticated = false;
+      let streamRef: { write: (d: string) => void; setWindow: (r: number, c: number, h: number, w: number) => void; end: () => void } | null = null;
+      let activeSession: TerminalSession | null = null;
 
-      sshClient.shell({ term: 'xterm-256color', cols, rows }, (err, stream) => {
-        if (err) {
-          ws.send(JSON.stringify({ type: 'error', message: err.message }));
-          ws.close();
+      const startShell = (token: string, deviceId: string, cols: number, rows: number) => {
+        const nowMs = Date.now();
+        pruneSharedTerminalSessions(nowMs);
+        const session = token ? sharedTerminalSessions.get(hashToken(token)) : undefined;
+
+        if (!session || session.expiresAt <= nowMs || !session.ssh || !session.ssh.alive) {
+          ws.send(JSON.stringify({ type: 'error', message: 'Sesión terminal no autorizada o expirada' }));
+          ws.close(4001, 'Unauthorized');
+          return;
+        }
+        if (session.ssh.deviceId !== deviceId) {
+          ws.send(JSON.stringify({ type: 'error', message: 'Dispositivo no autorizado para esta sesión' }));
+          ws.close(4003, 'Forbidden');
           return;
         }
 
-        ws.send(
-          JSON.stringify({
-            type: 'ready',
-            user: session.ssh!.username,
-            device: session.ssh!.deviceId,
-          })
-        );
+        authenticated = true;
+        activeSession = session;
+        session.expiresAt = Date.now() + TERMINAL_TTL_MS;
+        const sshClient = session.ssh.client;
 
-        stream.on('data', (chunk: Buffer) => {
-          if (ws.readyState === ws.OPEN) {
-            ws.send(JSON.stringify({ type: 'data', data: chunk.toString('utf8') }));
-          }
-        });
-
-        stream.stderr?.on('data', (chunk: Buffer) => {
-          if (ws.readyState === ws.OPEN) {
-            ws.send(JSON.stringify({ type: 'data', data: chunk.toString('utf8') }));
-          }
-        });
-
-        stream.on('close', () => {
-          if (ws.readyState === ws.OPEN) {
-            ws.send(JSON.stringify({ type: 'exit' }));
+        sshClient.shell({ term: 'xterm-256color', cols, rows }, (err, stream) => {
+          if (err) {
+            ws.send(JSON.stringify({ type: 'error', message: err.message }));
             ws.close();
+            return;
           }
-        });
+          streamRef = stream;
 
-        ws.on('message', (raw) => {
-          session.expiresAt = Date.now() + TERMINAL_TTL_MS;
-          try {
-            const msg = JSON.parse(raw.toString('utf8')) as {
-              type?: string;
-              data?: string;
-              cols?: number;
-              rows?: number;
-            };
-            if (msg.type === 'input' && typeof msg.data === 'string') {
-              stream.write(msg.data);
-            } else if (msg.type === 'resize') {
-              const nextCols = Math.max(20, Math.min(300, Number(msg.cols) || cols));
-              const nextRows = Math.max(8, Math.min(120, Number(msg.rows) || rows));
-              stream.setWindow(nextRows, nextCols, 0, 0);
+          ws.send(
+            JSON.stringify({
+              type: 'ready',
+              user: session.ssh!.username,
+              device: session.ssh!.deviceId,
+            })
+          );
+
+          stream.on('data', (chunk: Buffer) => {
+            if (ws.readyState === ws.OPEN) {
+              ws.send(JSON.stringify({ type: 'data', data: chunk.toString('utf8') }));
             }
-          } catch {
-            // Raw text fallback
-            stream.write(raw.toString('utf8'));
-          }
-        });
+          });
 
-        ws.on('close', () => {
-          try {
-            stream.end();
-          } catch {
-            // ignore
-          }
+          stream.stderr?.on('data', (chunk: Buffer) => {
+            if (ws.readyState === ws.OPEN) {
+              ws.send(JSON.stringify({ type: 'data', data: chunk.toString('utf8') }));
+            }
+          });
+
+          stream.on('close', () => {
+            if (ws.readyState === ws.OPEN) {
+              ws.send(JSON.stringify({ type: 'exit' }));
+              ws.close();
+            }
+          });
         });
+      };
+
+      // Strict 5s handshake timeout if token wasn't provided in first message
+      const authTimeout = setTimeout(() => {
+        if (!authenticated && ws.readyState === ws.OPEN) {
+          ws.send(JSON.stringify({ type: 'error', message: 'Tiempo de autenticación agotado' }));
+          ws.close(4001, 'Auth timeout');
+        }
+      }, 5000);
+
+      if (queryToken) {
+        clearTimeout(authTimeout);
+        startShell(queryToken, queryDevice, queryCols, queryRows);
+      }
+
+      ws.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString('utf8')) as {
+            type?: string;
+            token?: string;
+            device?: string;
+            data?: string;
+            cols?: number;
+            rows?: number;
+          };
+
+          if (!authenticated) {
+            if (msg.type === 'auth' && typeof msg.token === 'string') {
+              clearTimeout(authTimeout);
+              const dev = typeof msg.device === 'string' && msg.device.trim() ? msg.device.trim() : queryDevice;
+              const cCols = Math.max(20, Math.min(300, Number(msg.cols) || queryCols));
+              const cRows = Math.max(8, Math.min(120, Number(msg.rows) || queryRows));
+              startShell(msg.token.trim(), dev, cCols, cRows);
+            } else {
+              ws.send(JSON.stringify({ type: 'error', message: 'Handshake auth requerido' }));
+              ws.close(4001, 'Auth required');
+            }
+            return;
+          }
+
+          if (activeSession) {
+            activeSession.expiresAt = Date.now() + TERMINAL_TTL_MS;
+          }
+          if (!streamRef) return;
+
+          if (msg.type === 'input' && typeof msg.data === 'string') {
+            streamRef.write(msg.data);
+          } else if (msg.type === 'resize') {
+            const nextCols = Math.max(20, Math.min(300, Number(msg.cols) || queryCols));
+            const nextRows = Math.max(8, Math.min(120, Number(msg.rows) || queryRows));
+            streamRef.setWindow(nextRows, nextCols, 0, 0);
+          }
+        } catch {
+          if (authenticated && streamRef) {
+            streamRef.write(raw.toString('utf8'));
+          }
+        }
+      });
+
+      ws.on('close', () => {
+        clearTimeout(authTimeout);
+        try {
+          streamRef?.end();
+        } catch {
+          // ignore
+        }
       });
     });
   });
