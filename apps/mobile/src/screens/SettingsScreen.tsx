@@ -158,7 +158,7 @@ export function SettingsScreen({
   }
 
   const effectiveBaseUrl =
-    serverUrl && serverUrl !== '—' ? serverUrl : 'http://192.168.1.46:3080';
+    serverUrl && serverUrl !== '—' ? serverUrl : 'https://homelab.tail856851.ts.net:3443';
   const quickExpenseUrl = `${effectiveBaseUrl}/api/expenses/quick`;
 
   const madoConfigSnippet =
