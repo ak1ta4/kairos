@@ -14,7 +14,7 @@ on:
 jobs:
   build-ipa:
     name: Build Unsigned Kairos.ipa (macOS)
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 40
 
     steps:
