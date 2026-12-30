@@ -26,7 +26,7 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
 
-  const [serverUrl, setServerUrl] = useState('http://100.114.132.124:3080');
+  const [serverUrl, setServerUrl] = useState('https://homelab.tail856851.ts.net:3080');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showTotp, setShowTotp] = useState(false);
@@ -114,7 +114,7 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
             <TextInput
               value={serverUrl}
               onChangeText={setServerUrl}
-              placeholder="http://100.114.132.124:3080"
+              placeholder="https://homelab.tail856851.ts.net:3080"
               placeholderTextColor={theme.textTertiary}
               autoCapitalize="none"
               autoCorrect={false}

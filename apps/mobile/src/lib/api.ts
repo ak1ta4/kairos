@@ -42,10 +42,11 @@ import type {
 const TOKEN_KEY = 'kairos_auth_token';
 const SERVER_URL_KEY = 'kairos_server_url';
 const DEVICE_ID_KEY = 'kairos_device_id';
-const DEFAULT_SERVER_URL = 'http://100.114.132.124:3080';
+const DEFAULT_SERVER_URL = 'https://homelab.tail856851.ts.net:3080';
 const BLOCKED_SERVER_URLS = new Set([
   'https://homelab.tail856851.ts.net:3443',
   'https://homelab.tail856851.ts.net:8443',
+  'http://100.114.132.124:3080',
   'http://192.168.1.46:3080',
 ]);
 
