@@ -71,7 +71,13 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            archive 2>&1 | tee "$PWD/build-xcode.log" | tail -n 150
+            archive > "$PWD/build-xcode.log" 2>&1 || {
+              echo "=== XCODE ERRORS ==="
+              grep -nE "error:|fatal error:|Command .* failed|No such file|not found" "$PWD/build-xcode.log" | tail -n 80
+              echo "=== TAIL 80 ==="
+              tail -n 80 "$PWD/build-xcode.log"
+              exit 1
+            }
 
       - name: Package Kairos-sidestore.ipa
         working-directory: apps/mobile/ios
