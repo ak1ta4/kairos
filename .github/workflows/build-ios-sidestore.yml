@@ -37,6 +37,15 @@ jobs:
         working-directory: apps/mobile
         run: npm install --no-audit --no-fund
 
+      - name: Patch expo-modules-jsi build script (-quiet CI bug)
+        run: |
+          for f in node_modules/expo-modules-jsi/apple/scripts/build-xcframework.sh apps/mobile/node_modules/expo-modules-jsi/apple/scripts/build-xcframework.sh; do
+            if [ -f "$f" ]; then
+              echo "Patching $f"
+              sed -i '' '/-quiet/d' "$f"
+            fi
+          done
+
       - name: Prebuild iOS native project (Expo + Icon + Widgets)
         working-directory: apps/mobile
         env:
