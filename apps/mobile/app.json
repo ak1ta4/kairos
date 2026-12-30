@@ -16,6 +16,10 @@
     },
     "updates": {
       "enabled": true,
+      "url": "https://u.expo.dev/2ca72fcb-e2b6-48f4-a218-605347ef1ee1",
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      },
       "fallbackToCacheTimeout": 0,
       "checkAutomatically": "ON_LOAD"
     },
@@ -31,6 +35,10 @@
       "infoPlist": {
         "CADisableMinimumFrameDurationOnPhone": true,
         "NSLocalNetworkUsageDescription": "Kairos se conecta a tu homelab en la red local o Tailscale.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true,
+          "NSAllowsArbitraryLoads": true
+        },
         "UIBackgroundModes": []
       }
     },
@@ -45,6 +53,12 @@
       "expo-sharing",
       "expo-video",
       "./plugins/withKairosWidgets"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "2ca72fcb-e2b6-48f4-a218-605347ef1ee1"
+      }
+    },
+    "owner": "akit4"
   }
 }

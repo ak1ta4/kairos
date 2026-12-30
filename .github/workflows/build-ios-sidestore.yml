@@ -1,0 +1,75 @@
+name: Build Kairos iOS IPA (SideStore)
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'EAS Updates OTA channel'
+        required: false
+        default: 'production'
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-ipa:
+    name: Build Unsigned Kairos.ipa (macOS)
+    runs-on: macos-15
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install workspace dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build @kairos/shared
+        run: npm run build --workspace=packages/shared
+
+      - name: Prebuild iOS native project (Expo + Icon + Widgets)
+        working-directory: apps/mobile
+        env:
+          EXPO_NO_TELEMETRY: '1'
+        run: npx expo prebuild --platform ios --clean --no-install
+
+      - name: Install CocoaPods
+        working-directory: apps/mobile/ios
+        run: pod install
+
+      - name: Build Release iOS Archive (Unsigned for SideStore)
+        working-directory: apps/mobile/ios
+        run: |
+          xcodebuild \
+            -workspace Kairos.xcworkspace \
+            -scheme Kairos \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$PWD/build/Kairos.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            archive | tail -n 120
+
+      - name: Package Kairos-sidestore.ipa
+        working-directory: apps/mobile/ios
+        run: |
+          mkdir -p build/Payload
+          cp -R build/Kairos.xcarchive/Products/Applications/Kairos.app build/Payload/
+          cd build
+          zip -qry Kairos-sidestore.ipa Payload
+          ls -lh Kairos-sidestore.ipa
+
+      - name: Upload Kairos-sidestore.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kairos-sidestore-ipa
+          path: apps/mobile/ios/build/Kairos-sidestore.ipa
+          retention-days: 30
