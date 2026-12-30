@@ -50,17 +50,19 @@ jobs:
       - name: Build Release iOS Archive (Unsigned for SideStore)
         working-directory: apps/mobile/ios
         run: |
+          set -o pipefail
           xcodebuild \
             -workspace Kairos.xcworkspace \
             -scheme Kairos \
             -configuration Release \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -archivePath "$PWD/build/Kairos.xcarchive" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            archive | tail -n 120
+            archive 2>&1 | tee "$PWD/build-xcode.log" | tail -n 150
 
       - name: Package Kairos-sidestore.ipa
         working-directory: apps/mobile/ios
