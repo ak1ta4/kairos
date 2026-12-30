@@ -113,7 +113,7 @@ struct KairosTimelineProvider: TimelineProvider {
             return
         }
 
-        let baseUrl = (defaults.string(forKey: kServerUrlKey) ?? "https://homelab.tail856851.ts.net:8443")
+        let baseUrl = (defaults.string(forKey: kServerUrlKey) ?? "https://homelab.tail856851.ts.net:3443")
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(baseUrl)/api/feed/widget") else {
             let entry = KairosEntry(date: Date(), payload: loadCached() ?? .placeholder, configured: true)
