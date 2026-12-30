@@ -167,8 +167,10 @@ Tras auditar la implementación completa ([`docs/AUDITORIA.md`](./AUDITORIA.md))
 - **Caducidad y limpieza periódica de sesiones:** tarea ligera al arranque / cada 24 h en `apps/api` ejecutando `DELETE FROM sessions WHERE expires_at < datetime('now')` y retención de `control_audit` a los últimos 1.000 eventos.
 
 ### 8. Endurecimiento de tránsito para producción (TLS / `wss://` / WebSocket Terminal) *(Prioridad P0 — Producción)*
-- **Contexto actual (pruebas):** contraseñas con `scrypt`, tokens y `terminal_token` hasheados con `SHA-256`, TOTP RFC 6238 con anti-replay, SSHv2 cifrado (`ed25519` restringido a `127.0.0.1,::1` + Google Authenticator PAM) y túnel WireGuard en Tailscale (`100.114.132.124`). Sin embargo, en modo pruebas LAN (`192.168.1.46:3080`), el tramo iPhone → Homelab usa `http://` / `ws://` sin TLS y el `terminal_token` viaja en query string (`?token=...`).
-- **Pendiente al pasar a producción:**
-  1. **TLS obligatorio (`https://` + `wss://`):** servir Kairos detrás de **Caddy con TLS** o **`tailscale serve` HTTPS** (certificado válido automático en la tailnet) y activar `COOKIE_SECURE=true` en `.env`.
-  2. **Handshake de autenticación en WebSocket sin query string:** mover `terminal_token` fuera de `?token=...` al primer mensaje JSON `{ type: 'auth', token, device }` tras abrir el WebSocket (o cabecera `Sec-WebSocket-Protocol`), evitando que aparezca nunca en logs de proxies HTTP.
-  3. **Acceso exclusivo por Tailscale para `admin`:** usar la URL HTTPS de Tailscale en el iPhone/iPad para que todo el tráfico (incluyendo terminal PTY y gestor de archivos) vaya doblemente cifrado (TLS + WireGuard).
+- **Estado actual:** contraseñas con `scrypt`, tokens y `terminal_token` hasheados con `SHA-256`, TOTP RFC 6238 con anti-replay, SSHv2 cifrado (`ed25519` restringido a `127.0.0.1,::1` + Google Authenticator PAM) y túnel WireGuard en Tailscale (`100.114.132.124`).
+- **Aplicado (2026-12-30):**
+  1. **TLS 1.3 con Let's Encrypt** vía `tailscale serve` en `https://homelab.tail856851.ts.net:3080` (proxy a `127.0.0.1:3080`, solo tailnet). La app iOS y Mado usan esa URL HTTPS (`wss://` para la terminal PTY); `:3080` ya no se sirve por HTTP en LAN y el servidor solo escucha en `127.0.0.1` y `tailscale0`.
+  2. **Handshake de autenticación en WebSocket sin query string:** el `terminal_token` se envía en el primer mensaje JSON de la conexión WebSocket, no en `?token=...`.
+- **Pendiente:**
+  1. Activar `COOKIE_SECURE=true` en `.env` y reiniciar `kairos.service` (requiere HTTPS, ya disponible).
+  2. Revisar consumidores con URLs HTTP antiguas: `infra/tintero-agent` apunta por defecto a `http://192.168.1.46:3080`, que ya no escucha en LAN; confirmar si el agente del PC sigue funcionando o debe apuntar a `https://homelab.tail856851.ts.net:3080`.
