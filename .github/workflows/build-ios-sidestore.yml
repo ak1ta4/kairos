@@ -33,6 +33,10 @@ jobs:
       - name: Build @kairos/shared
         run: npm run build --workspace=packages/shared
 
+      - name: Install mobile dependencies
+        working-directory: apps/mobile
+        run: npm install --no-audit --no-fund
+
       - name: Prebuild iOS native project (Expo + Icon + Widgets)
         working-directory: apps/mobile
         env:
