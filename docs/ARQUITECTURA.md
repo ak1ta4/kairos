@@ -26,9 +26,9 @@
 | Paquete / App | Tecnología | Responsabilidad |
 | --- | --- | --- |
 | `packages/shared` (`@kairos/shared`) | TypeScript + Zod | Esquemas de validación, tipos (`Subscription`, `QuickExpense`, `QuickNote`, `UserPreferences`, `AiStatusResponse`, `TokenScope`), cálculos EUR/calendario y constructor de `/api/feed/text` |
-| `apps/api` (`@kairos/api`) | Node 24 + Hono + `node:sqlite` | API REST, auth (`scrypt` + TOTP + sesiones/tokens), SQLite WAL en `/srv/datos/kairos`, gastos rápidos, preferencias, WoL, ayudante Docker, `tintero-agent`, IA y servicio del bundle estático web en `:3080` |
+| `apps/api` (`@kairos/api`) | Node 24 + Hono + SQLite3 Multiple Ciphers | API REST, auth (`scrypt` + TOTP + sesiones/tokens), SQLite WAL en `/srv/datos/kairos`, gastos rápidos, preferencias, WoL, ayudante Docker, `tintero-agent`, IA y servicio del bundle estático web en `:3080` |
 | `apps/web` (`@kairos/web`) | React + Vite + Tailwind + TypeScript | Web app responsiva en paridad visual/funcional con iOS: Homelab con accesos reordenables, calendario en espiral + gastos rápidos, avisos en 3 bloques, chat IA con estado en vivo y ajustes |
-| `apps/mobile` | Expo (React Native + Reanimated + TypeScript) | App iOS nativa compilable en la nube sin Mac (GitHub Actions `macos-latest` / EAS Build) para **SideStore** (0 €), caché offline (`AsyncStorage`), `SecureStore` y notificaciones locales |
+| `apps/mobile` | Expo (React Native + Reanimated + TypeScript) | App iOS nativa compilable en la nube sin Mac (GitHub Actions `macos-latest` / EAS Build) para **SideStore** (0 €), caché en memoria, `SecureStore` y notificaciones locales |
 | `apps/mcp` (`@kairos/mcp`) | `@modelcontextprotocol/sdk` (stdio) | Servidor MCP fino con **9 herramientas** sobre la API REST de Kairos usando `KAIROS_MCP_TOKEN` |
 | `infra/tintero-agent` | Node 24 (0 dependencias) + systemd user | Agente HTTP ligero (`:8086`) con Bearer token en tiempo constante para arrancar/parar `tintero.service` sin claves SSH |
 
@@ -36,7 +36,11 @@
 
 ## 3. Arquitectura de red, seguridad y despliegue 24/7
 
-### Despliegue Docker en el homelab (`Dockerfile` + `docker-compose.yml`)
+### Servicio en producción
+
+El homelab ejecuta `infra/kairos.service` con credenciales cifradas de systemd y un socket Unix privado para operaciones del host. La base y las páginas WAL utilizan el formato SQLCipher v4. La API solo escucha en loopback. Consultar [seguridad y recuperación](SEGURIDAD_Y_ROLLBACK.md) para migrar, comprobar copias o volver a la versión previa.
+
+### Despliegue Docker opcional (`Dockerfile` + `docker-compose.yml`)
 - **Imagen multi-stage `node:24-slim`:** compila `@kairos/shared`, `@kairos/web` y `@kairos/api` en `builder`; la imagen `runtime` instala solo dependencias de producción y corre como usuario no-root `kairos` (`uid 1001`).
 - **Endurecimiento del contenedor:** `security_opt: [no-new-privileges:true]`, `restart: unless-stopped`, `HEALTHCHECK` cada 30 s contra `http://127.0.0.1:3080/api/health`.
 - **Red (`network_mode: host`):** necesaria para emitir paquetes mágicos UDP broadcast de Wake-on-LAN hacia la LAN física (`WOL_BROADCAST_IP:9`) y alcanzar `127.0.0.1:11434` (Ollama local) sin NAT adicional.
@@ -128,18 +132,13 @@ Configurado con `PRAGMA journal_mode = WAL`, `busy_timeout = 5000`, `synchronous
 
 Tras auditar la implementación completa ([`docs/AUDITORIA.md`](./AUDITORIA.md)), estas son las **6 mejoras de mayor retorno** recomendadas para las próximas iteraciones de Kairos, ordenadas por impacto en resiliencia, seguridad y experiencia diaria:
 
-### 1. Copias de seguridad automáticas de SQLite con `.backup` en `/srv/datos/copias` *(Prioridad P0 — Fiabilidad)*
-- **Por qué:** SQLite en modo WAL reparte escrituras recientes entre `kairos.sqlite` y `kairos.sqlite-wal`. Un `cp` tradicional o rsync sin pausa puede generar una copia corrupta.
-- **Propuesta concreta:** añadir un `systemd timer` diario (04:15 UTC) en el host homelab que ejecute:
-  ```bash
-  sqlite3 /srv/datos/kairos/kairos.sqlite ".backup '/srv/datos/copias/kairos/kairos-$(date +%F).sqlite'"
-  sqlite3 "/srv/datos/copias/kairos/kairos-$(date +%F).sqlite" "PRAGMA integrity_check;"
-  ```
-  con rotación automática (14 copias diarias + 4 semanales) y alerta en `snapshot.json` si el último backup tiene más de 36 horas.
+### 1. Verificación de las copias
 
-### 2. Protección anti-replay TOTP y códigos de recuperación *(Prioridad P0 — Seguridad)*
-- **Por qué:** Actualmente `verifyTotpCode()` valida la ventana `[-1, 0, +1]` (90 s) sin recordar el último paso temporal usado, permitiendo reutilizar un código interceptado durante ese intervalo (RFC 6238 §5.2).
-- **Propuesta concreta:** añadir la columna `totp_last_step INTEGER` en `users`, devolver el `matchedStep` desde `verifyTotpCode()` y rechazar cualquier `matchedStep <= user.totp_last_step`, actualizando el valor de forma atómica al autenticar. Complementar con 8 códigos de recuperación de un solo uso almacenados con `scrypt`/`SHA-256` para evitar bloqueos si cambias de iPhone.
+El temporizador `kairos-backup.timer` realiza una copia diaria cifrada y verificada. El ensayo aislado `infra/security/test-recovery.sh` recupera datos y clave desde restic. Pendiente acordar retención, alertas y custodia externa.
+
+### 2. Códigos de recuperación TOTP
+
+La API registra el paso temporal usado en `totp_last_step`. Queda pendiente incorporar códigos de recuperación de un solo uso, almacenados con hash y mostrados únicamente al generarlos.
 
 ### 3. Extensión nativa `WidgetKit` en Swift para SideStore *(Prioridad P1 — UX iPhone)*
 - **Por qué:** El valor de Kairos se multiplica cuando el total restante del mes, el próximo cobro y la nota fijada están visibles sin desbloquear la app.
@@ -171,6 +170,5 @@ Tras auditar la implementación completa ([`docs/AUDITORIA.md`](./AUDITORIA.md))
 - **Aplicado (2026-12-30):**
   1. **TLS 1.3 con Let's Encrypt** vía `tailscale serve` en `https://homelab.tail856851.ts.net:3080` (proxy a `127.0.0.1:3080`, solo tailnet). La app iOS y Mado usan esa URL HTTPS (`wss://` para la terminal PTY); `:3080` ya no se sirve por HTTP en LAN y el servidor solo escucha en `127.0.0.1` y `tailscale0`.
   2. **Handshake de autenticación en WebSocket sin query string:** el `terminal_token` se envía en el primer mensaje JSON de la conexión WebSocket, no en `?token=...`.
-- **Pendiente:**
-  1. Activar `COOKIE_SECURE=true` en `.env` y reiniciar `kairos.service` (requiere HTTPS, ya disponible).
-  2. Revisar consumidores con URLs HTTP antiguas: `infra/tintero-agent` apunta por defecto a `http://192.168.1.46:3080`, que ya no escucha en LAN; confirmar si el agente del PC sigue funcionando o debe apuntar a `https://homelab.tail856851.ts.net:3080`.
+  3. Cookies Secure activas y API con `Cache-Control: no-store` desde el 31 de diciembre de 2026.
+- **Pendiente.** Revisar consumidores con URLs HTTP antiguas: `infra/tintero-agent` apunta por defecto a `http://192.168.1.46:3080`, que ya no escucha en LAN; confirmar si el agente del PC sigue funcionando o debe apuntar a `https://homelab.tail856851.ts.net:3080`.

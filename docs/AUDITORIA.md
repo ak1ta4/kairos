@@ -1,6 +1,8 @@
 # Auditoría de Seguridad, Calidad, Rendimiento y Fiabilidad — Kairos
 
-**Fecha:** 2026-12-28  
+Este informe describe la revisión histórica. Para el estado de producción del 31 de diciembre de 2026, consultar [cifrado, copias y reversión](SEGURIDAD_Y_ROLLBACK.md). Las recomendaciones antiguas sobre SQLite convencional, cookies HTTP y AsyncStorage han quedado sustituidas.
+
+**Fecha:** 2026-12-28
 **Alcance auditado:** `apps/api/src/*`, `apps/web/src/*`, `apps/mobile/src/*`, `apps/mcp/src/index.ts`, `packages/shared/src/*`, `Dockerfile`, `docker-compose.yml`, `infra/Caddyfile.example`, `infra/cloudflare-tunnel.md`, `infra/tintero-agent/*`.
 
 ---
