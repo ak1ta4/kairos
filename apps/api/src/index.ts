@@ -16,7 +16,17 @@ const port = Number(process.env.PORT || 3080);
 
 const { app } = createApp({
   staticDir: existsSync(webDistDir) ? webDistDir : undefined,
+  ai: {
+    apiKey: process.env.AI_API_KEY,
+    fallbackApiKey: process.env.AI_FALLBACK_API_KEY,
+  },
+  control: { tinteroAgentToken: process.env.TINTERO_AGENT_TOKEN },
 });
+
+// The routes retain their configuration. Do not send secrets to child processes.
+for (const name of ['KAIROS_DB_KEY', 'ADMIN_PASSWORD', 'AI_API_KEY', 'AI_FALLBACK_API_KEY', 'TINTERO_AGENT_TOKEN']) {
+  delete process.env[name];
+}
 
 const server = serve({ fetch: app.fetch, hostname: host, port }, (info) => {
   console.log(`Kairos API listening on http://${host}:${info.port}`);

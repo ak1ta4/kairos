@@ -12,7 +12,6 @@ User=orca
 Group=orca
 SupplementaryGroups=syncthing akita
 WorkingDirectory=/home/orca/orca/workspaces/recordatorios-suscripciones/main
-EnvironmentFile=/home/orca/orca/workspaces/recordatorios-suscripciones/main/.env
 LoadCredentialEncrypted=kairos-db-key
 LoadCredentialEncrypted=kairos-env
 LoadCredentialEncrypted=kairos-ssh

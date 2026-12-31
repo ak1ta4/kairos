@@ -27,6 +27,20 @@ export interface CreateAppOptions {
   staticDir?: string;
 }
 
+const WEB_CSP = [
+  "default-src 'self'",
+  "base-uri 'none'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "form-action 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self' data:",
+  "img-src 'self' data: blob: https://cdn.jsdelivr.net https://cdn.simpleicons.org https://www.google.com https://*.gstatic.com",
+  "media-src 'self' blob:",
+  "connect-src 'self' wss:",
+].join('; ');
+
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -66,6 +80,9 @@ export function createApp(options: CreateAppOptions = {}): {
     await next();
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('X-Frame-Options', 'DENY');
+    c.header('Content-Security-Policy', apiPath
+      ? "default-src 'none'; frame-ancestors 'none'; sandbox"
+      : WEB_CSP);
     c.header('Referrer-Policy', 'no-referrer');
     c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     if (apiPath) {

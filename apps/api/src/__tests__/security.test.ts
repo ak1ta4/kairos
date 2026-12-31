@@ -201,6 +201,7 @@ describe('Kairos API security hardening', () => {
       const notFound = await jsonRequest(app, '/api/no-existe');
       assert.equal(notFound.res.status, 404);
       assert.equal(notFound.res.headers.get('cache-control'), 'no-store');
+      assert.match(notFound.res.headers.get('content-security-policy') ?? '', /sandbox/);
       assert.deepEqual(notFound.data, { error: 'Not found' });
 
       // Simula un fallo interno de la base de datos con un detalle sensible ficticio
@@ -240,6 +241,7 @@ describe('Kairos API security hardening', () => {
       const nonApi = await jsonRequest(app, '/no-existe');
       assert.equal(nonApi.res.status, 404);
       assert.equal(nonApi.res.headers.get('cache-control'), null);
+      assert.match(nonApi.res.headers.get('content-security-policy') ?? '', /script-src 'self'/);
     } finally {
       db.close();
     }

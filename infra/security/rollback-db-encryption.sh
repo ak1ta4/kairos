@@ -33,5 +33,5 @@ printf '%s\n' '[Service]' 'ExecStart=' "ExecStart=/usr/local/bin/node --env-file
 sudo systemctl disable kairos-backup.timer
 sudo systemctl daemon-reload
 sudo systemctl start kairos.service
-curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3080/api/health
+curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3080/api/health
 echo 'Rollback activo. SQLite está en claro. Reaplicar protección cuanto antes.'

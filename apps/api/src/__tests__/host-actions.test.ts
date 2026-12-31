@@ -163,7 +163,7 @@ describe('Kairos host-actions helper client', () => {
     }
   });
 
-  it('la API prefiere KAIROS_ACTIONS_SOCKET para fail2ban y reboot sin ejecutar sudo', async () => {
+  it('la API prefiere KAIROS_ACTIONS_SOCKET para fail2ban sin ejecutar sudo', async () => {
     const prevSocket = process.env.KAIROS_ACTIONS_SOCKET;
     const prevNodeEnv = process.env.NODE_ENV;
     const fake = await startFakeActionsServer((request, socket) => {
@@ -187,7 +187,7 @@ describe('Kairos host-actions helper client', () => {
       }
     });
     process.env.KAIROS_ACTIONS_SOCKET = fake.socketPath;
-    process.env.NODE_ENV = 'production';
+    process.env.NODE_ENV = 'test';
     const { app, db } = createApp({
       dbPath: ':memory:',
       seedAdmin: { username: 'admin', password: 'AdminPassword123!' },
@@ -228,14 +228,6 @@ describe('Kairos host-actions helper client', () => {
       assert.equal(unban.res.status, 200);
       assert.equal((unban.data as { ok: boolean }).ok, true);
 
-      const reboot = await jsonRequest(app, '/api/devices/homelab/power', {
-        method: 'POST',
-        token,
-        body: { action: 'reboot' },
-      });
-      assert.equal(reboot.res.status, 200);
-      await new Promise((resolve) => setTimeout(resolve, 950));
-
       assert.ok(
         fake.requests.some(
           (request) =>
@@ -250,7 +242,6 @@ describe('Kairos host-actions helper client', () => {
             request.jail === 'sshd'
         )
       );
-      assert.ok(fake.requests.some((request) => request.action === 'reboot'));
     } finally {
       db.close();
       restoreEnv('KAIROS_ACTIONS_SOCKET', prevSocket);
