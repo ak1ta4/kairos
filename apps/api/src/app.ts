@@ -2,7 +2,14 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from './sqlite.js';
 import { Hono } from 'hono';
-import { isHttpsRequest, LoginRateLimiter, type AppEnv } from './auth.js';
+import {
+  isHttpsRequest,
+  isPublicEntry,
+  LoginRateLimiter,
+  PUBLIC_ENTRY_ADMIN_FORBIDDEN,
+  resolveAuth,
+  type AppEnv,
+} from './auth.js';
 import { createDatabase, seedInitialAdmin } from './db.js';
 import { createAiRoutes, type AiConfig } from './routes/ai.js';
 import { createAuthRoutes } from './routes/auth.js';
@@ -92,6 +99,19 @@ export function createApp(options: CreateAppOptions = {}): {
     if (isHttpsRequest(c) || process.env.COOKIE_SECURE === 'true') {
       c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
+  });
+
+  // Defensa en profundidad: ninguna sesión o token de admin puede operar a través
+  // de la entrada pública marcada por Caddy (X-Kairos-Public: 1).
+  app.use('/api/*', async (c, next) => {
+    if (isPublicEntry(c)) {
+      const auth = resolveAuth(db, c);
+      c.set('resolvedAuth', auth);
+      if (auth?.user.role === 'admin') {
+        return c.json({ error: PUBLIC_ENTRY_ADMIN_FORBIDDEN }, 403);
+      }
+    }
+    await next();
   });
 
   app.onError((err, c) => {

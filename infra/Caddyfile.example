@@ -1,13 +1,26 @@
-# Example Caddyfile for Kairos (HTTPS reverse proxy on the homelab)
+# Caddyfile de Kairos: entrada publica exclusivamente local en 127.0.0.1:3091
 #
-# Split Architecture:
-# 1. Admin access via Tailscale / private LAN (e.g., https://kairos.tailnet.ts.net or LAN IP):
-#    Full access to Pagos, IA, Recordatorios, Notas, Homelab Control, Dispositivos, y Terminal.
-# 2. Public domain for standard `user` accounts (e.g., https://kairos.example.com via Cloudflare Tunnel or direct HTTPS):
-#    Strictly limited to Pagos (/api/subscriptions/*, /api/expenses/*), IA (/api/ai/*), and Auth (/api/auth/*).
-#    All admin/homelab/device/reminder/MCP routes are blocked at the edge for public & Cloudflare Tunnel traffic.
+# Cloudflare Tunnel (cloudflared en el propio homelab) debe apuntar a
+# http://127.0.0.1:3091. La politica de esta entrada no depende de remote_ip ni
+# de cabeceras publicas de Cloudflare (CF-Connecting-IP, CF-Ray, etc.): todo lo
+# que entra por 3091 se considera publico y Caddy lo marca siempre con
+# X-Kairos-Public: 1, reemplazando cualquier valor enviado por el cliente. El
+# site block usa http://:3091 + bind 127.0.0.1 (sin matcher de host) para
+# escuchar solo en loopback y aceptar el Host del tunel.
+#
+# Allowlist estricta de API para el usuario secundario:
+#   - Salud: /api/health
+#   - Ajustes y sesion: /api/auth y /api/auth/*
+#   - Pagos: /api/subscriptions, /api/subscriptions/*, /api/expenses, /api/expenses/*
+#   - IA: /api/ai, /api/ai/*
+# Cualquier otra ruta /api/* responde 403. Los recursos estaticos de la web se
+# siguen sirviendo. El acceso admin no pasa por esta entrada: se realiza desde
+# LAN o Tailscale directamente contra la API privada (127.0.0.1:3080) o el proxy
+# privado correspondiente. Ademas, la API bloquea login y acceso de rol admin
+# cuando recibe X-Kairos-Public: 1.
 
-kairos.example.com {
+http://:3091 {
+	bind 127.0.0.1
 	encode zstd gzip
 
 	header {
@@ -18,21 +31,17 @@ kairos.example.com {
 		-Server
 	}
 
-	# Block sensitive admin, homelab, device, terminal, reminder, note, feed, and MCP endpoints
-	# from public internet traffic (both direct non-private IPs AND Cloudflare Tunnel traffic).
-	@public_direct_blocked {
-		not remote_ip 192.168.0.0/16 10.0.0.0/8 100.64.0.0/10 127.0.0.1 ::1
-		path /api/control/* /api/devices/* /api/files/* /api/reminders/* /api/note /api/feed/* /api/mcp/* /api/users/*
-	}
-	@public_cf_blocked {
-		header CF-Connecting-IP *
-		path /api/control/* /api/devices/* /api/files/* /api/reminders/* /api/note /api/feed/* /api/mcp/* /api/users/*
-	}
-	respond @public_direct_blocked "Forbidden: LAN or Tailscale access required" 403
-	respond @public_cf_blocked "Forbidden: LAN or Tailscale access required" 403
+	route {
+		@public_blocked_api {
+			path /api /api/*
+			not path /api/health /api/auth /api/auth/* /api/subscriptions /api/subscriptions/* /api/expenses /api/expenses/* /api/ai /api/ai/*
+		}
+		respond @public_blocked_api "Forbidden: public entry allowlist" 403
 
-	reverse_proxy 127.0.0.1:3080 {
-		header_up X-Real-IP {remote_host}
-		header_up X-Forwarded-Proto {scheme}
+		reverse_proxy 127.0.0.1:3080 {
+			header_up X-Kairos-Public 1
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
 	}
 }

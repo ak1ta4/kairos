@@ -7,6 +7,13 @@ import { toUserPublic, type UserRow } from './db.js';
 
 export const SESSION_COOKIE_NAME = 'kairos_session';
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+export const PUBLIC_ENTRY_HEADER = 'x-kairos-public';
+export const PUBLIC_ENTRY_MARKER = '1';
+export const PUBLIC_ENTRY_ADMIN_FORBIDDEN =
+  'Forbidden: admin access is not allowed through the public entry';
+export function isPublicEntry(c: Context): boolean {
+  return c.req.header(PUBLIC_ENTRY_HEADER)?.trim() === PUBLIC_ENTRY_MARKER;
+}
 
 export interface AuthContext {
   user: UserPublic;
@@ -18,6 +25,7 @@ export interface AuthContext {
 export type AppEnv = {
   Variables: {
     auth: AuthContext;
+    resolvedAuth?: AuthContext | null;
   };
 };
 
@@ -310,17 +318,42 @@ export function resolveAuth(db: DatabaseSync, c: Context): AuthContext | null {
   return null;
 }
 
+function resolveAuthForRequest(db: DatabaseSync, c: Context): AuthContext | null {
+  const cached = c.get('resolvedAuth');
+  return cached !== undefined ? cached : resolveAuth(db, c);
+}
+
 export function requireAuth(
   db: DatabaseSync,
   allowedScopes: TokenScope[] = ['full', 'mcp']
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
-    const auth = resolveAuth(db, c);
+    const auth = resolveAuthForRequest(db, c);
     if (!auth) {
       return c.json({ error: 'Unauthorized' }, 401);
     }
+    if (isPublicEntry(c) && auth.user.role === 'admin') {
+      return c.json({ error: PUBLIC_ENTRY_ADMIN_FORBIDDEN }, 403);
+    }
     if (auth.authType === 'api_token' && !allowedScopes.includes(auth.scope)) {
       return c.json({ error: 'Forbidden: insufficient token scope' }, 403);
+    }
+    c.set('auth', auth);
+    await next();
+  };
+}
+
+export function requireSession(db: DatabaseSync): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const auth = resolveAuthForRequest(db, c);
+    if (!auth) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+    if (isPublicEntry(c) && auth.user.role === 'admin') {
+      return c.json({ error: PUBLIC_ENTRY_ADMIN_FORBIDDEN }, 403);
+    }
+    if (auth.authType !== 'session') {
+      return c.json({ error: 'Forbidden: interactive session required' }, 403);
     }
     c.set('auth', auth);
     await next();

@@ -791,41 +791,12 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, r.ok ? 200 : 500, { ...st, ok: r.ok, engine, action, stderr: r.stderr || undefined });
   }
 
-  if (req.method === 'POST' && url.pathname === '/self-update' && IS_WIN) {
-    const body = await readJsonBody(req);
-    const sourceUrl =
-      typeof body?.url === 'string' && /^http:\/\/(192\.168\.1\.46|100\.114\.132\.124):3080\/tintero-agent\.mjs$/.test(body.url)
-        ? body.url
-        : 'http://192.168.1.46:3080/tintero-agent.mjs';
-    try {
-      const r = await fetch(sourceUrl, { signal: AbortSignal.timeout(5000) });
-      if (!r.ok) return sendJson(res, 502, { ok: false, error: `HTTP ${r.status}` });
-      const code = await r.text();
-      const targetFile = path.join(AGENT_DATA_DIR, 'tintero-agent.mjs');
-      const launcherFile = path.join(AGENT_DATA_DIR, 'run-agent.ps1');
-      writeFileSync(targetFile, code, 'utf8');
-      sendJson(res, 200, { ok: true, updated: true, restarting: true });
-      setTimeout(() => {
-        server.close(() => {
-          const child = spawn(
-            'powershell.exe',
-            [
-              '-NoProfile',
-              '-WindowStyle',
-              'Hidden',
-              '-Command',
-              `Start-Sleep -Milliseconds 600; Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${launcherFile}"' -WindowStyle Hidden`,
-            ],
-            { detached: true, stdio: 'ignore', windowsHide: true }
-          );
-          child.unref();
-          process.exit(0);
-        });
-      }, 200);
-      return;
-    } catch (err) {
-      return sendJson(res, 500, { ok: false, error: err?.message || 'self-update failed' });
-    }
+  if (req.method === 'POST' && url.pathname === '/self-update') {
+    return sendJson(res, 410, {
+      ok: false,
+      error:
+        'Actualización remota deshabilitada: copia el paquete local desde infra/tintero-agent del repo y reinicia el agente.',
+    });
   }
 
   return sendJson(res, 404, { error: 'Not found' });

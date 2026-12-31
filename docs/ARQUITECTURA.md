@@ -141,8 +141,8 @@ El temporizador `kairos-backup.timer` realiza una copia diaria cifrada y verific
 La API registra el paso temporal usado en `totp_last_step`. Queda pendiente incorporar códigos de recuperación de un solo uso, almacenados con hash y mostrados únicamente al generarlos.
 
 ### 3. Extensión nativa `WidgetKit` en Swift para SideStore *(Prioridad P1 — UX iPhone)*
-- **Por qué:** El valor de Kairos se multiplica cuando el total restante del mes, el próximo cobro y la nota fijada están visibles sin desbloquear la app.
-- **Propuesta concreta:** añadir un target `WidgetExtension` en el workflow de compilación macOS (plugin Expo / `expo-apple-targets` o módulo Swift ligero), compartiendo un contenedor `App Group` (`group.com.akit4.kairos`) donde la app sincroniza el token `feed` y el resumen; el `TimelineProvider` consulta `/api/feed/text` y `/api/subscriptions/summary` con `If-None-Match` cada 30–60 min consumiendo batería despreciable (respetando el límite de 2 App IDs de SideStore si se unifica bajo el bundle principal o al renovar cuenta).
+- **Estado (iOS `1.0.2`):** implementada en `apps/mobile/plugins/add_kairos_widgets_target.rb`, `apps/mobile/widgets/bridge/` y `apps/mobile/widgets/ios/KairosWidgets.swift`, con validación en CI de que el IPA incrusta `KairosWidgets.appex`.
+- **Diseño de seguridad:** la extensión es **solo lectura de snapshot** (`kairos_widget_snapshot.json` en el App Group `group.com.akit4.kairos`); no realiza llamadas de red ni almacena tokens. La app principal publica el snapshot únicamente para `admin` y purga claves legadas de `UserDefaults`. Pendiente: verificar en iPhone real una vez instalado el IPA `1.0.2` (y comprobar comportamiento con SideStore y límites de App IDs).
 
 ### 4. Scripts cliente oficiales para Mado (Windows 11) y Quickshell (Arch Linux) *(Prioridad P1 — Ecosistema escritorio)*
 - **Por qué:** El backend ya ofrece `GET /api/feed/text?format=text` con `ETag` débil y `304 Not Modified`, pero falta empaquetar los clientes mínimos en `infra/clients/`.
@@ -151,10 +151,9 @@ La API registra el paso temporal usado en `totp_last_step`. Queda pendiente inco
   - **Windows 11 / Mado Notch:** tarea PowerShell/pequeño helper que persiste el `ETag`, escribe el texto plano actualizado solo cuando recibe `200 OK` y omite escrituras en disco cuando recibe `304`.
 
 ### 5. Política Cloudflare Tunnel Zero Trust Access + WAF granular *(Prioridad P1 — Perímetro)*
-- **Por qué:** Exponer Kairos por Cloudflare Tunnel sin una política de Access delega toda la protección perimetral a la aplicación. Además, el tráfico que entra vía `cloudflared` local puede confundir `remote_ip` en Caddy si `cloudflared` apunta a `127.0.0.1` sin validar cabeceras de origen.
-- **Propuesta concreta:**
-  - En Cloudflare WAF: bloquear explícitamente `/api/control/*`, `/api/mcp/*` y `/api/users/*` para cualquier petición externa.
-  - En Cloudflare Access: proteger la web app (`kairos.tudominio.com/*`) con política Zero Trust (Allow por correo de los 2 usuarios) y definir una regla **Bypass** acotada exclusivamente a `POST /api/expenses/quick` (protegido por token Bearer `expense` + rate limit por IP en Cloudflare) para que Apple Pay funcione desde cualquier comercio en 4G/5G sin prompts interactivos.
+- **Estado:** preparada (aún sin publicar) para `kairos.akit4.com` en [`infra/Caddyfile.example`](../infra/Caddyfile.example) e [`infra/cloudflare-tunnel.md`](../infra/cloudflare-tunnel.md).
+- **Aislamiento aplicado:** `cloudflared` debe apuntar a la entrada pública local de Caddy (`http://127.0.0.1:3091`), que aplica allowlist estricta de API y fija `X-Kairos-Public: 1` sin depender de `remote_ip` ni cabeceras de Cloudflare. Con esa cabecera, la API bloquea login `admin` (401 genérico) y cualquier sesión o token `admin` (403).
+- **Atajo Apple Pay y WAF:** como capa extra en Cloudflare se bloquean rutas administrativas y se protege el acceso web con Access. Para Apple Pay, `admin` usa Tailscale HTTPS (`https://homelab.tail856851.ts.net:3080/api/expenses/quick`) con un token `expense`; una cuenta `user` podrá usar `https://kairos.akit4.com/api/expenses/quick` (con regla Bypass acotada a ese endpoint) una vez publicado el túnel.
 
 ### 6. Parser automatizado de Gmail con etiqueta `finanzas-auto` *(Prioridad P2 — Automatización financiera)*
 - **Por qué:** Apple Pay cubre compras presenciales y móvil, pero compras online (PayPal, Amazon, Banco Santander, recibos domiciliados) siguen llegando por correo.
@@ -171,4 +170,4 @@ La API registra el paso temporal usado en `totp_last_step`. Queda pendiente inco
   1. **TLS 1.3 con Let's Encrypt** vía `tailscale serve` en `https://homelab.tail856851.ts.net:3080` (proxy a `127.0.0.1:3080`, solo tailnet). La app iOS y Mado usan esa URL HTTPS (`wss://` para la terminal PTY); `:3080` ya no se sirve por HTTP en LAN y el servidor solo escucha en `127.0.0.1` y `tailscale0`.
   2. **Handshake de autenticación en WebSocket sin query string:** el `terminal_token` se envía en el primer mensaje JSON de la conexión WebSocket, no en `?token=...`.
   3. Cookies Secure activas y API con `Cache-Control: no-store` desde el 31 de diciembre de 2026.
-- **Pendiente.** Revisar consumidores con URLs HTTP antiguas: `infra/tintero-agent` apunta por defecto a `http://192.168.1.46:3080`, que ya no escucha en LAN; confirmar si el agente del PC sigue funcionando o debe apuntar a `https://homelab.tail856851.ts.net:3080`.
+- **Actualizado (2026-12-31):** `infra/tintero-agent` ya no descarga ni apunta a `http://192.168.1.46:3080`: `/self-update` responde `410 Gone`, la distribución es local (`install-windows.ps1` / `install-linux.sh`) y en Windows el token se guarda en `%APPDATA%\tintero-agent\agent.env` con ACL privada y se carga vía `node --env-file`. Pendiente: aplicar y validar el instalador PowerShell en el PC Windows real.

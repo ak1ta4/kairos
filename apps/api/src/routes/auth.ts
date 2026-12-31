@@ -7,8 +7,10 @@ import {
   createSession,
   getClientIp,
   hashPassword,
+  isPublicEntry,
   LoginRateLimiter,
   requireAuth,
+  requireSession,
   setSessionCookie,
   verifyPassword,
   type AppEnv,
@@ -41,6 +43,14 @@ export function createAuthRoutes(db: DatabaseSync, rateLimiter = new LoginRateLi
     const userRow = db
       .prepare('SELECT * FROM users WHERE username = ?')
       .get(username) as UserRow | undefined;
+
+    // En la entrada pública el rol admin no existe para el login: mismo 401
+    // genérico que unas credenciales inválidas y sin llegar a comprobar la
+    // contraseña del administrador.
+    if (isPublicEntry(c) && userRow?.role === 'admin') {
+      rateLimiter.recordFailure(ip, username);
+      return c.json({ error: 'Invalid username or password' }, 401);
+    }
 
     if (!userRow || !userRow.active || !verifyPassword(password, userRow.password_hash)) {
       rateLimiter.recordFailure(ip, username);
@@ -141,7 +151,7 @@ export function createAuthRoutes(db: DatabaseSync, rateLimiter = new LoginRateLi
     return c.json({ user: auth.user });
   });
 
-  app.post('/password', requireAuth(db, ['full']), async (c) => {
+  app.post('/password', requireSession(db), async (c) => {
     const auth = c.get('auth');
     const body = await c.req.json().catch(() => null);
     const parsed = changePasswordSchema.safeParse(body);
@@ -170,7 +180,7 @@ export function createAuthRoutes(db: DatabaseSync, rateLimiter = new LoginRateLi
     return c.json({ ok: true });
   });
 
-  app.post('/totp/setup', requireAuth(db, ['full']), (c) => {
+  app.post('/totp/setup', requireSession(db), (c) => {
     const auth = c.get('auth');
     const existing = db
       .prepare('SELECT totp_enabled FROM users WHERE id = ?')
@@ -188,7 +198,7 @@ export function createAuthRoutes(db: DatabaseSync, rateLimiter = new LoginRateLi
     return c.json({ secret, otpauth_uri });
   });
 
-  app.post('/totp/verify', requireAuth(db, ['full']), async (c) => {
+  app.post('/totp/verify', requireSession(db), async (c) => {
     const auth = c.get('auth');
     const ip = getClientIp(c);
     const rateKey = `totp:${auth.user.username}`;
@@ -226,10 +236,16 @@ export function createAuthRoutes(db: DatabaseSync, rateLimiter = new LoginRateLi
       totpResult.step ?? null,
       auth.user.id
     );
+    // Al activar TOTP se revocan todas las demás sesiones del usuario; la
+    // sesión interactiva actual se conserva para poder gestionar Ajustes.
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(
+      auth.user.id,
+      auth.tokenHash
+    );
     return c.json({ ok: true, totp_enabled: true });
   });
 
-  app.post('/totp/disable', requireAuth(db, ['full']), async (c) => {
+  app.post('/totp/disable', requireSession(db), async (c) => {
     const auth = c.get('auth');
     const ip = getClientIp(c);
     const rateKey = `totp:${auth.user.username}`;

@@ -1,0 +1,19 @@
+[Unit]
+Description=Copy encrypted Kairos snapshots to the external restic repository
+ConditionPathIsMountPoint=/mnt/hdd-copias
+ConditionPathExists=/mnt/hdd-copias/restic/sistema/config
+After=kairos-backup.service homelab-externa.service
+
+[Service]
+Type=oneshot
+UMask=0077
+CacheDirectory=kairos-external
+Environment=RESTIC_CACHE_DIR=/var/cache/kairos-external
+ExecStart=/usr/bin/restic -p /etc/homelab/copias/clave -r /mnt/hdd-copias/restic/sistema copy --from-repo /srv/datos/copias/restic --from-password-file /etc/homelab/copias/clave --tag kairos-db --tag kairos-recovery --tag kairos-config
+ProtectSystem=strict
+ReadWritePaths=/mnt/hdd-copias/restic/sistema /srv/datos/copias/restic/locks
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+TimeoutStartSec=15min

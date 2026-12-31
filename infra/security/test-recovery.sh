@@ -6,7 +6,13 @@ cd "$(dirname "$0")/../.."
 [[ "$(stat -f -c %T /dev/shm)" == tmpfs ]]
 work=$(mktemp -d /dev/shm/kairos-recovery.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
-repository=(sudo restic -p /etc/homelab/copias/clave -r /srv/datos/copias/restic)
+repo=/srv/datos/copias/restic
+if [[ ${1:-} == --external ]]; then
+  mountpoint -q /mnt/hdd-copias
+  repo=/mnt/hdd-copias/restic/sistema
+  shift
+fi
+repository=(sudo restic -p /etc/homelab/copias/clave -r "$repo")
 db="$work/kairos.sqlite"
 "${repository[@]}" dump --tag kairos-db "${1:-latest}" /run/kairos-backup/kairos.sqlite > "$db"
 check() {

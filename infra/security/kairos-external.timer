@@ -1,0 +1,9 @@
+[Unit]
+Description=Replicate Kairos after the verified database backup
+
+[Timer]
+OnCalendar=*-*-* 03:55:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
