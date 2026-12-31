@@ -2,7 +2,7 @@
   "expo": {
     "name": "Kairos",
     "slug": "kairos",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
@@ -36,8 +36,8 @@
         "CADisableMinimumFrameDurationOnPhone": true,
         "NSLocalNetworkUsageDescription": "Kairos se conecta a tu homelab en la red local o Tailscale.",
         "NSAppTransportSecurity": {
-          "NSAllowsLocalNetworking": true,
-          "NSAllowsArbitraryLoads": true
+          "NSAllowsLocalNetworking": false,
+          "NSAllowsArbitraryLoads": false
         },
         "UIBackgroundModes": []
       }

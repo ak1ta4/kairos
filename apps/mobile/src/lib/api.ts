@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { cache } from './cache';
+import { cancelScheduledNotifications } from './notifications';
 import type {
   AiAskResponse,
   AiStatusResponse,
@@ -39,9 +40,15 @@ import type {
   UserRole,
 } from '../types';
 
-const TOKEN_KEY = 'kairos_auth_token';
+const LEGACY_TOKEN_KEY = 'kairos_auth_token';
+const SESSION_KEY = 'kairos_session_v1';
 const SERVER_URL_KEY = 'kairos_server_url';
 const DEVICE_ID_KEY = 'kairos_device_id';
+const LEGACY_ASYNC_KV_PREFIX = '@kairos_kv:';
+const LEGACY_ASYNC_TOKEN_KEYS = [
+  `${LEGACY_ASYNC_KV_PREFIX}${LEGACY_TOKEN_KEY}`,
+  LEGACY_TOKEN_KEY,
+];
 const DEFAULT_SERVER_URL = 'https://homelab.tail856851.ts.net:3080';
 const BLOCKED_SERVER_URLS = new Set([
   'https://homelab.tail856851.ts.net:3443',
@@ -49,113 +56,13 @@ const BLOCKED_SERVER_URLS = new Set([
   'http://100.114.132.124:3080',
   'http://192.168.1.46:3080',
 ]);
+const IS_DEV = typeof __DEV__ !== 'undefined' && __DEV__ === true;
 
 let cachedToken: string | null = null;
+let tokenInvalidated = false;
 let cachedServerUrl: string | null = null;
 let cachedDeviceId: string | null = null;
-
-function generateDeviceId(): string {
-  const rand = () => Math.random().toString(16).slice(2, 10);
-  return `ios-${Date.now().toString(36)}-${rand()}${rand()}`;
-}
-
-async function safeStoreGet(key: string): Promise<string | null> {
-  try {
-    const v = await SecureStore.getItemAsync(key);
-    if (v != null) return v;
-  } catch {
-    // Sideloaded apps without Keychain entitlement (-34018) fall back to AsyncStorage
-  }
-  try {
-    return await AsyncStorage.getItem(`@kairos_kv:${key}`);
-  } catch {
-    return null;
-  }
-}
-
-async function safeStoreSet(key: string, value: string): Promise<void> {
-  try {
-    await SecureStore.setItemAsync(key, value);
-    return;
-  } catch {
-    // Fallback to AsyncStorage if Keychain is unavailable under free Apple ID signing
-  }
-  try {
-    await AsyncStorage.setItem(`@kairos_kv:${key}`, value);
-  } catch {
-    // Keep value in memory cache
-  }
-}
-
-async function safeStoreDelete(key: string): Promise<void> {
-  try {
-    await SecureStore.deleteItemAsync(key);
-  } catch {
-    // ignore
-  }
-  try {
-    await AsyncStorage.removeItem(`@kairos_kv:${key}`);
-  } catch {
-    // ignore
-  }
-}
-
-export async function getOrCreateDeviceId(): Promise<string> {
-  if (cachedDeviceId) return cachedDeviceId;
-  const saved = await safeStoreGet(DEVICE_ID_KEY);
-  if (saved && saved.trim()) {
-    cachedDeviceId = saved.trim();
-    return cachedDeviceId;
-  }
-  const fresh = generateDeviceId();
-  cachedDeviceId = fresh;
-  await safeStoreSet(DEVICE_ID_KEY, fresh);
-  return fresh;
-}
-
-export function normalizeServerUrl(url: string): string {
-  return url.trim().replace(/\/+$/, '');
-}
-
-export async function getStoredServerUrl(): Promise<string> {
-  if (cachedServerUrl) return cachedServerUrl;
-  const saved = await safeStoreGet(SERVER_URL_KEY);
-  const normalized = saved ? normalizeServerUrl(saved) : '';
-  if (!normalized) {
-    cachedServerUrl = DEFAULT_SERVER_URL;
-    return cachedServerUrl;
-  }
-  if (BLOCKED_SERVER_URLS.has(normalized)) {
-    cachedServerUrl = DEFAULT_SERVER_URL;
-    await safeStoreSet(SERVER_URL_KEY, DEFAULT_SERVER_URL);
-    return cachedServerUrl;
-  }
-  cachedServerUrl = normalized;
-  return cachedServerUrl;
-}
-
-export async function setStoredServerUrl(url: string): Promise<string> {
-  const normalized = normalizeServerUrl(url);
-  cachedServerUrl = normalized;
-  await safeStoreSet(SERVER_URL_KEY, normalized);
-  return normalized;
-}
-
-export async function getStoredToken(): Promise<string | null> {
-  if (cachedToken) return cachedToken;
-  const saved = await safeStoreGet(TOKEN_KEY);
-  cachedToken = saved;
-  return saved;
-}
-
-export async function setStoredToken(token: string | null): Promise<void> {
-  cachedToken = token;
-  if (token) {
-    await safeStoreSet(TOKEN_KEY, token);
-  } else {
-    await safeStoreDelete(TOKEN_KEY);
-  }
-}
+let legacyTokenPurge: Promise<void> | null = null;
 
 export class ApiError extends Error {
   status: number;
@@ -166,15 +73,279 @@ export class ApiError extends Error {
   }
 }
 
+interface ParsedServerUrl {
+  url: string;
+  origin: string;
+  protocol: 'http:' | 'https:';
+}
+
+interface StoredSession {
+  serverUrl: string;
+  token: string;
+}
+
+function parseServerUrl(raw: string): ParsedServerUrl | null {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed || /[\\?#\s]/.test(trimmed)) return null;
+  const match = /^(https?):\/\/(\[[^\]]+\]|[^/:]+)(?::(\d{1,5}))?(\/.*)?$/i.exec(
+    trimmed
+  );
+  if (!match) return null;
+  const scheme = match[1].toLowerCase() as 'http' | 'https';
+  const host = match[2];
+  const port = match[3];
+  const pathPart = match[4] ?? '';
+  if (!host || host === '.' || host.includes('@')) return null;
+  if (host.startsWith('[')) {
+    if (!/^\[[0-9A-Fa-f:.]+\]$/.test(host)) return null;
+  } else if (!/^[A-Za-z0-9._-]+$/.test(host)) {
+    return null;
+  }
+  if (port !== undefined) {
+    const portNumber = Number(port);
+    if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
+      return null;
+    }
+  }
+  const authority = `${host.toLowerCase()}${port ? `:${port}` : ''}`;
+  const normalizedPath = pathPart.replace(/\/+$/, '');
+  return {
+    url: `${scheme}://${authority}${normalizedPath}`,
+    origin: `${scheme}://${authority}`,
+    protocol: `${scheme}:`,
+  };
+}
+
+function assertHttpsInProduction(parsed: ParsedServerUrl): void {
+  if (!IS_DEV && parsed.protocol !== 'https:') {
+    throw new ApiError(
+      'Kairos exige HTTPS en producción para el tráfico autenticado.',
+      400
+    );
+  }
+}
+
+function parseStoredSession(raw: string): StoredSession | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    const record = parsed as Record<string, unknown>;
+    const serverUrl = record.serverUrl;
+    const token = record.token;
+    if (typeof serverUrl !== 'string' || typeof token !== 'string' || !token) {
+      return null;
+    }
+    const parsedUrl = parseServerUrl(serverUrl);
+    if (!parsedUrl || parsedUrl.url !== serverUrl) return null;
+    return { serverUrl, token };
+  } catch {
+    return null;
+  }
+}
+
+function generateDeviceId(): string {
+  const rand = () => Math.random().toString(16).slice(2, 10);
+  return `ios-${Date.now().toString(36)}-${rand()}${rand()}`;
+}
+
+async function purgeLegacyPersistedToken(): Promise<void> {
+  if (!legacyTokenPurge) {
+    // Remove old persisted copies without ever reading or reusing them.
+    legacyTokenPurge = Promise.resolve().then(async () => {
+      let asyncFailed = false;
+      try {
+        await AsyncStorage.multiRemove(LEGACY_ASYNC_TOKEN_KEYS);
+      } catch {
+        asyncFailed = true;
+      }
+      try {
+        // Legacy standalone SecureStore token had no server origin: discard it.
+        await SecureStore.deleteItemAsync(LEGACY_TOKEN_KEY);
+      } catch {
+        // Best effort; the legacy key is never read again.
+      }
+      if (asyncFailed) legacyTokenPurge = null;
+    });
+  }
+  await legacyTokenPurge;
+}
+
+void purgeLegacyPersistedToken();
+
+// Auxiliary non-secret keys only (device id and server URL). The session token
+// must never go through this helper.
+async function auxStoreGet(key: string): Promise<string | null> {
+  try {
+    const v = await SecureStore.getItemAsync(key);
+    if (v != null) return v;
+  } catch {
+    // Sideloaded apps without Keychain entitlement (-34018) fall back to AsyncStorage
+  }
+  try {
+    return await AsyncStorage.getItem(`${LEGACY_ASYNC_KV_PREFIX}${key}`);
+  } catch {
+    return null;
+  }
+}
+
+async function auxStoreSet(key: string, value: string): Promise<void> {
+  try {
+    await SecureStore.setItemAsync(key, value);
+    return;
+  } catch {
+    // Fallback to AsyncStorage if Keychain is unavailable under free Apple ID signing
+  }
+  try {
+    await AsyncStorage.setItem(`${LEGACY_ASYNC_KV_PREFIX}${key}`, value);
+  } catch {
+    // Keep value in memory cache
+  }
+}
+
+export async function getOrCreateDeviceId(): Promise<string> {
+  if (cachedDeviceId) return cachedDeviceId;
+  const saved = await auxStoreGet(DEVICE_ID_KEY);
+  if (saved && saved.trim()) {
+    cachedDeviceId = saved.trim();
+    return cachedDeviceId;
+  }
+  const fresh = generateDeviceId();
+  cachedDeviceId = fresh;
+  await auxStoreSet(DEVICE_ID_KEY, fresh);
+  return fresh;
+}
+
+export function normalizeServerUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
+export async function getStoredServerUrl(): Promise<string> {
+  if (cachedServerUrl) return cachedServerUrl;
+  const saved = await auxStoreGet(SERVER_URL_KEY);
+  const parsed = saved ? parseServerUrl(saved) : null;
+  if (!parsed) {
+    cachedServerUrl = DEFAULT_SERVER_URL;
+    return cachedServerUrl;
+  }
+  const blocked = BLOCKED_SERVER_URLS.has(parsed.url);
+  const insecureInProduction = !IS_DEV && parsed.protocol !== 'https:';
+  if (blocked || insecureInProduction) {
+    cachedServerUrl = DEFAULT_SERVER_URL;
+    await auxStoreSet(SERVER_URL_KEY, DEFAULT_SERVER_URL);
+    return cachedServerUrl;
+  }
+  cachedServerUrl = parsed.url;
+  return cachedServerUrl;
+}
+
+export async function setStoredServerUrl(url: string): Promise<string> {
+  const parsed = parseServerUrl(url);
+  if (!parsed) {
+    throw new ApiError('URL de servidor no válida. Usa https://host:puerto.', 400);
+  }
+  if (BLOCKED_SERVER_URLS.has(parsed.url)) {
+    throw new ApiError('Ese servidor está bloqueado por seguridad.', 400);
+  }
+  assertHttpsInProduction(parsed);
+  const previous = parseServerUrl(await getStoredServerUrl());
+  if (!previous || previous.url !== parsed.url) {
+    await clearSessionData();
+  }
+  cachedServerUrl = parsed.url;
+  await auxStoreSet(SERVER_URL_KEY, parsed.url);
+  return parsed.url;
+}
+
+export async function getStoredToken(): Promise<string | null> {
+  await purgeLegacyPersistedToken();
+  if (cachedToken) return cachedToken;
+  if (tokenInvalidated) return null;
+  const currentServerUrl = cachedServerUrl ?? (await getStoredServerUrl());
+  try {
+    const raw = await SecureStore.getItemAsync(SESSION_KEY);
+    if (!raw) {
+      cachedToken = null;
+      return null;
+    }
+    const session = parseStoredSession(raw);
+    if (!session || session.serverUrl !== currentServerUrl) {
+      // Never reuse a token that is not bound to the exact current server.
+      tokenInvalidated = true;
+      cachedToken = null;
+      await SecureStore.deleteItemAsync(SESSION_KEY).catch(() => {});
+      return null;
+    }
+    cachedToken = session.token;
+    return cachedToken;
+  } catch {
+    // Keychain unavailable (SideStore): session token stays in memory only.
+  }
+  cachedToken = null;
+  return null;
+}
+
+export async function setStoredToken(token: string | null): Promise<void> {
+  cachedToken = token;
+  tokenInvalidated = token === null;
+  await purgeLegacyPersistedToken();
+  if (token) {
+    const serverUrl = cachedServerUrl ?? (await getStoredServerUrl());
+    const parsedServer = parseServerUrl(serverUrl);
+    if (!parsedServer) {
+      cachedToken = null;
+      tokenInvalidated = true;
+      throw new ApiError('No se puede guardar la sesión sin un servidor válido.', 400);
+    }
+    try {
+      const session: StoredSession = { serverUrl: parsedServer.url, token };
+      await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(session));
+    } catch {
+      // Keychain unavailable: keep the token in memory for this session.
+    }
+  } else {
+    try {
+      await SecureStore.deleteItemAsync(SESSION_KEY);
+    } catch {
+      // Token is already suppressed in memory; never persist or reuse it.
+    }
+  }
+}
+
+export async function clearSessionData(): Promise<void> {
+  await Promise.all([
+    setStoredToken(null),
+    cache.clearAll(),
+    cancelScheduledNotifications(),
+  ]);
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {},
-  overrideServerUrl?: string
+  overrideServerUrl?: string,
+  includeAuth = true
 ): Promise<T> {
-  const baseUrl = overrideServerUrl
-    ? normalizeServerUrl(overrideServerUrl)
-    : await getStoredServerUrl();
-  const token = await getStoredToken();
+  const storedServerUrl = await getStoredServerUrl();
+  const base = parseServerUrl(overrideServerUrl ?? storedServerUrl);
+  if (!base) {
+    throw new ApiError('URL de servidor no válida.', 400);
+  }
+  assertHttpsInProduction(base);
+
+  if (includeAuth) {
+    const stored = parseServerUrl(storedServerUrl);
+    if (!stored || stored.origin !== base.origin) {
+      throw new ApiError(
+        'El servidor solicitado no coincide con el origen de la sesión.',
+        400
+      );
+    }
+  }
+
+  await purgeLegacyPersistedToken();
+  const token = includeAuth ? await getStoredToken() : null;
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -194,8 +365,9 @@ async function request<T>(
 
   let response: Response;
   try {
-    response = await fetch(`${baseUrl}${path}`, {
+    response = await fetch(`${base.url}${path}`, {
       ...options,
+      credentials: 'omit',
       headers,
       signal: options.signal ?? controller.signal,
     });
@@ -284,6 +456,9 @@ export const api = {
     totpCode?: string
   ): Promise<LoginResponse> {
     const normalized = await setStoredServerUrl(serverUrl);
+    // Start every login from a clean local session so stale tokens/caches from a
+    // previous session or user are never reused, even on the same server.
+    await clearSessionData();
     const deviceId = await getOrCreateDeviceId();
     const body: Record<string, string> = {
       username,
@@ -300,7 +475,8 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(body),
       },
-      normalized
+      normalized,
+      false
     );
     await setStoredToken(data.token);
     return data;
@@ -312,7 +488,7 @@ export const api = {
     } catch {
       // clear local token even if server is unreachable
     } finally {
-      await Promise.all([setStoredToken(null), cache.clearAll()]);
+      await clearSessionData();
     }
   },
 
@@ -938,11 +1114,15 @@ export const api = {
     path: string,
     download = false
   ): Promise<string> {
-    const baseUrl = await getStoredServerUrl();
+    const base = parseServerUrl(await getStoredServerUrl());
+    if (!base) {
+      throw new ApiError('URL de servidor no válida.', 400);
+    }
+    assertHttpsInProduction(base);
     const qs = `root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}${
       download ? '&download=1' : ''
     }`;
-    return `${baseUrl}/api/files/raw?${qs}`;
+    return `${base.url}/api/files/raw?${qs}`;
   },
 
   async getFileRoots(device?: string): Promise<FileRoot[]> {

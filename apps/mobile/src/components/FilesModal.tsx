@@ -502,6 +502,7 @@ export function FilesModal({
       if (!activeRootId || savingLocal) return;
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
       setSavingLocal(true);
+      let tempUri: string | null = null;
       try {
         const rawUrl = buildRawUrl(activeRootId, entry.path, true);
         if (!rawUrl) {
@@ -509,21 +510,26 @@ export function FilesModal({
         }
         const safeName = entry.name.replace(/[/\\?%*:|"<>]/g, '_');
         const destUri = `${FileSystem.cacheDirectory ?? ''}${Date.now()}-${safeName}`;
+        tempUri = destUri;
         const result = await FileSystem.downloadAsync(rawUrl, destUri, {
           headers: authHeaders,
         });
         if (result.status < 200 || result.status >= 300) {
           throw new Error(`Error descargando archivo (HTTP ${result.status})`);
         }
+        tempUri = result.uri || destUri;
         const canShare = await Sharing.isAvailableAsync();
         if (canShare) {
-          await Sharing.shareAsync(result.uri, {
+          await Sharing.shareAsync(tempUri, {
             mimeType: entry.mime || undefined,
             dialogTitle: `Guardar ${entry.name}`,
           });
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         } else {
-          Alert.alert('Descargado', `Archivo guardado temporalmente en ${result.uri}`);
+          Alert.alert(
+            'Compartir no disponible',
+            'Este dispositivo no permite compartir archivos. El archivo temporal se eliminará.'
+          );
         }
       } catch (err) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
@@ -532,6 +538,9 @@ export function FilesModal({
           err instanceof Error ? err.message : 'Error descargando el archivo al móvil.'
         );
       } finally {
+        if (tempUri) {
+          await FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
+        }
         setSavingLocal(false);
       }
     },

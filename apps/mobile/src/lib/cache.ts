@@ -3,6 +3,7 @@ import type {
   AiStatusResponse,
   ControlAuditEntry,
   ControlStatusResponse,
+  DeviceSummary,
   ExpenseListResponse,
   FeedResponse,
   QuickNote,
@@ -13,87 +14,108 @@ import type {
   UserPreferences,
 } from '../types';
 
-const PREFIX = 'kairos_cache_v1:';
+// Sensitive application data stays in memory for the lifetime of the process.
+// Only legacy persisted versions are referenced here so they can be purged.
+const LEGACY_PERSISTED_CACHE_PREFIX = 'kairos_cache_v1:';
+const LEGACY_PERSISTED_DEVICES_KEY = 'kairos:devices:v1';
 
-interface CacheEnvelope<T> {
-  data: T;
-  savedAt: string;
-}
+const memoryCache = new Map<string, unknown>();
 
-async function readCache<T>(key: string): Promise<T | null> {
+async function purgeLegacyPersistedCache(): Promise<void> {
   try {
-    const raw = await AsyncStorage.getItem(`${PREFIX}${key}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as CacheEnvelope<T>;
-    return parsed?.data ?? null;
+    const keys = await AsyncStorage.getAllKeys();
+    const legacyKeys = keys.filter(
+      (key) =>
+        key.startsWith(LEGACY_PERSISTED_CACHE_PREFIX) ||
+        key === LEGACY_PERSISTED_DEVICES_KEY
+    );
+    if (legacyKeys.length > 0) {
+      await AsyncStorage.multiRemove(legacyKeys);
+    }
   } catch {
-    return null;
+    // Retry later on clearAll if storage is temporarily unavailable.
   }
 }
 
-async function writeCache<T>(key: string, data: T): Promise<void> {
-  try {
-    const envelope: CacheEnvelope<T> = {
-      data,
-      savedAt: new Date().toISOString(),
-    };
-    await AsyncStorage.setItem(`${PREFIX}${key}`, JSON.stringify(envelope));
-  } catch {
-    // ignore storage quota / serialization errors
-  }
+void purgeLegacyPersistedCache();
+
+function readMemory<T>(key: string): T | null {
+  const value = memoryCache.get(key);
+  return value === undefined ? null : (value as T);
+}
+
+function writeMemory<T>(key: string, data: T): void {
+  memoryCache.set(key, data);
 }
 
 export const cache = {
-  getSubscriptions: () => readCache<Subscription[]>('subscriptions'),
-  setSubscriptions: (data: Subscription[]) => writeCache('subscriptions', data),
+  getSubscriptions: async () => readMemory<Subscription[]>('subscriptions'),
+  setSubscriptions: async (data: Subscription[]) => {
+    writeMemory('subscriptions', data);
+  },
 
-  getCalendar: (month: string) =>
-    readCache<SubscriptionCalendarResponse>(`calendar:${month}`),
-  setCalendar: (month: string, data: SubscriptionCalendarResponse) =>
-    writeCache(`calendar:${month}`, data),
+  getCalendar: async (month: string) =>
+    readMemory<SubscriptionCalendarResponse>(`calendar:${month}`),
+  setCalendar: async (month: string, data: SubscriptionCalendarResponse) => {
+    writeMemory(`calendar:${month}`, data);
+  },
 
-  getReminders: () => readCache<Reminder[]>('reminders'),
-  setReminders: (data: Reminder[]) => writeCache('reminders', data),
+  getReminders: async () => readMemory<Reminder[]>('reminders'),
+  setReminders: async (data: Reminder[]) => {
+    writeMemory('reminders', data);
+  },
 
-  getFeed: () => readCache<FeedResponse>('feed'),
-  setFeed: (data: FeedResponse) => writeCache('feed', data),
+  getFeed: async () => readMemory<FeedResponse>('feed'),
+  setFeed: async (data: FeedResponse) => {
+    writeMemory('feed', data);
+  },
 
-  getNote: () => readCache<QuickNote>('quick_note'),
-  setNote: (data: QuickNote) => writeCache('quick_note', data),
+  getNote: async () => readMemory<QuickNote>('quick_note'),
+  setNote: async (data: QuickNote) => {
+    writeMemory('quick_note', data);
+  },
 
-  getControlStatus: () => readCache<ControlStatusResponse>('control_status'),
-  setControlStatus: (data: ControlStatusResponse) =>
-    writeCache('control_status', data),
+  getControlStatus: async () =>
+    readMemory<ControlStatusResponse>('control_status'),
+  setControlStatus: async (data: ControlStatusResponse) => {
+    writeMemory('control_status', data);
+  },
 
-  getControlAudit: () => readCache<ControlAuditEntry[]>('control_audit'),
-  setControlAudit: (data: ControlAuditEntry[]) =>
-    writeCache('control_audit', data),
+  getControlAudit: async () =>
+    readMemory<ControlAuditEntry[]>('control_audit'),
+  setControlAudit: async (data: ControlAuditEntry[]) => {
+    writeMemory('control_audit', data);
+  },
 
-  getPreferences: () => readCache<UserPreferences>('preferences'),
-  setPreferences: (data: UserPreferences) => writeCache('preferences', data),
+  getPreferences: async () => readMemory<UserPreferences>('preferences'),
+  setPreferences: async (data: UserPreferences) => {
+    writeMemory('preferences', data);
+  },
 
-  getExpenses: (month: string) =>
-    readCache<ExpenseListResponse>(`expenses:${month}`),
-  setExpenses: (month: string, data: ExpenseListResponse) =>
-    writeCache(`expenses:${month}`, data),
+  getExpenses: async (month: string) =>
+    readMemory<ExpenseListResponse>(`expenses:${month}`),
+  setExpenses: async (month: string, data: ExpenseListResponse) => {
+    writeMemory(`expenses:${month}`, data);
+  },
 
-  getSummary: (month: string) =>
-    readCache<SubscriptionSummaryResponse>(`summary:${month}`),
-  setSummary: (month: string, data: SubscriptionSummaryResponse) =>
-    writeCache(`summary:${month}`, data),
+  getSummary: async (month: string) =>
+    readMemory<SubscriptionSummaryResponse>(`summary:${month}`),
+  setSummary: async (month: string, data: SubscriptionSummaryResponse) => {
+    writeMemory(`summary:${month}`, data);
+  },
 
-  getAiStatus: () => readCache<AiStatusResponse>('ai_status'),
-  setAiStatus: (data: AiStatusResponse) => writeCache('ai_status', data),
+  getAiStatus: async () => readMemory<AiStatusResponse>('ai_status'),
+  setAiStatus: async (data: AiStatusResponse) => {
+    writeMemory('ai_status', data);
+  },
+
+  getDevices: async () => readMemory<DeviceSummary[]>('devices'),
+  setDevices: async (data: DeviceSummary[]) => {
+    writeMemory('devices', data);
+  },
 
   async clearAll(): Promise<void> {
-    try {
-      const keys = await AsyncStorage.getAllKeys();
-      const kairosKeys = keys.filter((k) => k.startsWith(PREFIX));
-      if (kairosKeys.length > 0) {
-        await AsyncStorage.multiRemove(kairosKeys);
-      }
-    } catch {
-      // ignore storage errors on clear
-    }
+    memoryCache.clear();
+    await purgeLegacyPersistedCache();
   },
 };

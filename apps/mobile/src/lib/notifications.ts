@@ -18,6 +18,14 @@ export async function ensureNotificationPermissions(): Promise<boolean> {
   return requested.granted;
 }
 
+export async function cancelScheduledNotifications(): Promise<void> {
+  try {
+    await Notifications.cancelAllScheduledNotificationsAsync();
+  } catch {
+    // ignore notification cleanup errors during logout/server change
+  }
+}
+
 function computeTriggerDate(dateStr: string, daysBefore: number): Date | null {
   const parts = dateStr.slice(0, 10).split('-').map(Number);
   if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return null;
