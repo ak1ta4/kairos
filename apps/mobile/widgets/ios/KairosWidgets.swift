@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - Shared App Group snapshot format
 
-private let kAppGroupId = "group.com.akit4.kairos"
+private let kAppGroupId = KairosGroup.identifier
 private let kSnapshotFileName = "kairos_widget_snapshot.json"
 private let kLegacyDefaultsKeys = [
     "kairos_widget_token",
@@ -17,7 +17,7 @@ private let kLegacyDefaultsKeys = [
 private func purgeLegacyWidgetDefaults() {
     let suites: [UserDefaults?] = [
         UserDefaults.standard,
-        UserDefaults(suiteName: kAppGroupId),
+        kAppGroupId.flatMap { UserDefaults(suiteName: $0) },
     ]
     for defaults in suites.compactMap({ $0 }) {
         for key in kLegacyDefaultsKeys {
@@ -27,7 +27,7 @@ private func purgeLegacyWidgetDefaults() {
 }
 
 private func widgetSnapshotURL() -> URL? {
-    guard let container = FileManager.default.containerURL(
+    guard let kAppGroupId, let container = FileManager.default.containerURL(
         forSecurityApplicationGroupIdentifier: kAppGroupId
     ) else {
         return nil

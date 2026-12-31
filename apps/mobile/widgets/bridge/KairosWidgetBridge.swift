@@ -12,7 +12,7 @@ import WidgetKit
 /// every method fails softly and never blocks login or the main app.
 @objc(KairosWidgetBridge)
 final class KairosWidgetBridge: NSObject {
-    private static let appGroupId = "group.com.akit4.kairos"
+    private static let appGroupId = KairosGroup.identifier
     private static let snapshotFileName = "kairos_widget_snapshot.json"
     private static let maxSnapshotBytes = 64 * 1024
     private static let legacyDefaultsKeys = [
@@ -26,7 +26,7 @@ final class KairosWidgetBridge: NSObject {
     }
 
     private static func snapshotURL() -> URL? {
-        guard let container = FileManager.default.containerURL(
+        guard let appGroupId, let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupId
         ) else {
             return nil
@@ -37,7 +37,7 @@ final class KairosWidgetBridge: NSObject {
     private static func purgeLegacyDefaults() {
         let suites: [UserDefaults?] = [
             UserDefaults.standard,
-            UserDefaults(suiteName: appGroupId),
+            appGroupId.flatMap { UserDefaults(suiteName: $0) },
         ]
         for defaults in suites.compactMap({ $0 }) {
             for key in legacyDefaultsKeys {

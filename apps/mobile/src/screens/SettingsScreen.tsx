@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -34,6 +35,7 @@ interface SettingsScreenProps {
   topInset?: number;
   bottomInset?: number;
   onUserUpdated?: (user: UserPublic) => void;
+  onRefreshWidgets: () => Promise<void>;
   onLoggedOut: () => void;
 }
 
@@ -65,9 +67,11 @@ export function SettingsScreen({
   topInset = 0,
   bottomInset = 96,
   onUserUpdated,
+  onRefreshWidgets,
   onLoggedOut,
 }: SettingsScreenProps) {
   const { theme, preference, setPreference } = useTheme();
+  const [syncingWidgets, setSyncingWidgets] = useState(false);
   const isAdmin = user.role === 'admin';
 
   const [serverUrl, setServerUrl] = useState('—');
@@ -582,6 +586,23 @@ export function SettingsScreen({
               onPress={openTotpModal}
             />
           </View>
+          {isAdmin && Platform.OS === 'ios' && (
+            <GlassButton
+              label={syncingWidgets ? 'Actualizando…' : 'Actualizar widgets'}
+              icon="refresh-outline"
+              variant="glass"
+              compact
+              disabled={syncingWidgets}
+              onPress={async () => {
+                setSyncingWidgets(true);
+                try {
+                  await onRefreshWidgets();
+                } finally {
+                  setSyncingWidgets(false);
+                }
+              }}
+            />
+          )}
           {pwStatus ? (
             <Text style={[styles.successText, { color: theme.success }]}>
               {pwStatus}

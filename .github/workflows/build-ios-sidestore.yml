@@ -21,6 +21,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Test widget group selection
+        run: |
+          cp apps/mobile/widgets/bridge/KairosGroup.swift "$RUNNER_TEMP/check.swift"
+          cat >> "$RUNNER_TEMP/check.swift" <<'SWIFT'
+          let base = "com.akit4.kairos"
+          for id in [base, base + ".ABCDE12345"] {
+              for suffix in ["", ".KairosWidgets"] {
+                  let groups = KairosGroup.candidates(hostID: id + suffix, declared: [])
+                  precondition(groups.first == "group." + id)
+                  precondition(groups.last == KairosGroup.original)
+              }
+          }
+          SWIFT
+          swift "$RUNNER_TEMP/check.swift"
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   AppState,
   Pressable,
   StyleSheet,
@@ -22,7 +23,7 @@ import {
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 import { api, ApiError, getStoredToken } from './src/lib/api';
-import { clearWidgetSnapshot, writeWidgetSnapshot } from './src/lib/widget';
+import { clearWidgetSnapshot, saveWidgetSnapshot } from './src/lib/widget';
 import { ThemeProvider, useTheme } from './src/theme';
 import { LiquidBackdrop } from './src/components/LiquidBackdrop';
 import { GlassIconButton } from './src/components/Glass';
@@ -52,7 +53,7 @@ function KairosShell() {
   const [booting, setBooting] = useState(true);
   const [activeTab, setActiveTab] = useState<TabKey>('subscriptions');
   const [quickAddSignal, setQuickAddSignal] = useState(0);
-  const widgetRefreshRef = useRef<(() => void) | null>(null);
+  const widgetRefreshRef = useRef<((manual?: boolean) => Promise<void>) | null>(null);
 
   // Smooth 160ms Reanimated fade on tab content change
   const screenOpacity = useSharedValue(1);
@@ -97,14 +98,22 @@ function KairosShell() {
     let active = true;
     let lastRefreshAt = 0;
 
-    const refresh = async (force: boolean) => {
+    const refresh = async (force: boolean, manual = false) => {
       const now = Date.now();
       if (!force && now - lastRefreshAt < 15_000) return;
       lastRefreshAt = now;
       try {
         const snapshot = await api.getWidgetSnapshot();
-        if (active) await writeWidgetSnapshot(snapshot);
+        if (!active) return;
+        const result = await saveWidgetSnapshot(snapshot);
+        if (active && manual) Alert.alert('Widgets', result);
       } catch (err) {
+        if (!active) return;
+        if (manual) {
+          Alert.alert('Widgets', err instanceof ApiError && err.status
+            ? `El servidor rechazó la petición del widget (HTTP ${err.status}).`
+            : 'No se pudieron obtener los datos del widget. Comprueba la conexión al servidor.');
+        }
         // Offline or transient API errors keep the last valid snapshot, but an
         // expired session or revoked admin role must not leave shared data.
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
@@ -113,9 +122,7 @@ function KairosShell() {
       }
     };
 
-    widgetRefreshRef.current = () => {
-      void refresh(false);
-    };
+    widgetRefreshRef.current = (manual = false) => refresh(manual, manual);
     void refresh(true);
 
     const subscription = AppState.addEventListener('change', (state) => {
@@ -272,6 +279,7 @@ function KairosShell() {
         )}
         {currentTab === 'settings' && (
           <SettingsScreen
+            onRefreshWidgets={async () => { await widgetRefreshRef.current?.(true); }}
             user={user}
             topInset={contentTopInset}
             bottomInset={bottomChromeHeight}

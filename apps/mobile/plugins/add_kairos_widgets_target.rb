@@ -50,7 +50,7 @@ end
 
 # --- Main app bridge sources ---
 bridge_dir = File.join(mobile_root, 'widgets', 'bridge')
-bridge_files = %w[KairosWidgetBridge.swift KairosWidgetBridge.m]
+bridge_files = %w[KairosGroup.swift KairosWidgetBridge.swift KairosWidgetBridge.m]
 missing_bridge_files = bridge_files.reject { |f| File.file?(File.join(bridge_dir, f)) }
 unless missing_bridge_files.empty?
   abort "Faltan fuentes del bridge en #{bridge_dir}: #{missing_bridge_files.join(', ')}"
@@ -187,6 +187,7 @@ bridge_group = find_or_create_group(project, 'KairosBridge', '../widgets/bridge'
 bridge_files.each do |filename|
   ref = find_or_create_file(bridge_group, filename)
   add_to_source_phase(main_target, ref)
+  add_to_source_phase(widget_target, ref) if filename == 'KairosGroup.swift'
 end
 
 # --- Dependency and Embed App Extensions phase ---

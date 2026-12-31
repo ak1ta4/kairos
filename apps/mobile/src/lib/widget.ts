@@ -214,17 +214,23 @@ export function isWidgetBridgeAvailable(): boolean {
   return getNativeBridge() !== null;
 }
 
-export async function writeWidgetSnapshot(raw: unknown): Promise<boolean> {
+export async function saveWidgetSnapshot(raw: unknown): Promise<string> {
   const snapshot = normalizeWidgetSnapshot(raw);
-  if (!snapshot) return false;
+  if (!snapshot) return 'El servidor devolvió datos incompatibles con el widget.';
   const bridge = getNativeBridge();
-  if (!bridge) return false;
+  if (!bridge) return 'Esta instalación no tiene disponible el módulo nativo de widgets.';
   try {
-    return Boolean(await bridge.writeSnapshot(JSON.stringify(snapshot)));
-  } catch {
-    // SideStore builds without the App Group entitlement or a missing target
-    // must never break the app flow.
-    return false;
+    if (!(await bridge.writeSnapshot(JSON.stringify(snapshot)))) {
+      return 'iOS no ha dado acceso al grupo compartido de Kairos. Hay que revisar la firma de la app y de la extensión.';
+    }
+    if (!(await bridge.hasSnapshot())) {
+      return 'La app no encuentra el archivo compartido después de guardarlo.';
+    }
+    return 'Datos guardados. Se ha solicitado la actualización a iOS. Si sigue apareciendo «Sin configurar», hay que comprobar si la extensión puede leer el archivo.';
+  } catch (error) {
+    return (error as { code?: string } | null)?.code === 'E_SNAPSHOT'
+      ? 'El módulo de widgets rechazó el formato o el tamaño de los datos.'
+      : 'Error al guardar o comprobar el archivo compartido del widget.';
   }
 }
 
