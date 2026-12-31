@@ -17,7 +17,7 @@
     "build": "npm run build:shared && npm run build:api && npm run build:web && npm run build:mcp",
     "dev:api": "npm -w @kairos/api run dev",
     "dev:web": "npm -w @kairos/web run dev",
-    "test": "npm -w @kairos/api run test",
+    "test": "npm -w @kairos/api run test && node --test infra/security/*.test.mjs",
     "typecheck": "npm run build:shared && npm -w @kairos/api run typecheck && npm -w @kairos/web run typecheck && npm -w @kairos/mcp run typecheck"
   }
 }

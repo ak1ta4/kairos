@@ -1,6 +1,6 @@
-import { mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, validateEncryptionKey } from './sqlite.js';
 import { randomBytes, scryptSync } from 'node:crypto';
 import type {
   ApiTokenPublic,
@@ -238,15 +238,85 @@ function migrateApiTokensExpenseScope(db: DatabaseSync): void {
   `);
 }
 
-export function createDatabase(dbPath?: string): DatabaseSync {
-  const resolvedPath =
-    dbPath ?? path.join(process.env.DATA_DIR || './data', 'kairos.sqlite');
+export interface CreateDatabaseOptions {
+  encryptionKey?: string;
+  fileMustExist?: boolean;
+}
 
-  if (resolvedPath !== ':memory:') {
-    mkdirSync(path.dirname(resolvedPath), { recursive: true });
+function readDatabaseKeyFile(filePath: string, sourceLabel: string): string {
+  try {
+    return readFileSync(filePath, 'utf8').trim();
+  } catch {
+    throw new Error(`No se pudo leer la clave de base de datos desde ${sourceLabel}.`);
+  }
+}
+
+function resolveEncryptionKey(explicitKey?: string): string | undefined {
+  if (explicitKey !== undefined) {
+    return validateEncryptionKey(explicitKey);
   }
 
-  const db = new DatabaseSync(resolvedPath);
+  // Credencial de systemd (LoadCredentialEncrypted): tiene prioridad.
+  const credentialsDirectory = process.env.CREDENTIALS_DIRECTORY?.trim();
+  if (credentialsDirectory) {
+    const credentialPath = path.join(credentialsDirectory, 'kairos-db-key');
+    if (existsSync(credentialPath)) {
+      return validateEncryptionKey(
+        readDatabaseKeyFile(credentialPath, 'CREDENTIALS_DIRECTORY/kairos-db-key')
+      );
+    }
+  }
+
+  const keyFile = process.env.KAIROS_DB_KEY_FILE?.trim();
+  if (keyFile) {
+    return validateEncryptionKey(readDatabaseKeyFile(keyFile, 'KAIROS_DB_KEY_FILE'));
+  }
+
+  if (process.env.KAIROS_DB_KEY !== undefined) {
+    return validateEncryptionKey(process.env.KAIROS_DB_KEY);
+  }
+
+  return undefined;
+}
+
+function envFlagEnabled(name: string): boolean {
+  const value = process.env[name]?.trim().toLowerCase();
+  return value === '1' || value === 'true' || value === 'yes' || value === 'on';
+}
+
+function hardenSqliteFilePermissions(dbPath: string): void {
+  for (const suffix of ['', '-wal', '-shm']) {
+    try {
+      chmodSync(`${dbPath}${suffix}`, 0o600);
+    } catch {
+      // El archivo auxiliar puede no existir todavía.
+    }
+  }
+}
+
+export function createDatabase(dbPath?: string, options: CreateDatabaseOptions = {}): DatabaseSync {
+  const resolvedPath =
+    dbPath ?? path.join(process.env.DATA_DIR || './data', 'kairos.sqlite');
+  const isMemory = resolvedPath === ':memory:';
+  const encryptionKey = isMemory ? undefined : resolveEncryptionKey(options.encryptionKey);
+  const mustExist = !isMemory && (options.fileMustExist ?? envFlagEnabled('KAIROS_DB_MUST_EXIST'));
+
+  if (mustExist) {
+    const stat = lstatSync(resolvedPath);
+    if (!stat.isFile() || stat.size === 0) throw new Error('La base requerida está vacía o no es un archivo regular.');
+  }
+  if (!isMemory && !mustExist) {
+    mkdirSync(path.dirname(resolvedPath), { recursive: true, mode: 0o700 });
+  }
+
+  const db = new DatabaseSync(resolvedPath, {
+    ...(encryptionKey !== undefined ? { encryptionKey } : {}),
+    ...(mustExist ? { fileMustExist: true } : {}),
+  });
+  if (mustExist && !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='users'").get()) {
+    db.close();
+    throw new Error('La base requerida no pertenece a Kairos.');
+  }
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -394,6 +464,10 @@ export function createDatabase(dbPath?: string): DatabaseSync {
 
   migrateSecurityColumns(db);
   migrateApiTokensExpenseScope(db);
+
+  if (resolvedPath !== ':memory:') {
+    hardenSqliteFilePermissions(resolvedPath);
+  }
 
   return db;
 }

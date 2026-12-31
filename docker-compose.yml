@@ -14,7 +14,7 @@ services:
       - .env
     environment:
       NODE_ENV: production
-      HOST: 0.0.0.0
+      HOST: 127.0.0.1
       PORT: 3080
       DATA_DIR: /data
       HOMELAB_SNAPSHOT_PATH: /var/lib/homelab-estado/snapshot.json

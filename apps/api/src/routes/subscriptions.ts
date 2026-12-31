@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from '../sqlite.js';
 import { Hono } from 'hono';
 import {
   convertToEur,

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from '../sqlite.js';
 import { Hono } from 'hono';
 import { Client as SshClient } from 'ssh2';
 import { WebSocketServer } from 'ws';
@@ -25,6 +25,7 @@ import {
   sendMagicPacket,
   type ControlConfig,
 } from './control.js';
+import { rebootHost, resolveHostActionsSocketPath } from '../host-actions.js';
 
 const TERMINAL_TTL_MS = 15 * 60 * 1000; // 15 minutes sliding idle TTL
 const MAX_OUTPUT_BYTES = 32 * 1024; // 32 KB
@@ -824,7 +825,12 @@ export function createDevicesRoutes(
 
       if (process.env.NODE_ENV !== 'test') {
         setTimeout(() => {
-          execFile('sudo', ['-n', 'systemctl', 'reboot'], { timeout: 5000 }, () => {});
+          const actionsSocket = resolveHostActionsSocketPath(config.actionsSocketPath);
+          if (actionsSocket) {
+            void rebootHost(actionsSocket).catch(() => {});
+          } else {
+            execFile('sudo', ['-n', 'systemctl', 'reboot'], { timeout: 5000 }, () => {});
+          }
         }, 800);
       }
       return c.json({

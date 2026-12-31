@@ -31,3 +31,13 @@ apps/mobile/android/
 .DS_Store
 Thumbs.db
 *.log
+
+# Local recovery artifacts
+*.sqlite-journal
+*.cred
+*.key
+*.pem
+*.mobiledevicepairing
+.env.*
+!.env.example
+apps/api/dist-pre-*/

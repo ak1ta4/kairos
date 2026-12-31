@@ -2,11 +2,18 @@ import { execFile } from 'node:child_process';
 import dgram from 'node:dgram';
 import { readFileSync } from 'node:fs';
 import net from 'node:net';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from '../sqlite.js';
 import { Hono } from 'hono';
 import type { ControlStatusResponse } from '@kairos/shared';
 import { requireAdmin, requireAuth, type AppEnv } from '../auth.js';
 import { toControlAuditEntry } from '../db.js';
+import {
+  getFail2banStatus,
+  isValidFail2banJail,
+  isValidIpAddress,
+  resolveHostActionsSocketPath,
+  unbanFail2banIp,
+} from '../host-actions.js';
 
 export interface ControlConfig {
   wolMac?: string;
@@ -16,6 +23,7 @@ export interface ControlConfig {
   wolCheckPort?: number;
   homelabSnapshotPath?: string;
   ayudanteSocketPath?: string;
+  actionsSocketPath?: string;
   tinteroUrl?: string;
   tinteroAgentUrl?: string;
   tinteroAgentToken?: string;
@@ -800,14 +808,39 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
   );
 
   app.get('/fail2ban', requireAuth(db, ['full']), requireAdmin(), async (c) => {
-    const runCmd = (cmd: string, args: string[]): Promise<string> =>
-      new Promise((resolve) => {
-        execFile(cmd, args, { timeout: 3000, encoding: 'utf8' }, (_err, stdout) => {
-          resolve(stdout || '');
-        });
-      });
+    const actionsSocket = resolveHostActionsSocketPath(config.actionsSocketPath);
+    let out = '';
+    let banLines: string[] = [];
 
-    const out = await runCmd('sudo', ['-n', 'fail2ban-client', 'status', 'sshd']);
+    if (actionsSocket) {
+      try {
+        const result = await getFail2banStatus(actionsSocket);
+        out = result.status;
+        banLines = result.recentBanLines;
+      } catch {
+        out = '';
+        banLines = [];
+      }
+    } else {
+      const runCmd = (cmd: string, args: string[]): Promise<string> =>
+        new Promise((resolve) => {
+          execFile(cmd, args, { timeout: 3000, encoding: 'utf8' }, (_err, stdout) => {
+            resolve(stdout || '');
+          });
+        });
+
+      out = await runCmd('sudo', ['-n', 'fail2ban-client', 'status', 'sshd']);
+      const logOut = await runCmd('sudo', [
+        '-n',
+        'grep',
+        '-h',
+        ' Ban ',
+        '/var/log/fail2ban.log',
+        '/var/log/fail2ban.log.1',
+      ]);
+      banLines = logOut.split('\n');
+    }
+
     const numMatch = (re: RegExp) => {
       const m = out.match(re);
       return m ? Number(m[1]) : 0;
@@ -815,17 +848,7 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
     const bannedLine = out.match(/Banned IP list:\s*(.*)/i)?.[1]?.trim() ?? '';
     const bannedIps = bannedLine ? bannedLine.split(/\s+/).filter(Boolean) : [];
 
-    // Parse recent bans from fail2ban logs if available
-    const logOut = await runCmd('sudo', [
-      '-n',
-      'grep',
-      '-h',
-      ' Ban ',
-      '/var/log/fail2ban.log',
-      '/var/log/fail2ban.log.1',
-    ]);
-    const recentBans = logOut
-      .split('\n')
+    const recentBans = banLines
       .map((l) => l.trim())
       .filter(Boolean)
       .slice(-15)
@@ -854,15 +877,26 @@ export function createControlRoutes(db: DatabaseSync, config: ControlConfig = {}
     const body = (await c.req.json().catch(() => null)) as { ip?: string; jail?: string } | null;
     const ip = (body?.ip ?? '').trim();
     const jail = (body?.jail ?? 'sshd').trim();
-    if (!/^[0-9a-fA-F:.]{3,45}$/.test(ip) || !/^[a-zA-Z0-9_-]{1,32}$/.test(jail)) {
+    if (!isValidIpAddress(ip) || !isValidFail2banJail(jail)) {
       return c.json({ error: 'Invalid IP or jail' }, 400);
     }
     const now = new Date().toISOString();
-    const ok = await new Promise<boolean>((resolve) => {
-      execFile('sudo', ['-n', 'fail2ban-client', 'set', jail, 'unbanip', ip], { timeout: 4000 }, (err) => {
-        resolve(!err);
+    const actionsSocket = resolveHostActionsSocketPath(config.actionsSocketPath);
+    let ok = false;
+    if (actionsSocket) {
+      try {
+        await unbanFail2banIp(actionsSocket, ip, jail);
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    } else {
+      ok = await new Promise<boolean>((resolve) => {
+        execFile('sudo', ['-n', 'fail2ban-client', 'set', jail, 'unbanip', ip], { timeout: 4000 }, (err) => {
+          resolve(!err);
+        });
       });
-    });
+    }
     db.prepare(
       `INSERT INTO control_audit (user_id, action, target, result, created_at)
        VALUES (?, 'fail2ban:unban', ?, ?, ?)`

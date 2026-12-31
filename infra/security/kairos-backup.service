@@ -1,0 +1,16 @@
+[Unit]
+Description=Kairos verified encrypted snapshot to restic
+After=kairos.service
+RequiresMountsFor=/srv/datos/kairos /srv/datos/copias/restic
+
+[Service]
+Type=oneshot
+User=orca
+UMask=0077
+RuntimeDirectory=kairos-backup
+RuntimeDirectoryMode=0700
+LoadCredentialEncrypted=kairos-db-key
+WorkingDirectory=/home/orca/orca/workspaces/recordatorios-suscripciones/main
+ExecStartPre=/usr/local/bin/node infra/security/migrate-db-encryption.mjs snapshot /srv/datos/kairos/kairos.sqlite /run/kairos-backup/kairos.sqlite
+ExecStart=+/usr/bin/restic -p /etc/homelab/copias/clave -r /srv/datos/copias/restic backup --tag kairos-db /run/kairos-backup/kairos.sqlite
+TimeoutStartSec=10min

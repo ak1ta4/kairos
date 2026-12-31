@@ -8,11 +8,12 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test src/__tests__/api.test.ts"
+    "test": "tsx --test src/__tests__/*.test.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.0",
     "@kairos/shared": "0.1.0",
+    "better-sqlite3-multiple-ciphers": "^13.2.0",
     "hono": "^4.7.0",
     "ssh2": "^2.0.0",
     "ws": "^8.23.4",

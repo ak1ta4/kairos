@@ -1,0 +1,14 @@
+**/node_modules
+**/dist*
+**/.env*
+**/*.sqlite*
+**/*.db
+**/data
+**/*.key
+**/*.pem
+**/*.p12
+**/*.ipa
+**/*.mobileprovision
+.git
+.agents
+apps/mobile

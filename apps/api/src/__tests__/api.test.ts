@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -7,6 +7,7 @@ import { describe, it } from 'node:test';
 import { createApp } from '../app.js';
 import { LoginRateLimiter } from '../auth.js';
 import { createDatabase } from '../db.js';
+import { DatabaseSync as SqlCipherDatabaseSync } from '../sqlite.js';
 import { generateTotpCode } from '../totp.js';
 
 async function jsonRequest(
@@ -34,6 +35,37 @@ async function jsonRequest(
     // plain text response
   }
   return { res, data, text };
+}
+
+const DATABASE_ENV_KEYS = [
+  'KAIROS_DB_KEY',
+  'KAIROS_DB_KEY_FILE',
+  'CREDENTIALS_DIRECTORY',
+  'KAIROS_DB_MUST_EXIST',
+] as const;
+
+function isolateDatabaseEnv(): () => void {
+  const previous = new Map<string, string | undefined>();
+  for (const key of DATABASE_ENV_KEYS) {
+    previous.set(key, process.env[key]);
+    delete process.env[key];
+  }
+  return () => {
+    for (const key of DATABASE_ENV_KEYS) {
+      const value = previous.get(key);
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+}
+
+function pragmaScalar(value: unknown): string | undefined {
+  if (Array.isArray(value)) return pragmaScalar(value[0]);
+  if (value !== null && typeof value === 'object') {
+    const first = Object.values(value as Record<string, unknown>)[0];
+    return first === undefined || first === null ? undefined : String(first);
+  }
+  return value === undefined || value === null ? undefined : String(value);
 }
 
 describe('Kairos API', () => {
@@ -978,7 +1010,8 @@ describe('Kairos API', () => {
       const tmpDir = mkdtempSync(path.join(tmpdir(), 'kairos-mig-'));
       const legacyDbPath = path.join(tmpDir, 'legacy.sqlite');
       try {
-        const rawDb = new DatabaseSync(legacyDbPath);
+        const legacyKey = '0123456789abcdef'.repeat(4);
+        const rawDb = new SqlCipherDatabaseSync(legacyDbPath, { encryptionKey: legacyKey });
         rawDb.exec(`
           CREATE TABLE users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1005,7 +1038,7 @@ describe('Kairos API', () => {
         `);
         rawDb.close();
 
-        const migrated = createDatabase(legacyDbPath);
+        const migrated = createDatabase(legacyDbPath, { encryptionKey: legacyKey });
         migrated
           .prepare(
             `INSERT INTO api_tokens (user_id, name, scope, prefix, token_hash, created_at)
@@ -1026,6 +1059,263 @@ describe('Kairos API', () => {
       else process.env.NODE_ENV = prevNodeEnv;
       if (prevCookieSecure === undefined) delete process.env.COOKIE_SECURE;
       else process.env.COOKIE_SECURE = prevCookieSecure;
+    }
+  });
+
+  it('cifra la base SQLite en disco con SQLCipher v4 explícito, WAL cifrado y reapertura segura', () => {
+    const restoreEnv = isolateDatabaseEnv();
+    const tmpDir = mkdtempSync(path.join(tmpdir(), 'kairos-enc-'));
+    const dbPath = path.join(tmpDir, 'kairos.sqlite');
+    const key = '0123456789abcdef'.repeat(4);
+    const wrongValidKey = 'fedcba9876543210'.repeat(4);
+    const marker = 'wal-marker-secreto-kairos';
+    try {
+      const db = createDatabase(dbPath, { encryptionKey: key });
+      assert.equal(pragmaScalar(db.pragma('cipher')), 'sqlcipher');
+      assert.equal(pragmaScalar(db.pragma('legacy')), '4');
+      assert.equal(pragmaScalar(db.pragma('temp_store')), '2');
+      assert.equal(pragmaScalar(db.pragma('journal_mode')), 'wal');
+      db.pragma('wal_autocheckpoint = 0');
+      db.prepare(
+        `INSERT INTO users (username, password_hash, role, ai_daily_limit, totp_secret, totp_enabled, active, created_at)
+         VALUES (?, 'salt:hash', 'admin', 100, NULL, 0, 1, '2026-01-01')`
+      ).run(marker);
+
+      const walRow = db.prepare('SELECT username FROM users').get() as { username: string };
+      assert.equal(walRow.username, marker);
+      const raw = readFileSync(dbPath);
+      assert.notEqual(raw.subarray(0, 16).toString('latin1'), 'SQLite format 3\0');
+      assert.equal(raw.includes(Buffer.from(marker)), false);
+
+      const walPath = `${dbPath}-wal`;
+      assert.equal(existsSync(walPath), true);
+      const walRaw = readFileSync(walPath);
+      assert.equal(walRaw.includes(Buffer.from(marker)), false);
+      db.close();
+
+      // Clave incorrecta pero con formato válido (64 hex): rechazo sin filtrar la clave.
+      assert.throws(
+        () => {
+          const bad = createDatabase(dbPath, { encryptionKey: wrongValidKey });
+          bad.close();
+        },
+        (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.equal(error.message.includes(key), false);
+          assert.equal(error.message.includes(wrongValidKey), false);
+          return true;
+        }
+      );
+
+      const reopened = createDatabase(dbPath, { encryptionKey: key });
+      assert.equal(pragmaScalar(reopened.pragma('cipher')), 'sqlcipher');
+      assert.equal(pragmaScalar(reopened.pragma('legacy')), '4');
+      assert.equal(pragmaScalar(reopened.pragma('temp_store')), '2');
+      assert.equal(pragmaScalar(reopened.pragma('journal_mode')), 'wal');
+      const row = reopened.prepare('SELECT username FROM users').get() as { username: string };
+      assert.equal(row.username, marker);
+      reopened.close();
+
+      // Una base SQLite en claro no se abre silenciosamente como cifrada.
+      const plainPath = path.join(tmpDir, 'plain.sqlite');
+      const rawDb = new DatabaseSync(plainPath);
+      rawDb.exec('CREATE TABLE t (v TEXT)');
+      rawDb.close();
+      assert.throws(
+        () => {
+          const wrong = createDatabase(plainPath, { encryptionKey: key });
+          wrong.close();
+        },
+        (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.equal(error.message.includes(key), false);
+          return true;
+        }
+      );
+    } finally {
+      restoreEnv();
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('resuelve la clave desde variable, fichero y credencial systemd preferente, exigiendo 64 hex exactos', () => {
+    const restoreEnv = isolateDatabaseEnv();
+    const tmpDir = mkdtempSync(path.join(tmpdir(), 'kairos-key-'));
+    const envKey = '01'.repeat(32);
+    const fileKey = '23'.repeat(32);
+    const systemdKey = '45'.repeat(32);
+    const otherValidKey = '67'.repeat(32);
+    const invalidSecret = 'g'.repeat(64);
+    try {
+      // Variable de entorno.
+      const envDbPath = path.join(tmpDir, 'env.sqlite');
+      process.env.KAIROS_DB_KEY = envKey;
+      const envDb = createDatabase(envDbPath);
+      envDb.exec("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('env-ok');");
+      envDb.close();
+      const envReopened = createDatabase(envDbPath);
+      assert.equal(
+        (envReopened.prepare('SELECT v FROM t').get() as { v: string }).v,
+        'env-ok'
+      );
+      envReopened.close();
+
+      process.env.KAIROS_DB_KEY = otherValidKey;
+      assert.throws(
+        () => {
+          const bad = createDatabase(envDbPath);
+          bad.close();
+        },
+        (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.equal(error.message.includes(otherValidKey), false);
+          return true;
+        }
+      );
+
+      // Fichero KAIROS_DB_KEY_FILE (con salto de línea final).
+      delete process.env.KAIROS_DB_KEY;
+      const keyFile = path.join(tmpDir, 'kairos-db-key.txt');
+      writeFileSync(keyFile, `${fileKey}\n`, { mode: 0o600 });
+      process.env.KAIROS_DB_KEY_FILE = keyFile;
+      const fileDbPath = path.join(tmpDir, 'file.sqlite');
+      const fileDb = createDatabase(fileDbPath);
+      fileDb.exec("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('file-ok');");
+      fileDb.close();
+      const fileReopened = createDatabase(fileDbPath, { encryptionKey: fileKey });
+      assert.equal(
+        (fileReopened.prepare('SELECT v FROM t').get() as { v: string }).v,
+        'file-ok'
+      );
+      fileReopened.close();
+
+      // Credencial de systemd: prevalece sobre KAIROS_DB_KEY y KAIROS_DB_KEY_FILE.
+      const credentialsDir = mkdtempSync(path.join(tmpDir, 'creds-'));
+      writeFileSync(path.join(credentialsDir, 'kairos-db-key'), `${systemdKey}\n`, {
+        mode: 0o600,
+      });
+      process.env.CREDENTIALS_DIRECTORY = credentialsDir;
+      process.env.KAIROS_DB_KEY = otherValidKey;
+      process.env.KAIROS_DB_KEY_FILE = keyFile;
+      const systemdDbPath = path.join(tmpDir, 'systemd.sqlite');
+      const systemdDb = createDatabase(systemdDbPath);
+      systemdDb.exec("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('systemd-ok');");
+      systemdDb.close();
+      const systemdReopened = createDatabase(systemdDbPath, { encryptionKey: systemdKey });
+      assert.equal(
+        (systemdReopened.prepare('SELECT v FROM t').get() as { v: string }).v,
+        'systemd-ok'
+      );
+      systemdReopened.close();
+      assert.throws(() => {
+        const wrong = createDatabase(systemdDbPath, { encryptionKey: otherValidKey });
+        wrong.close();
+      });
+
+      // Formatos inválidos (longitud incorrecta, no hexadecimal, vacío) sin crear archivo.
+      delete process.env.CREDENTIALS_DIRECTORY;
+      delete process.env.KAIROS_DB_KEY_FILE;
+      for (const badKey of [invalidSecret, 'a'.repeat(63), 'a'.repeat(65), '']) {
+        process.env.KAIROS_DB_KEY = badKey;
+        const invalidDbPath = path.join(tmpDir, `invalid-${badKey.length}.sqlite`);
+        assert.throws(
+          () => {
+            const bad = createDatabase(invalidDbPath);
+            bad.close();
+          },
+          (error: unknown) => {
+            assert.ok(error instanceof Error);
+            assert.equal(error.message.includes(invalidSecret), false);
+            if (badKey.length > 0) assert.equal(error.message.includes(badKey), false);
+            return true;
+          }
+        );
+        assert.equal(existsSync(invalidDbPath), false);
+      }
+
+      // Archivo de clave con contenido inválido: falla sin exponer el contenido.
+      delete process.env.KAIROS_DB_KEY;
+      const invalidKeyFile = path.join(tmpDir, 'invalid-key.txt');
+      writeFileSync(invalidKeyFile, invalidSecret, { mode: 0o600 });
+      process.env.KAIROS_DB_KEY_FILE = invalidKeyFile;
+      const invalidFileDbPath = path.join(tmpDir, 'invalid-file.sqlite');
+      assert.throws(
+        () => {
+          const bad = createDatabase(invalidFileDbPath);
+          bad.close();
+        },
+        (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.equal(error.message.includes(invalidSecret), false);
+          return true;
+        }
+      );
+      assert.equal(existsSync(invalidFileDbPath), false);
+
+      // Sin clave no se abre ni crea una base en disco, pero :memory: sigue funcionando.
+      delete process.env.KAIROS_DB_KEY_FILE;
+      const keylessPath = path.join(tmpDir, 'keyless.sqlite');
+      assert.throws(() => {
+        const bad = createDatabase(keylessPath);
+        bad.close();
+      });
+      assert.equal(existsSync(keylessPath), false);
+      process.env.KAIROS_DB_KEY = invalidSecret;
+      const memoryDb = createDatabase(':memory:');
+      memoryDb.exec('CREATE TABLE t (v TEXT)');
+      assert.equal(pragmaScalar(memoryDb.pragma('temp_store')), '2');
+      memoryDb.close();
+    } finally {
+      restoreEnv();
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('respeta KAIROS_DB_MUST_EXIST=true sin crear archivos ni directorios accidentales', () => {
+    const restoreEnv = isolateDatabaseEnv();
+    const tmpDir = mkdtempSync(path.join(tmpdir(), 'kairos-must-exist-'));
+    const key = '89'.repeat(32);
+    try {
+      const missingDir = path.join(tmpDir, 'no-existe');
+      const dbPath = path.join(missingDir, 'kairos.sqlite');
+      process.env.KAIROS_DB_KEY = key;
+      process.env.KAIROS_DB_MUST_EXIST = 'true';
+
+      assert.throws(
+        () => {
+          const db = createDatabase(dbPath);
+          db.close();
+        },
+        (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.equal(error.message.includes(key), false);
+          return true;
+        }
+      );
+      assert.equal(existsSync(dbPath), false);
+      assert.equal(existsSync(missingDir), false);
+
+      const empty = path.join(tmpDir, 'empty.sqlite');
+      writeFileSync(empty, '');
+      assert.throws(() => createDatabase(empty));
+      assert.equal(readFileSync(empty).length, 0);
+
+      delete process.env.KAIROS_DB_MUST_EXIST;
+      const created = createDatabase(dbPath);
+      created.exec("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('must-exist-ok');");
+      created.close();
+      assert.equal(existsSync(dbPath), true);
+
+      process.env.KAIROS_DB_MUST_EXIST = 'true';
+      const reopened = createDatabase(dbPath);
+      assert.equal(
+        (reopened.prepare('SELECT v FROM t').get() as { v: string }).v,
+        'must-exist-ok'
+      );
+      reopened.close();
+    } finally {
+      restoreEnv();
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 

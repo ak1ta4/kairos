@@ -2,6 +2,9 @@
 Description=Kairos — Hub self-hosted (Homelab, Dispositivos, Pagos, Avisos)
 After=network-online.target tailscaled.service
 Wants=network-online.target
+Wants=kairos-actions.socket
+After=kairos-actions.socket
+RequiresMountsFor=/srv/datos/kairos
 
 [Service]
 Type=simple
@@ -10,11 +13,18 @@ Group=orca
 SupplementaryGroups=syncthing akita
 WorkingDirectory=/home/orca/orca/workspaces/recordatorios-suscripciones/main
 EnvironmentFile=/home/orca/orca/workspaces/recordatorios-suscripciones/main/.env
+LoadCredentialEncrypted=kairos-db-key
+LoadCredentialEncrypted=kairos-env
+LoadCredentialEncrypted=kairos-ssh
+Environment=KAIROS_DB_MUST_EXIST=true COOKIE_SECURE=true KAIROS_SSH_KEY_PATH=%d/kairos-ssh KAIROS_ACTIONS_SOCKET=/run/kairos-actions.sock
+LimitCORE=0
 Environment=WEB_DIST_DIR=/home/orca/orca/workspaces/recordatorios-suscripciones/main/apps/web/dist
-ExecStart=/usr/local/bin/node /home/orca/orca/workspaces/recordatorios-suscripciones/main/apps/api/dist/index.js
+ExecStart=/usr/local/bin/node --env-file=%d/kairos-env /home/orca/orca/workspaces/recordatorios-suscripciones/main/apps/api/dist/index.js
 Restart=always
 RestartSec=3
 PrivateTmp=true
+UMask=0077
+NoNewPrivileges=true
 
 [Install]
 WantedBy=multi-user.target

@@ -1,8 +1,8 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from './sqlite.js';
 import { Hono } from 'hono';
-import { LoginRateLimiter, type AppEnv } from './auth.js';
+import { isHttpsRequest, LoginRateLimiter, type AppEnv } from './auth.js';
 import { createDatabase, seedInitialAdmin } from './db.js';
 import { createAiRoutes, type AiConfig } from './routes/ai.js';
 import { createAuthRoutes } from './routes/auth.js';
@@ -55,16 +55,45 @@ export function createApp(options: CreateAppOptions = {}): {
 
   const app = new Hono<AppEnv>();
 
+  const isApiPath = (path: string): boolean => path === '/api' || path.startsWith('/api/');
+
   app.use('*', async (c, next) => {
+    const apiPath = isApiPath(c.req.path);
+    if (apiPath) {
+      c.header('Cache-Control', 'no-store');
+      c.header('Pragma', 'no-cache');
+    }
     await next();
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('X-Frame-Options', 'DENY');
     c.header('Referrer-Policy', 'no-referrer');
     c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-    const proto = c.req.header('x-forwarded-proto') || '';
-    if (proto === 'https' || process.env.COOKIE_SECURE === 'true') {
+    if (apiPath) {
+      c.header('Cache-Control', 'no-store');
+      c.header('Pragma', 'no-cache');
+    }
+    if (isHttpsRequest(c) || process.env.COOKIE_SECURE === 'true') {
       c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
+  });
+
+  app.onError((err, c) => {
+    console.error('[kairos-api] unhandled error:', err instanceof Error ? err.name : 'Error');
+    c.header('Cache-Control', 'no-store');
+    c.header('Pragma', 'no-cache');
+    if (isApiPath(c.req.path)) {
+      return c.json({ error: 'Internal server error' }, 500);
+    }
+    return c.text('Internal Server Error', 500);
+  });
+
+  app.notFound((c) => {
+    if (isApiPath(c.req.path)) {
+      c.header('Cache-Control', 'no-store');
+      c.header('Pragma', 'no-cache');
+      return c.json({ error: 'Not found' }, 404);
+    }
+    return c.text('Not Found', 404);
   });
 
   app.get('/api/health', (c) => {

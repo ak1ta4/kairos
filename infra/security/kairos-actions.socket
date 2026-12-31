@@ -1,0 +1,13 @@
+[Unit]
+Description=Kairos host actions local socket
+Before=sockets.target
+
+[Socket]
+ListenStream=/run/kairos-actions.sock
+Accept=yes
+SocketUser=orca
+SocketMode=0600
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

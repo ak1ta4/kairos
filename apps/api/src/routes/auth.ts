@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from '../sqlite.js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { changePasswordSchema, loginSchema } from '@kairos/shared';

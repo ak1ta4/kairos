@@ -1,5 +1,5 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from './sqlite.js';
 import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { TokenScope, UserPublic } from '@kairos/shared';
@@ -45,10 +45,39 @@ export function generateOpaqueToken(prefix = 'krs'): string {
   return `${prefix}_${randomBytes(32).toString('hex')}`;
 }
 
-function isCookieSecure(): boolean {
+function forwardedProto(c: Context): string | undefined {
+  const xfp = c.req.header('x-forwarded-proto');
+  if (xfp) {
+    const first = xfp.split(',')[0]?.trim().toLowerCase();
+    if (first) return first;
+  }
+  const forwarded = c.req.header('forwarded');
+  if (forwarded) {
+    const match = forwarded.match(/(?:^|[;,\s])proto=(?:"([a-z]+)"|([a-z]+))/i);
+    const proto = (match?.[1] ?? match?.[2])?.toLowerCase();
+    if (proto) return proto;
+  }
+  return undefined;
+}
+
+export function isHttpsRequest(c: Context): boolean {
+  if (forwardedProto(c) === 'https') return true;
+  try {
+    return new URL(c.req.url).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function isCookieSecure(c: Context): boolean {
+  // Detrás de TLS la cookie siempre debe ser Secure, aunque COOKIE_SECURE=false
+  // se haya dejado para compatibilidad con HTTP en la LAN.
+  if (isHttpsRequest(c)) return true;
+
   const raw = process.env.COOKIE_SECURE;
   if (raw !== undefined && raw !== '') {
-    return raw.toLowerCase() === 'true' || raw === '1';
+    const normalized = raw.trim().toLowerCase();
+    return normalized === 'true' || normalized === '1';
   }
   return process.env.NODE_ENV === 'production';
 }
@@ -57,7 +86,7 @@ export function setSessionCookie(c: Context, token: string): void {
   setCookie(c, SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'Lax',
-    secure: isCookieSecure(),
+    secure: isCookieSecure(c),
     path: '/',
     maxAge: Math.floor(SESSION_TTL_MS / 1000),
   });
@@ -68,7 +97,7 @@ export function clearSessionCookie(c: Context): void {
     path: '/',
     httpOnly: true,
     sameSite: 'Lax',
-    secure: isCookieSecure(),
+    secure: isCookieSecure(c),
   });
 }
 

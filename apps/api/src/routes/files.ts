@@ -17,7 +17,7 @@ import {
   type Stats,
 } from 'node:fs';
 import path from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from '../sqlite.js';
 import { Readable } from 'node:stream';
 import { Hono } from 'hono';
 import { requireAdmin, requireAuth, type AppEnv } from '../auth.js';
@@ -104,6 +104,115 @@ const SEARCH_SKIP_DIRS = new Set([
 const SEARCH_MAX_DEPTH = 6;
 const SEARCH_MAX_LIMIT = 60;
 const TEXT_PREVIEW_MAX_BYTES = 256 * 1024;
+
+const PRIVATE_PATH_ERROR = 'Access to private path is forbidden';
+const ALWAYS_PROTECTED_PATHS = [
+  '/srv/datos/kairos',
+  '/srv/datos/copias',
+  '/srv/datos/snapshots',
+];
+const PROTECTED_DIR_NAMES = new Set(['kairos', 'copias', 'snapshots']);
+
+function isProtectedName(name: string): boolean {
+  const lower = name.toLowerCase();
+  if (lower === '.env' || lower.startsWith('.env.')) return true;
+  if (lower === 'ssh_ed25519') return true;
+  return PROTECTED_DIR_NAMES.has(lower);
+}
+
+function hasProtectedSegment(relPath: string): boolean {
+  if (!relPath) return false;
+  return relPath.split(/[\\/]+/).some((segment) => segment !== '' && isProtectedName(segment));
+}
+
+function getProtectedAbsolutePaths(): string[] {
+  const paths = new Set<string>();
+  for (const protectedPath of ALWAYS_PROTECTED_PATHS) {
+    paths.add(path.resolve(protectedPath));
+  }
+  const rawDataDir = process.env.DATA_DIR?.trim();
+  if (rawDataDir) {
+    const resolved = path.resolve(rawDataDir);
+    paths.add(resolved);
+    try {
+      paths.add(realpathSync(resolved));
+    } catch {
+      // DATA_DIR puede no existir todavía; basta con la ruta normalizada.
+    }
+  }
+  return [...paths];
+}
+
+function isProtectedAbsolutePath(targetAbs: string): boolean {
+  const target = path.resolve(targetAbs);
+  for (const protectedPath of getProtectedAbsolutePaths()) {
+    if (target === protectedPath || target.startsWith(protectedPath + path.sep)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isProtectedBase(realBase: string): boolean {
+  if (isProtectedAbsolutePath(realBase)) return true;
+  return isProtectedName(path.basename(realBase));
+}
+
+function isProtectedTarget(realBase: string, targetAbs: string): boolean {
+  const target = path.resolve(targetAbs);
+  if (isProtectedAbsolutePath(target)) return true;
+  const rel = path.relative(realBase, target);
+  if (!rel || rel === '.' || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+  return hasProtectedSegment(rel);
+}
+
+function containsProtectedPathAncestor(targetAbs: string): boolean {
+  const target = path.resolve(targetAbs);
+  for (const protectedPath of getProtectedAbsolutePaths()) {
+    if (protectedPath !== target && protectedPath.startsWith(target + path.sep)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function containsProtectedEntry(dirAbs: string, realBase: string, seen = new Set<string>()): boolean {
+  if (isProtectedAbsolutePath(dirAbs) || isProtectedTarget(realBase, dirAbs)) return true;
+  let entries: string[];
+  try {
+    entries = readdirSync(dirAbs);
+  } catch {
+    return false;
+  }
+  for (const name of entries) {
+    if (isProtectedName(name)) return true;
+    const childAbs = path.join(dirAbs, name);
+    if (isProtectedAbsolutePath(childAbs) || isProtectedTarget(realBase, childAbs)) return true;
+
+    let lst: Stats;
+    try {
+      lst = lstatSync(childAbs);
+    } catch {
+      continue;
+    }
+    if (lst.isSymbolicLink()) {
+      try {
+        const realTarget = realpathSync(childAbs);
+        if (isProtectedTarget(realBase, realTarget)) return true;
+      } catch {
+        // Enlace roto: no expone ningún destino.
+      }
+      continue;
+    }
+    if (lst.isDirectory()) {
+      const realChild = path.resolve(childAbs);
+      if (seen.has(realChild)) continue;
+      seen.add(realChild);
+      if (containsProtectedEntry(childAbs, realBase, seen)) return true;
+    }
+  }
+  return false;
+}
 
 const EXT_INFO: Record<string, { mime: string; kind: FileKind }> = {
   // Images
@@ -241,6 +350,9 @@ function resolveSafePath(
   options: { mustExist?: boolean } = {}
 ): { absPath: string; realBase: string; relPath: string } {
   const cleanRel = normalizeRelPath(rawRelPath);
+  if (hasProtectedSegment(cleanRel)) {
+    throw new PathSecurityError(PRIVATE_PATH_ERROR, 403);
+  }
 
   let realBase: string;
   try {
@@ -248,10 +360,16 @@ function resolveSafePath(
   } catch {
     throw new PathSecurityError('Root directory is not available', 404);
   }
+  if (isProtectedBase(realBase)) {
+    throw new PathSecurityError(PRIVATE_PATH_ERROR, 403);
+  }
 
   const candidate = path.resolve(realBase, cleanRel);
   if (!isInsideBase(realBase, candidate)) {
     throw new PathSecurityError('Path traversal outside root is forbidden', 403);
+  }
+  if (isProtectedTarget(realBase, candidate)) {
+    throw new PathSecurityError(PRIVATE_PATH_ERROR, 403);
   }
 
   if (existsSync(candidate)) {
@@ -264,7 +382,13 @@ function resolveSafePath(
     if (!isInsideBase(realBase, realTarget)) {
       throw new PathSecurityError('Symlink escape outside root is forbidden', 403);
     }
+    if (isProtectedTarget(realBase, realTarget)) {
+      throw new PathSecurityError(PRIVATE_PATH_ERROR, 403);
+    }
     const rel = path.relative(realBase, realTarget).split(path.sep).join('/');
+    if (hasProtectedSegment(rel)) {
+      throw new PathSecurityError(PRIVATE_PATH_ERROR, 403);
+    }
     return { absPath: realTarget, realBase, relPath: rel === '.' ? '' : rel };
   }
 
@@ -283,12 +407,21 @@ function resolveSafePath(
   if (!isInsideBase(realBase, realParent)) {
     throw new PathSecurityError('Parent path escape outside root is forbidden', 403);
   }
+  if (isProtectedTarget(realBase, realParent)) {
+    throw new PathSecurityError(PRIVATE_PATH_ERROR, 403);
+  }
 
   const finalAbs = path.join(realParent, path.basename(candidate));
   if (!isInsideBase(realBase, finalAbs)) {
     throw new PathSecurityError('Path traversal outside root is forbidden', 403);
   }
+  if (isProtectedTarget(realBase, finalAbs)) {
+    throw new PathSecurityError(PRIVATE_PATH_ERROR, 403);
+  }
   const rel = path.relative(realBase, finalAbs).split(path.sep).join('/');
+  if (hasProtectedSegment(rel)) {
+    throw new PathSecurityError(PRIVATE_PATH_ERROR, 403);
+  }
   return { absPath: finalAbs, realBase, relPath: rel === '.' ? '' : rel };
 }
 
@@ -421,6 +554,7 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
 
     const entries: FileEntry[] = [];
     for (const name of names) {
+      if (isProtectedName(name)) continue;
       const childAbs = path.join(resolved.absPath, name);
       try {
         // Ensure symlink children don't escape root
@@ -428,8 +562,15 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
         if (!isInsideBase(resolved.realBase, realChild)) {
           continue;
         }
+        if (
+          isProtectedTarget(resolved.realBase, childAbs) ||
+          isProtectedTarget(resolved.realBase, realChild)
+        ) {
+          continue;
+        }
         const st = statSync(realChild);
         const childRel = resolved.relPath ? `${resolved.relPath}/${name}` : name;
+        if (hasProtectedSegment(childRel)) continue;
         entries.push(buildFileEntry(name, childRel, st));
       } catch {
         // Skip broken symlinks or unreadable entries
@@ -489,6 +630,7 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
 
     const walk = (dirAbs: string, dirRel: string, depth: number) => {
       if (depth > SEARCH_MAX_DEPTH || hits.length >= limit) return;
+      if (isProtectedTarget(resolved.realBase, dirAbs)) return;
       let items: string[];
       try {
         items = readdirSync(dirAbs);
@@ -498,7 +640,10 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
 
       for (const name of items) {
         if (hits.length >= limit) break;
+        if (isProtectedName(name)) continue;
         const childAbs = path.join(dirAbs, name);
+        if (isProtectedTarget(resolved.realBase, childAbs)) continue;
+
         let lstat: Stats;
         try {
           lstat = lstatSync(childAbs);
@@ -506,12 +651,21 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
           continue;
         }
         // Avoid following symlinks during recursive search to prevent loops/escapes
-        if (lstat.isSymbolicLink()) continue;
+        if (lstat.isSymbolicLink()) {
+          try {
+            const realChild = realpathSync(childAbs);
+            if (isProtectedTarget(resolved.realBase, realChild)) continue;
+          } catch {
+            // Enlace roto
+          }
+          continue;
+        }
 
         const isDir = lstat.isDirectory();
         if (isDir && SEARCH_SKIP_DIRS.has(name)) continue;
 
         const childRel = dirRel ? `${dirRel}/${name}` : name;
+        if (hasProtectedSegment(childRel)) continue;
         if (name.toLowerCase().includes(needle)) {
           hits.push(buildFileEntry(name, childRel, lstat));
         }
@@ -764,6 +918,13 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
       return c.json({ error: 'Invalid path' }, 400);
     }
 
+    if (
+      containsProtectedPathAncestor(src.absPath) ||
+      containsProtectedEntry(src.absPath, src.realBase)
+    ) {
+      return c.json({ error: PRIVATE_PATH_ERROR }, 403);
+    }
+
     if (existsSync(dst.absPath)) {
       return c.json({ error: 'Destination already exists' }, 409);
     }
@@ -799,6 +960,13 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
 
     if (!target.relPath) {
       return c.json({ error: 'Cannot delete root directory' }, 403);
+    }
+
+    if (
+      containsProtectedPathAncestor(target.absPath) ||
+      containsProtectedEntry(target.absPath, target.realBase)
+    ) {
+      return c.json({ error: PRIVATE_PATH_ERROR }, 403);
     }
 
     try {
@@ -866,7 +1034,10 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
 
     const bytes = Buffer.from(await uploaded.arrayBuffer());
     try {
-      writeFileSync(target.absPath, bytes);
+      const fd = openSync(target.absPath,
+        fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NOFOLLOW,
+        0o600);
+      try { writeFileSync(fd, bytes); } finally { closeSync(fd); }
     } catch {
       return c.json({ error: 'Failed to write uploaded file' }, 500);
     }

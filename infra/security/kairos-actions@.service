@@ -1,0 +1,26 @@
+[Unit]
+Description=Kairos host action %I
+Requires=kairos-actions.socket
+
+[Service]
+Type=exec
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I /usr/local/lib/kairos/actions.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=10
+TimeoutStartSec=10
+RestrictAddressFamilies=AF_UNIX
+LimitCORE=0
+TimeoutStopSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+UMask=0077
