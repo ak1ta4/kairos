@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Pressable,
   StyleSheet,
   View,
@@ -20,7 +21,8 @@ import {
   SafeAreaProvider,
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
-import { api, getStoredToken } from './src/lib/api';
+import { api, ApiError, getStoredToken } from './src/lib/api';
+import { clearWidgetSnapshot, writeWidgetSnapshot } from './src/lib/widget';
 import { ThemeProvider, useTheme } from './src/theme';
 import { LiquidBackdrop } from './src/components/LiquidBackdrop';
 import { GlassIconButton } from './src/components/Glass';
@@ -50,6 +52,7 @@ function KairosShell() {
   const [booting, setBooting] = useState(true);
   const [activeTab, setActiveTab] = useState<TabKey>('subscriptions');
   const [quickAddSignal, setQuickAddSignal] = useState(0);
+  const widgetRefreshRef = useRef<(() => void) | null>(null);
 
   // Smooth 160ms Reanimated fade on tab content change
   const screenOpacity = useSharedValue(1);
@@ -81,6 +84,51 @@ function KairosShell() {
     };
   }, []);
 
+  // WidgetKit only receives sanitized snapshots from GET /api/feed/widget.
+  // Non-admin accounts and logged-out sessions clear the shared snapshot.
+  useEffect(() => {
+    if (booting) return;
+    if (!user || user.role !== 'admin') {
+      widgetRefreshRef.current = null;
+      void clearWidgetSnapshot();
+      return;
+    }
+
+    let active = true;
+    let lastRefreshAt = 0;
+
+    const refresh = async (force: boolean) => {
+      const now = Date.now();
+      if (!force && now - lastRefreshAt < 15_000) return;
+      lastRefreshAt = now;
+      try {
+        const snapshot = await api.getWidgetSnapshot();
+        if (active) await writeWidgetSnapshot(snapshot);
+      } catch (err) {
+        // Offline or transient API errors keep the last valid snapshot, but an
+        // expired session or revoked admin role must not leave shared data.
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          await clearWidgetSnapshot();
+        }
+      }
+    };
+
+    widgetRefreshRef.current = () => {
+      void refresh(false);
+    };
+    void refresh(true);
+
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refresh(false);
+    });
+
+    return () => {
+      active = false;
+      widgetRefreshRef.current = null;
+      subscription.remove();
+    };
+  }, [booting, user?.id, user?.role]);
+
   if (booting) {
     return (
       <View style={styles.root}>
@@ -100,6 +148,7 @@ function KairosShell() {
         <StatusBar style={theme.isDark ? 'light' : 'dark'} />
         <LoginScreen
           onLoggedIn={(u) => {
+            void clearWidgetSnapshot();
             setUser(u);
             setActiveTab(defaultTabForUser(u));
           }}
@@ -154,6 +203,7 @@ function KairosShell() {
     if (tab === currentTab) return;
     screenOpacity.value = 0.72;
     setActiveTab(tab);
+    if (user.role === 'admin') widgetRefreshRef.current?.();
     screenOpacity.value = withTiming(1, {
       duration: 160,
       easing: Easing.out(Easing.cubic),
@@ -227,6 +277,7 @@ function KairosShell() {
             bottomInset={bottomChromeHeight}
             onUserUpdated={(updated) => setUser(updated)}
             onLoggedOut={() => {
+              void clearWidgetSnapshot();
               setUser(null);
               setActiveTab('subscriptions');
             }}

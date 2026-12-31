@@ -52,6 +52,12 @@ jobs:
           EXPO_NO_TELEMETRY: '1'
         run: npx expo prebuild --platform ios --clean --no-install
 
+      - name: Add KairosWidgets extension target and embed appex
+        working-directory: apps/mobile
+        run: |
+          ruby -e "require 'xcodeproj'" 2>/dev/null || gem install xcodeproj --no-document
+          ruby plugins/add_kairos_widgets_target.rb
+
       - name: Install CocoaPods
         working-directory: apps/mobile/ios
         run: pod install
@@ -87,6 +93,38 @@ jobs:
           cd build
           zip -qry Kairos-sidestore.ipa Payload
           ls -lh Kairos-sidestore.ipa
+
+      - name: Validate Kairos-sidestore.ipa embeds KairosWidgets.appex
+        working-directory: apps/mobile/ios
+        run: |
+          set -euo pipefail
+          ipa="build/Kairos-sidestore.ipa"
+          app="build/Payload/Kairos.app"
+          appex="$app/PlugIns/KairosWidgets.appex"
+          plistbuddy="/usr/libexec/PlistBuddy"
+          test -f "$ipa"
+          test -d "$appex"
+          test -x "$appex/KairosWidgets"
+          test -f "$appex/Info.plist"
+          unzip -Z1 "$ipa" | grep -x 'Payload/Kairos.app/PlugIns/KairosWidgets.appex/KairosWidgets'
+          unzip -Z1 "$ipa" | grep -x 'Payload/Kairos.app/PlugIns/KairosWidgets.appex/Info.plist'
+          point="$("$plistbuddy" -c 'Print :NSExtension:NSExtensionPointIdentifier' "$appex/Info.plist")"
+          test "$point" = 'com.apple.widgetkit-extension'
+          pkg="$("$plistbuddy" -c 'Print :CFBundlePackageType' "$appex/Info.plist")"
+          test "$pkg" = 'XPC!'
+          app_id="$("$plistbuddy" -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+          ext_id="$("$plistbuddy" -c 'Print :CFBundleIdentifier' "$appex/Info.plist")"
+          test "$ext_id" = "${app_id}.KairosWidgets"
+          app_ver="$("$plistbuddy" -c 'Print :CFBundleShortVersionString' "$app/Info.plist")"
+          ext_ver="$("$plistbuddy" -c 'Print :CFBundleShortVersionString' "$appex/Info.plist")"
+          test "$ext_ver" = "$app_ver"
+          app_build="$("$plistbuddy" -c 'Print :CFBundleVersion' "$app/Info.plist")"
+          ext_build="$("$plistbuddy" -c 'Print :CFBundleVersion' "$appex/Info.plist")"
+          test "$ext_build" = "$app_build"
+          case "$ext_id|$ext_ver|$ext_build|$point|$pkg" in
+            *'$('*|*'${'*) echo "Placeholders sin expandir en KairosWidgets.appex/Info.plist" >&2; exit 1 ;;
+          esac
+          echo "OK: $ipa contiene $appex ($ext_id, $ext_ver ($ext_build))"
 
       - name: Upload Kairos-sidestore.ipa artifact
         uses: actions/upload-artifact@v4

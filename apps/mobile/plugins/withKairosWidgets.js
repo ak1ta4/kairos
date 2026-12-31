@@ -9,6 +9,9 @@ const APP_GROUP_ID = 'group.com.akit4.kairos';
  * 1. Adds App Group `group.com.akit4.kairos` to the main iOS app entitlements.
  * 2. Copies the native SwiftUI WidgetKit extension sources into `ios/KairosWidgets/`
  *    during `expo prebuild` (ServerCat Homelab, Consumos & Lock Screen Recordatorios).
+ *
+ * The real Xcode target and the `.appex` embed phase are added after prebuild by
+ * `plugins/add_kairos_widgets_target.rb` (Ruby xcodeproj), before `pod install`.
  */
 function withKairosWidgets(config) {
   config = withEntitlementsPlist(config, (mod) => {

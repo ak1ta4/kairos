@@ -1,12 +1,48 @@
 import WidgetKit
 import SwiftUI
 
-// MARK: - Shared App Group & Models
+// MARK: - Shared App Group snapshot format
 
 private let kAppGroupId = "group.com.akit4.kairos"
-private let kServerUrlKey = "kairos_server_url"
-private let kWidgetTokenKey = "kairos_widget_token"
-private let kCacheKey = "kairos_widget_cache_v1"
+private let kSnapshotFileName = "kairos_widget_snapshot.json"
+private let kLegacyDefaultsKeys = [
+    "kairos_widget_token",
+    "kairos_widget_cache_v1",
+    "kairos_server_url",
+]
+
+/// The widget only reads the snapshot written by the main app. It never keeps
+/// tokens, server URLs or credentials in UserDefaults and never performs
+/// network requests on its own.
+private func purgeLegacyWidgetDefaults() {
+    let suites: [UserDefaults?] = [
+        UserDefaults.standard,
+        UserDefaults(suiteName: kAppGroupId),
+    ]
+    for defaults in suites.compactMap({ $0 }) {
+        for key in kLegacyDefaultsKeys {
+            defaults.removeObject(forKey: key)
+        }
+    }
+}
+
+private func widgetSnapshotURL() -> URL? {
+    guard let container = FileManager.default.containerURL(
+        forSecurityApplicationGroupIdentifier: kAppGroupId
+    ) else {
+        return nil
+    }
+    return container.appendingPathComponent(kSnapshotFileName, isDirectory: false)
+}
+
+private func loadWidgetSnapshot() -> WidgetPayload? {
+    purgeLegacyWidgetDefaults()
+    guard let url = widgetSnapshotURL(),
+          let data = try? Data(contentsOf: url) else {
+        return nil
+    }
+    return try? JSONDecoder().decode(WidgetPayload.self, from: data)
+}
 
 struct WidgetPayload: Codable {
     let updated_at: String
@@ -34,7 +70,7 @@ struct WidgetPayload: Codable {
     }
 
     struct UpcomingCharge: Codable, Identifiable {
-        var id: String { "\(name)-\(next_charge_date)" }
+        var id: String { "\(name)-\(next_charge_date)-\(amount_eur)" }
         let name: String
         let amount_eur: Double
         let next_charge_date: String
@@ -52,103 +88,32 @@ struct WidgetPayload: Codable {
         let text: String
         let due_at: String?
     }
-
-    static let placeholder = WidgetPayload(
-        updated_at: "",
-        homelab: HomelabStats(
-            online: true,
-            cpu_load: 0.48,
-            ram_pct: 54,
-            ram_used_gb: 8.6,
-            ram_total_gb: 16.0,
-            gpu_temp_c: 42,
-            gpu_util_pct: 8,
-            docker_running: 18,
-            docker_total: 18
-        ),
-        spending: SpendingStats(
-            month: "2026-12",
-            total_eur: 48.90,
-            subs_count: 6,
-            upcoming: [
-                UpcomingCharge(name: "iCloud+", amount_eur: 2.99, next_charge_date: "2026-12-31", days_until: 1),
-                UpcomingCharge(name: "Spotify", amount_eur: 10.99, next_charge_date: "2027-01-03", days_until: 4),
-            ]
-        ),
-        reminders: RemindersStats(
-            feed_text: "Revisar copias homelab · Renovar dominio",
-            pending_count: 3,
-            items: [
-                ReminderItem(id: 1, text: "Revisar copias homelab", due_at: nil),
-                ReminderItem(id: 2, text: "Renovar dominio akit4.com", due_at: nil),
-            ]
-        )
-    )
 }
 
 struct KairosEntry: TimelineEntry {
     let date: Date
-    let payload: WidgetPayload
-    let configured: Bool
+    let payload: WidgetPayload?
+
+    var isConfigured: Bool { payload != nil }
 }
 
-// MARK: - Network + Offline Cache Provider
+// MARK: - Snapshot-only Timeline Provider
 
 struct KairosTimelineProvider: TimelineProvider {
     func placeholder(in context: Context) -> KairosEntry {
-        KairosEntry(date: Date(), payload: .placeholder, configured: true)
+        // No fictitious metrics in the gallery: show the real unconfigured state.
+        KairosEntry(date: Date(), payload: nil)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (KairosEntry) -> Void) {
-        let cached = loadCached() ?? .placeholder
-        completion(KairosEntry(date: Date(), payload: cached, configured: hasCredentials()))
+        completion(KairosEntry(date: Date(), payload: loadWidgetSnapshot()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<KairosEntry>) -> Void) {
-        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date().addingTimeInterval(900)
-        guard let defaults = UserDefaults(suiteName: kAppGroupId),
-              let token = defaults.string(forKey: kWidgetTokenKey), !token.isEmpty else {
-            let entry = KairosEntry(date: Date(), payload: loadCached() ?? .placeholder, configured: false)
-            completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
-            return
-        }
-
-        let baseUrl = (defaults.string(forKey: kServerUrlKey) ?? "https://homelab.tail856851.ts.net:3443")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(baseUrl)/api/feed/widget") else {
-            let entry = KairosEntry(date: Date(), payload: loadCached() ?? .placeholder, configured: true)
-            completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
-            return
-        }
-
-        var req = URLRequest(url: url, timeoutInterval: 8)
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-
-        URLSession.shared.dataTask(with: req) { data, response, _ in
-            if let http = response as? HTTPURLResponse, http.statusCode == 200,
-               let data = data,
-               let decoded = try? JSONDecoder().decode(WidgetPayload.self, from: data) {
-                defaults.set(data, forKey: kCacheKey)
-                let entry = KairosEntry(date: Date(), payload: decoded, configured: true)
-                completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
-            } else {
-                let entry = KairosEntry(date: Date(), payload: loadCached() ?? .placeholder, configured: true)
-                completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
-            }
-        }.resume()
-    }
-
-    private func hasCredentials() -> Bool {
-        guard let defaults = UserDefaults(suiteName: kAppGroupId),
-              let token = defaults.string(forKey: kWidgetTokenKey) else { return false }
-        return !token.isEmpty
-    }
-
-    private func loadCached() -> WidgetPayload? {
-        guard let defaults = UserDefaults(suiteName: kAppGroupId),
-              let data = defaults.data(forKey: kCacheKey) else { return nil }
-        return try? JSONDecoder().decode(WidgetPayload.self, from: data)
+        let entry = KairosEntry(date: Date(), payload: loadWidgetSnapshot())
+        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: Date())
+            ?? Date().addingTimeInterval(900)
+        completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
     }
 }
 
@@ -179,6 +144,64 @@ private extension View {
     }
 }
 
+private func clampFraction(_ value: Double, over maximum: Double) -> Double {
+    guard value.isFinite, maximum > 0 else { return 0 }
+    return min(1.0, max(0.0, value / maximum))
+}
+
+// MARK: - Unconfigured State (no fictitious data)
+
+struct KairosUnconfiguredView: View {
+    @Environment(\.widgetFamily) private var family
+
+    var body: some View {
+        switch family {
+        case .accessoryInline:
+            Text("Kairos · Sin configurar")
+        case .accessoryCircular:
+            ZStack {
+                AccessoryWidgetBackground()
+                VStack(spacing: 1) {
+                    Image(systemName: "iphone")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("Kairos")
+                        .font(.system(size: 8, weight: .bold))
+                }
+            }
+        case .accessoryRectangular:
+            VStack(alignment: .leading, spacing: 2) {
+                Text("KAIROS · SIN CONFIGURAR")
+                    .font(.system(size: 10, weight: .bold))
+                    .lineLimit(1)
+                Text("Abre Kairos como admin para activar los widgets.")
+                    .font(.system(size: 11))
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        default:
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "iphone")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.kairosOrange)
+                    Text("KAIROS")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(.kairosOrange)
+                }
+                Spacer(minLength: 0)
+                Text("Sin configurar")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.white)
+                Text("Abre la app y refresca con tu cuenta admin.")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white.opacity(0.65))
+                    .lineLimit(2)
+            }
+            .kairosWidgetBackground()
+        }
+    }
+}
+
 // MARK: - 1. Homelab Widget (ServerCat-style)
 
 struct KairosHomelabView: View {
@@ -186,7 +209,15 @@ struct KairosHomelabView: View {
     let entry: KairosEntry
 
     var body: some View {
-        let h = entry.payload.homelab
+        if let h = entry.payload?.homelab {
+            content(h)
+        } else {
+            KairosUnconfiguredView()
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ h: WidgetPayload.HomelabStats) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Circle()
@@ -207,22 +238,61 @@ struct KairosHomelabView: View {
 
             if family == .systemMedium {
                 HStack(spacing: 8) {
-                    metricTile(title: "CPU LOAD", value: String(format: "%.2f", h.cpu_load), sub: "Debian", color: .kairosGreen)
-                    metricTile(title: "RAM", value: "\(h.ram_pct)%", sub: String(format: "%.1f/%.0fG", h.ram_used_gb, h.ram_total_gb), color: .kairosAmber)
-                    metricTile(title: "RTX 3050", value: h.gpu_temp_c.map { "\($0)°C" } ?? "—", sub: h.gpu_util_pct.map { "Uso \($0)%" } ?? "Libre", color: .kairosOrange)
+                    metricTile(
+                        title: "CPU LOAD",
+                        value: String(format: "%.2f", h.cpu_load),
+                        sub: "Debian",
+                        color: .kairosGreen,
+                        fraction: clampFraction(h.cpu_load, over: 4.0)
+                    )
+                    metricTile(
+                        title: "RAM",
+                        value: "\(h.ram_pct)%",
+                        sub: String(format: "%.1f/%.0fG", h.ram_used_gb, h.ram_total_gb),
+                        color: .kairosAmber,
+                        fraction: clampFraction(Double(h.ram_pct), over: 100.0)
+                    )
+                    metricTile(
+                        title: "RTX 3050",
+                        value: h.gpu_temp_c.map { "\($0)°C" } ?? "—",
+                        sub: h.gpu_util_pct.map { "Uso \($0)%" } ?? "Sin datos",
+                        color: .kairosOrange,
+                        fraction: h.gpu_util_pct.map { clampFraction(Double($0), over: 100.0) } ?? 0
+                    )
                 }
             } else {
                 VStack(spacing: 6) {
-                    metricRow(label: "CPU", value: String(format: "%.2f", h.cpu_load), pct: min(1.0, h.cpu_load / 4.0), color: .kairosGreen)
-                    metricRow(label: "RAM", value: "\(h.ram_pct)%", pct: Double(h.ram_pct) / 100.0, color: .kairosAmber)
-                    metricRow(label: "GPU", value: h.gpu_temp_c.map { "\($0)°C" } ?? "—", pct: Double(h.gpu_util_pct ?? 10) / 100.0, color: .kairosOrange)
+                    metricRow(
+                        label: "CPU",
+                        value: String(format: "%.2f", h.cpu_load),
+                        pct: clampFraction(h.cpu_load, over: 4.0),
+                        color: .kairosGreen
+                    )
+                    metricRow(
+                        label: "RAM",
+                        value: "\(h.ram_pct)%",
+                        pct: clampFraction(Double(h.ram_pct), over: 100.0),
+                        color: .kairosAmber
+                    )
+                    metricRow(
+                        label: "GPU",
+                        value: h.gpu_temp_c.map { "\($0)°C" } ?? "—",
+                        pct: h.gpu_util_pct.map { clampFraction(Double($0), over: 100.0) } ?? 0,
+                        color: .kairosOrange
+                    )
                 }
             }
         }
         .kairosWidgetBackground()
     }
 
-    private func metricTile(title: String, value: String, sub: String, color: Color) -> some View {
+    private func metricTile(
+        title: String,
+        value: String,
+        sub: String,
+        color: Color,
+        fraction: Double
+    ) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(.system(size: 9, weight: .bold))
@@ -234,6 +304,15 @@ struct KairosHomelabView: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundColor(.white.opacity(0.65))
                 .lineLimit(1)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.1))
+                    Capsule()
+                        .fill(color)
+                        .frame(width: geo.size.width * CGFloat(fraction))
+                }
+            }
+            .frame(height: 3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(9)
@@ -244,14 +323,20 @@ struct KairosHomelabView: View {
     private func metricRow(label: String, value: String, pct: Double, color: Color) -> some View {
         VStack(spacing: 3) {
             HStack {
-                Text(label).font(.system(size: 10, weight: .semibold)).foregroundColor(.white.opacity(0.65))
+                Text(label)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.65))
                 Spacer()
-                Text(value).font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundColor(.white)
+                Text(value)
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
             }
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.1))
-                    Capsule().fill(color).frame(width: max(6, geo.size.width * CGFloat(min(1.0, max(0.04, pct)))))
+                    Capsule()
+                        .fill(color)
+                        .frame(width: geo.size.width * CGFloat(min(1.0, max(0.0, pct))))
                 }
             }
             .frame(height: 5)
@@ -263,7 +348,7 @@ struct KairosHomelabWidget: Widget {
     let kind: String = "KairosHomelabWidget"
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: KairosTimelineProvider()) { entry in
-            KairosHomelabView(entry: entry)
+            KairosHomelabView(entry: entry).privacySensitive()
         }
         .configurationDisplayName("Homelab · ServerCat")
         .description("CPU, RAM, GPU RTX 3050 y contenedores Docker en vivo.")
@@ -278,7 +363,15 @@ struct KairosSpendingView: View {
     let entry: KairosEntry
 
     var body: some View {
-        let s = entry.payload.spending
+        if let s = entry.payload?.spending {
+            content(s)
+        } else {
+            KairosUnconfiguredView()
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ s: WidgetPayload.SpendingStats) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("CONSUMOS")
@@ -296,20 +389,26 @@ struct KairosSpendingView: View {
 
             Spacer(minLength: 2)
 
-            ForEach(s.upcoming.prefix(family == .systemSmall ? 2 : 3)) { item in
-                HStack(spacing: 6) {
-                    Circle().fill(Color.kairosOrange).frame(width: 5, height: 5)
-                    Text(item.name)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.9))
-                        .lineLimit(1)
-                    Spacer()
-                    Text(item.days_until == 0 ? "Hoy" : "\(item.days_until)d")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(.white.opacity(0.55))
-                    Text(String(format: "%.2f€", item.amount_eur))
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundColor(.kairosAmber)
+            if s.upcoming.isEmpty {
+                Text("Sin próximos cobros")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white.opacity(0.6))
+            } else {
+                ForEach(s.upcoming.prefix(family == .systemSmall ? 2 : 3)) { item in
+                    HStack(spacing: 6) {
+                        Circle().fill(Color.kairosOrange).frame(width: 5, height: 5)
+                        Text(item.name)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.9))
+                            .lineLimit(1)
+                        Spacer()
+                        Text(item.days_until == 0 ? "Hoy" : "\(item.days_until)d")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(.white.opacity(0.55))
+                        Text(String(format: "%.2f€", item.amount_eur))
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundColor(.kairosAmber)
+                    }
                 }
             }
         }
@@ -321,7 +420,7 @@ struct KairosSpendingWidget: Widget {
     let kind: String = "KairosSpendingWidget"
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: KairosTimelineProvider()) { entry in
-            KairosSpendingView(entry: entry)
+            KairosSpendingView(entry: entry).privacySensitive()
         }
         .configurationDisplayName("Kairos · Consumos")
         .description("Gasto mensual y próximos cobros de suscripciones.")
@@ -336,7 +435,15 @@ struct KairosRemindersView: View {
     let entry: KairosEntry
 
     var body: some View {
-        let r = entry.payload.reminders
+        if let r = entry.payload?.reminders {
+            content(r)
+        } else {
+            KairosUnconfiguredView()
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ r: WidgetPayload.RemindersStats) -> some View {
         switch family {
         case .accessoryInline:
             Text("Kairos (\(r.pending_count)): \(r.items.first?.text ?? "Sin avisos")")
@@ -413,7 +520,7 @@ struct KairosRemindersWidget: Widget {
     let kind: String = "KairosRemindersWidget"
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: KairosTimelineProvider()) { entry in
-            KairosRemindersView(entry: entry)
+            KairosRemindersView(entry: entry).privacySensitive()
         }
         .configurationDisplayName("Kairos · Recordatorios")
         .description("Avisos sincronizados para pantalla de bloqueo e inicio.")

@@ -2,6 +2,7 @@ import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { cache } from './cache';
 import { cancelScheduledNotifications } from './notifications';
+import type { WidgetSnapshot } from './widget';
 import type {
   AiAskResponse,
   AiStatusResponse,
@@ -313,11 +314,28 @@ export async function setStoredToken(token: string | null): Promise<void> {
   }
 }
 
+async function clearWidgetSnapshotBestEffort(): Promise<void> {
+  try {
+    // Lazy require keeps this module usable in environments without the native
+    // WidgetKit bridge (Android, old builds, SideStore without App Group).
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const bridge = require('./widget') as
+      | typeof import('./widget')
+      | undefined;
+    if (bridge && typeof bridge.clearWidgetSnapshot === 'function') {
+      await bridge.clearWidgetSnapshot();
+    }
+  } catch {
+    // Never block logout, server change or login on widget cleanup.
+  }
+}
+
 export async function clearSessionData(): Promise<void> {
   await Promise.all([
     setStoredToken(null),
     cache.clearAll(),
     cancelScheduledNotifications(),
+    clearWidgetSnapshotBestEffort(),
   ]);
 }
 
@@ -613,6 +631,10 @@ export const api = {
 
   async getFeed(): Promise<FeedResponse> {
     return request<FeedResponse>('/api/feed/text');
+  },
+
+  async getWidgetSnapshot(): Promise<WidgetSnapshot> {
+    return request<WidgetSnapshot>('/api/feed/widget');
   },
 
   async askAi(question: string): Promise<AiAskResponse> {

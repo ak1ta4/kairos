@@ -1,0 +1,249 @@
+import { NativeModules } from 'react-native';
+
+/**
+ * Snapshot-only bridge for the iOS WidgetKit extension.
+ *
+ * The app writes the sanitized response of `GET /api/feed/widget` to a
+ * complete-protection file inside the existing App Group container. The
+ * widget extension only reads that file: no session token, API token or
+ * server URL is ever persisted in UserDefaults or shared with the widget.
+ */
+
+export interface WidgetUpcomingCharge {
+  name: string;
+  amount_eur: number;
+  next_charge_date: string;
+  days_until: number;
+}
+
+export interface WidgetReminderItem {
+  id: number;
+  text: string;
+  due_at: string | null;
+}
+
+export interface WidgetSnapshot {
+  updated_at: string;
+  homelab: {
+    online: boolean;
+    cpu_load: number;
+    ram_pct: number;
+    ram_used_gb: number;
+    ram_total_gb: number;
+    gpu_temp_c: number | null;
+    gpu_util_pct: number | null;
+    docker_running: number;
+    docker_total: number;
+  };
+  spending: {
+    month: string;
+    total_eur: number;
+    subs_count: number;
+    upcoming: WidgetUpcomingCharge[];
+  };
+  reminders: {
+    feed_text: string;
+    pending_count: number;
+    items: WidgetReminderItem[];
+  };
+}
+
+interface KairosWidgetNativeBridge {
+  writeSnapshot: (snapshotJSON: string) => Promise<boolean>;
+  clearSnapshot: () => Promise<boolean>;
+  hasSnapshot: () => Promise<boolean>;
+}
+
+function getNativeBridge(): KairosWidgetNativeBridge | null {
+  try {
+    const bridge = (NativeModules as Record<string, unknown>)
+      .KairosWidgetBridge as Partial<KairosWidgetNativeBridge> | undefined;
+    if (
+      !bridge ||
+      typeof bridge.writeSnapshot !== 'function' ||
+      typeof bridge.clearSnapshot !== 'function' ||
+      typeof bridge.hasSnapshot !== 'function'
+    ) {
+      return null;
+    }
+    return bridge as KairosWidgetNativeBridge;
+  } catch {
+    return null;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isNullableNumber(value: unknown): value is number | null {
+  return value === null || value === undefined || isFiniteNumber(value);
+}
+
+function readUpcoming(raw: unknown): WidgetUpcomingCharge[] | null {
+  if (!Array.isArray(raw)) return null;
+  const result: WidgetUpcomingCharge[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) return null;
+    if (
+      typeof entry.name !== 'string' ||
+      !isFiniteNumber(entry.amount_eur) ||
+      typeof entry.next_charge_date !== 'string' ||
+      !isFiniteNumber(entry.days_until)
+    ) {
+      return null;
+    }
+    result.push({
+      name: entry.name,
+      amount_eur: entry.amount_eur,
+      next_charge_date: entry.next_charge_date,
+      days_until: entry.days_until,
+    });
+  }
+  return result;
+}
+
+function readReminderItems(raw: unknown): WidgetReminderItem[] | null {
+  if (!Array.isArray(raw)) return null;
+  const result: WidgetReminderItem[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) return null;
+    if (
+      !isFiniteNumber(entry.id) ||
+      typeof entry.text !== 'string' ||
+      (entry.due_at !== null &&
+        entry.due_at !== undefined &&
+        typeof entry.due_at !== 'string')
+    ) {
+      return null;
+    }
+    result.push({
+      id: entry.id,
+      text: entry.text,
+      due_at: typeof entry.due_at === 'string' ? entry.due_at : null,
+    });
+  }
+  return result;
+}
+
+/**
+ * Validates the real `/api/feed/widget` contract and rebuilds the object with
+ * only the fields the widget needs. Unknown fields (for example tokens or
+ * credentials) are never forwarded to the native side.
+ */
+export function normalizeWidgetSnapshot(raw: unknown): WidgetSnapshot | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.updated_at !== 'string') return null;
+
+  const homelab = raw.homelab;
+  const spending = raw.spending;
+  const reminders = raw.reminders;
+  if (!isRecord(homelab) || !isRecord(spending) || !isRecord(reminders)) {
+    return null;
+  }
+
+  if (
+    typeof homelab.online !== 'boolean' ||
+    !isFiniteNumber(homelab.cpu_load) ||
+    !isFiniteNumber(homelab.ram_pct) ||
+    !isFiniteNumber(homelab.ram_used_gb) ||
+    !isFiniteNumber(homelab.ram_total_gb) ||
+    !isNullableNumber(homelab.gpu_temp_c) ||
+    !isNullableNumber(homelab.gpu_util_pct) ||
+    !isFiniteNumber(homelab.docker_running) ||
+    !isFiniteNumber(homelab.docker_total)
+  ) {
+    return null;
+  }
+
+  if (
+    typeof spending.month !== 'string' ||
+    !isFiniteNumber(spending.total_eur) ||
+    !isFiniteNumber(spending.subs_count)
+  ) {
+    return null;
+  }
+  const upcoming = readUpcoming(spending.upcoming);
+  if (!upcoming) return null;
+
+  if (
+    typeof reminders.feed_text !== 'string' ||
+    !isFiniteNumber(reminders.pending_count)
+  ) {
+    return null;
+  }
+  const items = readReminderItems(reminders.items);
+  if (!items) return null;
+
+  return {
+    updated_at: raw.updated_at,
+    homelab: {
+      online: homelab.online,
+      cpu_load: homelab.cpu_load,
+      ram_pct: homelab.ram_pct,
+      ram_used_gb: homelab.ram_used_gb,
+      ram_total_gb: homelab.ram_total_gb,
+      gpu_temp_c: isFiniteNumber(homelab.gpu_temp_c)
+        ? homelab.gpu_temp_c
+        : null,
+      gpu_util_pct: isFiniteNumber(homelab.gpu_util_pct)
+        ? homelab.gpu_util_pct
+        : null,
+      docker_running: homelab.docker_running,
+      docker_total: homelab.docker_total,
+    },
+    spending: {
+      month: spending.month,
+      total_eur: spending.total_eur,
+      subs_count: spending.subs_count,
+      upcoming,
+    },
+    reminders: {
+      feed_text: reminders.feed_text,
+      pending_count: reminders.pending_count,
+      items,
+    },
+  };
+}
+
+export function isWidgetBridgeAvailable(): boolean {
+  return getNativeBridge() !== null;
+}
+
+export async function writeWidgetSnapshot(raw: unknown): Promise<boolean> {
+  const snapshot = normalizeWidgetSnapshot(raw);
+  if (!snapshot) return false;
+  const bridge = getNativeBridge();
+  if (!bridge) return false;
+  try {
+    return Boolean(await bridge.writeSnapshot(JSON.stringify(snapshot)));
+  } catch {
+    // SideStore builds without the App Group entitlement or a missing target
+    // must never break the app flow.
+    return false;
+  }
+}
+
+export async function clearWidgetSnapshot(): Promise<void> {
+  const bridge = getNativeBridge();
+  if (!bridge) return;
+  try {
+    await bridge.clearSnapshot();
+  } catch {
+    // Best effort cleanup; never block logout or login.
+  }
+}
+
+export async function hasWidgetSnapshot(): Promise<boolean> {
+  const bridge = getNativeBridge();
+  if (!bridge) return false;
+  try {
+    return Boolean(await bridge.hasSnapshot());
+  } catch {
+    return false;
+  }
+}
