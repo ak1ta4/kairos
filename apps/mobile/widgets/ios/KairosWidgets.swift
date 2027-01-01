@@ -59,7 +59,7 @@ struct KairosTimelineProvider: TimelineProvider {
         purgeLegacyWidgetDefaults()
         guard let url = widgetSnapshotURL() else { return placeholder(in: context) }
         let decoder = JSONDecoder()
-        // Never put private data in an accessory timeline, even when unlocked.
+        // Only the limited summary is available to accessories.
         if context.family.isAccessory {
             let file = url.deletingLastPathComponent().appendingPathComponent(KairosSummary.filename)
             let summary = try? decoder.decode(KairosSummary.self, from: Data(contentsOf: file))
@@ -103,7 +103,7 @@ private struct KairosWidgetView: View {
     private var backdrop: some View {
         ZStack {
             Color(uiColor: .systemBackground)
-            LinearGradient(colors: [Color.kairosOrange.opacity(scheme == .dark ? 0.15 : 0.10),
+            LinearGradient(colors: [Color.kairosOrange.opacity(scheme == .dark ? 0.045 : 0.035),
                                     Color(uiColor: .secondarySystemBackground).opacity(0.55)],
                            startPoint: .topTrailing, endPoint: .bottomLeading)
         }
@@ -165,7 +165,7 @@ struct KairosSpendingWidget: Widget {
 struct KairosRemindersWidget: Widget {
     var body: some WidgetConfiguration {
         configuration(kind: "KairosRemindersWidget", topic: .reminders, title: "Kairos · Recordatorios",
-                     detail: "Avisos pendientes. En bloqueo solo se muestra el número de avisos.")
+                     detail: "Avisos pendientes. El formato rectangular muestra dos títulos en bloqueo.")
     }
 }
 

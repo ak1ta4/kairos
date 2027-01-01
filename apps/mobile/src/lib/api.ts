@@ -1,3 +1,4 @@
+import { widgetTitles } from './widgetTitles';
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { cache } from './cache';
@@ -634,7 +635,15 @@ export const api = {
   },
 
   async getWidgetSnapshot(): Promise<WidgetSnapshot> {
-    return request<WidgetSnapshot>('/api/feed/widget');
+    // The widget feed only includes four manually ordered reminders.
+    const [snapshot, pending] = await Promise.all([
+      request<WidgetSnapshot>('/api/feed/widget'),
+      request<{ reminders: Reminder[] }>('/api/reminders?done=false').catch(() => null),
+    ]);
+    if (pending && Array.isArray(pending.reminders)) {
+      snapshot.reminders.lock_titles = widgetTitles(pending.reminders);
+    }
+    return snapshot;
   },
 
   async askAi(question: string): Promise<AiAskResponse> {

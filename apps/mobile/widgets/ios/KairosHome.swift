@@ -14,11 +14,6 @@ private func kairosHomeUnit(_ value: Double) -> Double {
     return min(1, max(0, value))
 }
 
-private func kairosHomeFraction(_ value: Double, over maximum: Double) -> Double {
-    guard value.isFinite, maximum.isFinite, maximum > 0 else { return 0 }
-    return kairosHomeUnit(value / maximum)
-}
-
 private func kairosHomeNumber(_ value: Double, digits: Int = 2) -> String {
     let safe = value.isFinite ? value : 0
     let formatter = NumberFormatter()
@@ -120,36 +115,6 @@ private func kairosHomeReminderBuckets(
 }
 
 // MARK: - Shared editorial chart pieces
-
-private struct KairosHomeMeter: View {
-    let fraction: Double
-    let tint: Color
-    var height: CGFloat = 4
-
-    private var clamped: Double { kairosHomeUnit(fraction) }
-
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.primary.opacity(0.10))
-                if clamped > 0 {
-                    Capsule()
-                        .fill(tint)
-                        .frame(width: barWidth(in: geometry.size.width))
-                }
-            }
-        }
-        .frame(height: height)
-        .accessibilityHidden(true)
-    }
-
-    private func barWidth(in width: CGFloat) -> CGFloat {
-        let proposed = width * CGFloat(clamped)
-        guard proposed > 0 else { return 0 }
-        return min(width, max(height, proposed))
-    }
-}
 
 private struct KairosHomeRing: View {
     let fraction: Double
@@ -340,252 +305,65 @@ struct KairosHomelabHome: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var ramFraction: Double {
-        kairosHomeFraction(Double(stats.ram_pct), over: 100)
-    }
-
-    private var gpuFraction: Double {
-        kairosHomeFraction(Double(stats.gpu_util_pct ?? 0), over: 100)
-    }
-
-    private var dockerFraction: Double {
-        kairosHomeFraction(Double(stats.docker_running), over: Double(stats.docker_total))
-    }
-
-    private var cpuText: String {
-        kairosHomeNumber(stats.cpu_load, digits: 2)
-    }
-
-    private var ramDetail: String {
-        let used = kairosHomeNumber(stats.ram_used_gb, digits: 1)
-        let total = kairosHomeNumber(stats.ram_total_gb, digits: 0)
-        return "\(used) / \(total) GB"
-    }
-
-    private var gpuTempText: String {
-        stats.gpu_temp_c.map { "\($0)°C" } ?? "—"
-    }
-
-    private var gpuRingValue: String {
-        stats.gpu_temp_c.map { "\($0)°" } ?? "—"
-    }
-
-    private var gpuDetail: String {
-        stats.gpu_util_pct.map { "Uso \($0) %" } ?? "Sin datos"
-    }
-
-    private var dockerText: String {
-        "\(stats.docker_running)/\(stats.docker_total)"
-    }
-
-    private var smallHeader: some View {
+    private var header: some View {
         HStack(spacing: 5) {
-            Circle()
-                .fill(stats.online ? Color.kairosOrange : Color.secondary.opacity(0.5))
-                .frame(width: 6, height: 6)
-            Text("HOMELAB")
-                .font(.system(size: 9.5, weight: .semibold))
-                .tracking(1.3)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            HStack(spacing: 3) {
-                Image(systemName: "shippingbox.fill")
-                    .font(.system(size: 8, weight: .semibold))
-                Text(dockerText)
-                    .font(.system(size: 9, weight: .semibold))
-                    .monospacedDigit()
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Capsule().fill(Color.primary.opacity(0.07)))
+            Text("Homelab").font(.system(size: 14, weight: .bold))
+            Spacer(minLength: 2)
+            Circle().fill(Color.kairosOrange).frame(width: 7, height: 7)
+                .shadow(color: Color.kairosOrange.opacity(0.45), radius: 4)
+                .accessibilityLabel("En línea")
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            "Homelab \(stats.online ? "en línea" : "sin conexión"), \(stats.docker_running) de \(stats.docker_total) contenedores"
-        )
+        .lineLimit(1)
     }
 
-    private var mediumHeader: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(stats.online ? Color.kairosOrange : Color.secondary.opacity(0.5))
-                .frame(width: 6, height: 6)
-            Text("HOMELAB")
-                .font(.system(size: 9.5, weight: .semibold))
-                .tracking(1.3)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            Text(stats.online ? "EN LÍNEA" : "SIN CONEXIÓN")
-                .font(.system(size: 8.5, weight: .semibold))
-                .tracking(1.0)
-                .foregroundStyle(stats.online ? Color.kairosOrange : Color.secondary)
-                .lineLimit(1)
+    private var docker: String {
+        stats.docker_total > 0 ? "\(stats.docker_running)/\(stats.docker_total)" : "—"
+    }
+
+    private var temperature: String {
+        stats.gpu_temp_c.map { "\($0) °C" } ?? "—"
+    }
+
+    private func metric(_ name: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Text(value).font(.system(size: 17, weight: .bold, design: .rounded))
+                .monospacedDigit().minimumScaleFactor(0.68)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(stats.online ? "Homelab en línea" : "Homelab sin conexión")
+        .lineLimit(1)
     }
 
     private var smallLayout: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            smallHeader
-            Spacer(minLength: 6)
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(cpuText)
-                    .font(.system(size: 31, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .tracking(-0.8)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                Text("carga CPU")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            HStack(alignment: .top, spacing: 12) {
-                compactMetric(
-                    icon: "memorychip",
-                    label: "RAM",
-                    value: kairosHomePct(stats.ram_pct),
-                    detail: ramDetail,
-                    fraction: ramFraction
-                )
-                compactMetric(
-                    icon: "bolt.fill",
-                    label: "GPU",
-                    value: gpuTempText,
-                    detail: gpuDetail,
-                    fraction: gpuFraction
-                )
-            }
+        VStack(spacing: 3) {
+            header
+            Spacer(minLength: 2)
+            metric("Docker", docker)
+            metric("RAM", kairosHomePct(stats.ram_pct))
+            metric("GPU", temperature)
         }
     }
 
     private var mediumLayout: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            mediumHeader
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("CPU")
-                        .font(.system(size: 9, weight: .semibold))
-                        .tracking(1.2)
-                        .foregroundStyle(.secondary)
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(cpuText)
-                            .font(.system(size: 34, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .tracking(-1)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                        Text("carga")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 6)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "shippingbox.fill")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            Text("Docker")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            Spacer(minLength: 4)
-                            Text(dockerText)
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .monospacedDigit()
-                        }
-                        KairosHomeMeter(
-                            fraction: dockerFraction,
-                            tint: Color.primary.opacity(0.7),
-                            height: 3
-                        )
-                    }
+        VStack(spacing: 6) {
+            header
+            Spacer(minLength: 0)
+            HStack(spacing: 22) {
+                KairosHomeRing(fraction: Double(stats.ram_pct) / 100, tint: .kairosOrange,
+                               value: kairosHomePct(stats.ram_pct), label: "RAM", size: 72, lineWidth: 6)
+                    .padding(.horizontal, 6)
+                VStack(spacing: 3) {
+                    metric("Docker", docker)
+                    metric("GPU", temperature)
+                    metric("RAM libre", kairosHomeNumber(max(0, stats.ram_total_gb - stats.ram_used_gb), digits: 1) + " GB")
                 }
-                .frame(width: 108, alignment: .leading)
-
-                Rectangle()
-                    .fill(Color.primary.opacity(0.10))
-                    .frame(width: 1)
-                    .padding(.vertical, 2)
-
-                HStack(spacing: 14) {
-                    ringColumn(
-                        ring: KairosHomeRing(
-                            fraction: ramFraction,
-                            tint: Color.kairosOrange,
-                            value: kairosHomePct(stats.ram_pct),
-                            label: "RAM",
-                            size: 54,
-                            lineWidth: 4
-                        ),
-                        caption: ramDetail
-                    )
-                    ringColumn(
-                        ring: KairosHomeRing(
-                            fraction: gpuFraction,
-                            tint: Color.primary.opacity(0.75),
-                            value: gpuRingValue,
-                            label: "GPU",
-                            size: 54,
-                            lineWidth: 4
-                        ),
-                        caption: gpuDetail
-                    )
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             }
-        }
-    }
-
-    private func compactMetric(
-        icon: String,
-        label: String,
-        value: String,
-        detail: String,
-        fraction: Double
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 2.5) {
-            HStack(spacing: 3) {
-                Image(systemName: icon)
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Text(label)
-                    .font(.system(size: 9, weight: .semibold))
-                    .tracking(0.8)
-                    .foregroundStyle(.secondary)
-            }
-            Text(value)
-                .font(.system(size: 16, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            KairosHomeMeter(fraction: fraction, tint: Color.primary.opacity(0.7), height: 3)
-            Text(detail)
-                .font(.system(size: 8.5, weight: .medium))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func ringColumn(ring: KairosHomeRing, caption: String) -> some View {
-        VStack(spacing: 4) {
-            ring
-            Text(caption)
-                .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+            Spacer(minLength: 0)
         }
     }
 }
 
-// MARK: - Spending
+// MARK: - Consumos
 
 struct KairosSpendingHome: View {
     @Environment(\.widgetFamily) private var family
@@ -624,9 +402,9 @@ struct KairosSpendingHome: View {
                 Image(systemName: "creditcard.fill")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(Color.kairosOrange)
-                Text("CONSUMOS")
+                Text("Consumos").lineLimit(1).minimumScaleFactor(0.8)
                     .font(.system(size: 9.5, weight: .semibold))
-                    .tracking(1.2)
+                    .tracking(0.2)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 Text(monthLabel.uppercased())
@@ -687,98 +465,33 @@ struct KairosSpendingHome: View {
     }
 
     private var mediumLayout: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 5) {
-                Image(systemName: "creditcard.fill")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Color.kairosOrange)
-                Text("CONSUMOS")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .tracking(1.2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Text("· \(monthLabel.uppercased())")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .tracking(1.0)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                Spacer(minLength: 4)
-                Text(subsText)
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(monthLabel.capitalized).font(.caption.bold()).foregroundStyle(Color.kairosOrange)
+                Spacer(minLength: 2)
+                Text("Total del mes").font(.caption).foregroundStyle(.secondary)
+                Text(totalText).font(.system(size: 30, weight: .bold, design: .rounded))
+                    .monospacedDigit().minimumScaleFactor(0.5)
+                Spacer(minLength: 2)
+                Text(subsText).font(.caption2).foregroundStyle(.secondary)
             }
-            HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("TOTAL DEL MES")
-                        .font(.system(size: 8, weight: .semibold))
-                        .tracking(0.9)
-                        .foregroundStyle(.secondary)
-                    Text(totalText)
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .tracking(-0.8)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.55)
-                    Spacer(minLength: 4)
-                    if upcoming.isEmpty {
-                        Text("Sin próximos cobros")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    } else {
-                        KairosHomeBars(
-                            values: Array(upcoming.prefix(5)).map { $0.amount_eur },
-                            height: 22,
-                            barWidth: 5,
-                            spacing: 3
-                        )
-                        Text("PRÓXIMOS COBROS")
-                            .font(.system(size: 8, weight: .semibold))
-                            .tracking(0.9)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .padding(.top, 4)
-                    }
+            .frame(width: 106, alignment: .leading)
+            Divider()
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Próximos cobros").font(.caption.bold())
+                if upcoming.isEmpty {
+                    Spacer()
+                    Label("Todo al día", systemImage: "checkmark.circle").font(.caption)
                 }
-                .frame(width: 108, alignment: .leading)
-
-                Rectangle()
-                    .fill(Color.primary.opacity(0.10))
-                    .frame(width: 1)
-                    .padding(.vertical, 2)
-
-                VStack(alignment: .leading, spacing: 0) {
-                    if upcoming.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(Color.kairosOrange)
-                            Text("Todo al día")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .lineLimit(1)
-                            Text("No hay cobros próximos.")
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    } else {
-                        ForEach(Array(upcoming.prefix(3).enumerated()), id: \.offset) { index, item in
-                            KairosHomeChargeRow(item: item)
-                            if index + 1 < min(upcoming.count, 3) {
-                                Rectangle()
-                                    .fill(Color.primary.opacity(0.08))
-                                    .frame(height: 0.5)
-                                    .padding(.vertical, 2)
-                            }
-                        }
-                    }
+                ForEach(Array(upcoming.prefix(3).enumerated()), id: \.offset) { _, item in
+                    Spacer(minLength: 0)
+                    KairosHomeChargeRow(item: item)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .lineLimit(1).minimumScaleFactor(0.8)
     }
 }
 

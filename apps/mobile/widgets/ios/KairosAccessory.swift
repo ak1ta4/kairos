@@ -2,7 +2,7 @@ import SwiftUI
 import WidgetKit
 
 // Accesorios de pantalla de bloqueo para Kairos (iOS 16).
-// Solo leen los cuatro datos de KairosSummary; no usan nombres, importes,
+// Solo leen el resumen y hasta dos títulos de avisos. No usan importes,
 // tokens ni URLs. El fondo y la configuración del widget los pone la app.
 
 enum KairosTopic {
@@ -26,6 +26,23 @@ struct KairosAccessory: View {
             circularView
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(accessibilityText))
+        case .accessoryRectangular where topic == .reminders && summary?.titles?.isEmpty == false:
+            if let summary, let titles = summary.titles {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(primaryText(summary))
+                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    ForEach(Array(titles.prefix(2).enumerated()), id: \.offset) { index, title in
+                        HStack(spacing: 5) {
+                            Circle().stroke(lineWidth: 1.2).frame(width: 8, height: 8)
+                                .widgetAccentable().accessibilityHidden(true)
+                            Text(title).font(.system(size: 14, weight: index == 0 ? .semibold : .medium))
+                                .lineLimit(titles.count == 1 ? 2 : 1).minimumScaleFactor(0.82)
+                                .privacySensitive()
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         default:
             HStack(spacing: 8) {
                 if let summary, topic == .homelab, summary.online {

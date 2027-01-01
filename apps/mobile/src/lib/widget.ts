@@ -45,6 +45,7 @@ export interface WidgetSnapshot {
     feed_text: string;
     pending_count: number;
     items: WidgetReminderItem[];
+    lock_titles?: string[];
   };
 }
 
@@ -206,6 +207,10 @@ export function normalizeWidgetSnapshot(raw: unknown): WidgetSnapshot | null {
       feed_text: reminders.feed_text,
       pending_count: reminders.pending_count,
       items,
+      lock_titles: Array.isArray(reminders.lock_titles)
+        ? reminders.lock_titles.filter((t): t is string => typeof t === 'string').slice(0, 2)
+          .map(t => Array.from(t).slice(0, 60).join(''))
+        : [],
     },
   };
 }

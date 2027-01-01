@@ -1,18 +1,20 @@
 import Foundation
 
-// Only these four values may persist while the device is locked.
+// Lock screen allowlist. Only two short reminder titles may accompany counters.
 struct KairosSummary: Codable {
     static let filename = "kairos_widget_summary.json"
     let online: Bool
     let ramPercent: Int
     let subscriptions: Int
     let pending: Int
+    let titles: [String]?
 
     init(_ payload: WidgetPayload) {
         online = payload.homelab.online
         ramPercent = min(100, max(0, payload.homelab.ram_pct))
         subscriptions = max(0, payload.spending.subs_count)
         pending = max(0, payload.reminders.pending_count)
+        titles = payload.reminders.lock_titles?.prefix(2).map { String($0.prefix(60)) }
     }
 }
 
@@ -52,6 +54,7 @@ struct WidgetPayload: Codable {
     struct RemindersStats: Codable {
         let feed_text: String
         let pending_count: Int
+        let lock_titles: [String]?
         let items: [ReminderItem]
     }
 
