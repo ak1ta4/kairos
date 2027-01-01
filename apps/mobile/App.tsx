@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   AppState,
+  Linking,
   Pressable,
   StyleSheet,
   View,
@@ -46,6 +47,18 @@ function defaultTabForUser(u: UserPublic): TabKey {
   return u.role === 'admin' ? 'control' : 'subscriptions';
 }
 
+// Only read-only navigation links are accepted; unknown routes are ignored.
+function parseDeepLinkTab(url: string | null | undefined): TabKey | null {
+  if (!url) return null;
+  const match = /^kairos:\/\/(?:([^/?#]*))?([^?#]*)/i.exec(url.trim());
+  if (!match) return null;
+  const host = (match[1] ?? '').toLowerCase();
+  const path = (match[2] ?? '').replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (host === 'avisos' && path === '') return 'reminders';
+  if (host === '' && path === 'avisos') return 'reminders';
+  return null;
+}
+
 function KairosShell() {
   const { theme, toggleTheme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -53,6 +66,9 @@ function KairosShell() {
   const [booting, setBooting] = useState(true);
   const [activeTab, setActiveTab] = useState<TabKey>('subscriptions');
   const [quickAddSignal, setQuickAddSignal] = useState(0);
+  const [pendingDeepLinkTab, setPendingDeepLinkTab] = useState<TabKey | null>(null);
+  const initialLinkCheckedRef = useRef(false);
+  const offlineBootstrap = useRef(false);
   const widgetRefreshRef = useRef<((manual?: boolean) => Promise<void>) | null>(null);
 
   // Smooth 160ms Reanimated fade on tab content change
@@ -73,8 +89,9 @@ function KairosShell() {
             setActiveTab(defaultTabForUser(me));
           }
         }
-      } catch {
-        // invalid or expired session -> show login
+      } catch (error) {
+        // A background intent can launch the app while the server is unreachable.
+        offlineBootstrap.current = !(error instanceof ApiError && [401, 403].includes(error.status));
       } finally {
         if (mounted) setBooting(false);
       }
@@ -85,10 +102,48 @@ function KairosShell() {
     };
   }, []);
 
+  // Deep links: read the launch URL once and react to new URLs while warm.
+  // Returning to the app without a new link never re-applies the launch URL.
+  useEffect(() => {
+    const queueDeepLink = (url: string | null | undefined) => {
+      const target = parseDeepLinkTab(url);
+      if (target) setPendingDeepLinkTab(target);
+    };
+
+    if (!initialLinkCheckedRef.current) {
+      initialLinkCheckedRef.current = true;
+      void Linking.getInitialURL().then(queueDeepLink).catch(() => {});
+    }
+
+    const subscription = Linking.addEventListener('url', ({ url }) => {
+      queueDeepLink(url);
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pendingDeepLinkTab || booting || !user) return;
+    const target = pendingDeepLinkTab;
+    setPendingDeepLinkTab(null);
+    if (target === 'reminders' && user.role !== 'admin') return;
+    if (activeTab === target) return;
+    screenOpacity.value = 0.72;
+    setActiveTab(target);
+    if (user.role === 'admin') widgetRefreshRef.current?.();
+    screenOpacity.value = withTiming(1, {
+      duration: 160,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [pendingDeepLinkTab, booting, user, activeTab, screenOpacity]);
+
   // WidgetKit only receives sanitized snapshots from GET /api/feed/widget.
   // Non-admin accounts and logged-out sessions clear the shared snapshot.
   useEffect(() => {
     if (booting) return;
+    if (user) offlineBootstrap.current = false;
+    if (!user && offlineBootstrap.current) return;
     if (!user || user.role !== 'admin') {
       widgetRefreshRef.current = null;
       void clearWidgetSnapshot();

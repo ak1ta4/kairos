@@ -141,6 +141,7 @@ private struct KairosWidgetView: View {
 private func configuration(kind: String, topic: KairosTopic, title: String, detail: String) -> some WidgetConfiguration {
     StaticConfiguration(kind: kind, provider: KairosTimelineProvider()) { entry in
         KairosWidgetView(topic: topic, entry: entry)
+            .widgetURL(topic == .reminders ? URL(string: "kairos://avisos") : nil)
     }
     .configurationDisplayName(Text(title))
     .description(Text(detail))

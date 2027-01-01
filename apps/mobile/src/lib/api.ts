@@ -1,9 +1,9 @@
-import { widgetTitles } from './widgetTitles';
+import { widgetRows } from './widgetTitles';
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { cache } from './cache';
 import { cancelScheduledNotifications } from './notifications';
-import type { WidgetSnapshot } from './widget';
+import { widgetSessions, type WidgetSnapshot } from './widget';
 import type {
   AiAskResponse,
   AiStatusResponse,
@@ -635,14 +635,19 @@ export const api = {
   },
 
   async getWidgetSnapshot(): Promise<WidgetSnapshot> {
+    const session = await getStoredToken();
+    const origin = await getStoredServerUrl();
     // The widget feed only includes four manually ordered reminders.
     const [snapshot, pending] = await Promise.all([
       request<WidgetSnapshot>('/api/feed/widget'),
-      request<{ reminders: Reminder[] }>('/api/reminders?done=false').catch(() => null),
+      request<{ reminders: Reminder[] }>('/api/reminders?done=false'),
     ]);
-    if (pending && Array.isArray(pending.reminders)) {
-      snapshot.reminders.lock_titles = widgetTitles(pending.reminders);
+    if (!session || session !== await getStoredToken() || origin !== await getStoredServerUrl()) {
+      throw new Error('La sesión ha cambiado.');
     }
+    if (!Array.isArray(pending.reminders)) throw new Error('Respuesta de avisos no válida.');
+    snapshot.reminders.lock_rows = widgetRows(pending.reminders);
+    widgetSessions.set(snapshot, { session, origin });
     return snapshot;
   },
 

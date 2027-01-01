@@ -2,7 +2,8 @@
   "expo": {
     "name": "Kairos",
     "slug": "kairos",
-    "version": "1.0.5",
+    "scheme": "kairos",
+    "version": "1.0.6",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",

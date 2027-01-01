@@ -51,7 +51,7 @@ end
 
 # --- Main app bridge sources ---
 bridge_dir = File.join(mobile_root, 'widgets', 'bridge')
-bridge_files = %w[KairosGroup.swift KairosSnapshot.swift KairosWidgetBridge.swift KairosWidgetBridge.m]
+bridge_files = %w[KairosGroup.swift KairosSnapshot.swift CompleteReminderIntent.swift ReminderActions.swift KairosWidgetBridge.swift KairosWidgetBridge.m]
 missing_bridge_files = bridge_files.reject { |f| File.file?(File.join(bridge_dir, f)) }
 unless missing_bridge_files.empty?
   abort "Faltan fuentes del bridge en #{bridge_dir}: #{missing_bridge_files.join(', ')}"
@@ -144,6 +144,7 @@ widget_target.build_configurations.each do |config|
   settings['GENERATE_INFOPLIST_FILE'] = 'NO'
   settings['PRODUCT_BUNDLE_PACKAGE_TYPE'] = 'XPC!'
   settings['IPHONEOS_DEPLOYMENT_TARGET'] = WIDGET_DEPLOYMENT_TARGET
+  settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) KAIROS_WIDGET'
   settings['SWIFT_VERSION'] = '5.0'
   settings['TARGETED_DEVICE_FAMILY'] = '1'
   settings['SKIP_INSTALL'] = 'YES'
@@ -189,7 +190,7 @@ bridge_group = find_or_create_group(project, 'KairosBridge', '../widgets/bridge'
 bridge_files.each do |filename|
   ref = find_or_create_file(bridge_group, filename)
   add_to_source_phase(main_target, ref)
-  add_to_source_phase(widget_target, ref) if %w[KairosGroup.swift KairosSnapshot.swift].include?(filename)
+  add_to_source_phase(widget_target, ref) if %w[KairosGroup.swift KairosSnapshot.swift CompleteReminderIntent.swift].include?(filename)
 end
 
 # --- Dependency and Embed App Extensions phase ---

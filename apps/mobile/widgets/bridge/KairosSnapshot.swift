@@ -1,6 +1,6 @@
 import Foundation
 
-// Lock screen allowlist. Only two short reminder titles may accompany counters.
+// Lock screen allowlist. Two titles with dates and opaque local references.
 struct KairosSummary: Codable {
     static let filename = "kairos_widget_summary.json"
     let online: Bool
@@ -9,12 +9,18 @@ struct KairosSummary: Codable {
     let pending: Int
     let titles: [String]?
 
-    init(_ payload: WidgetPayload) {
+    let dates: [String?]?
+    let actions: [String?]?
+
+    init(_ payload: WidgetPayload, references: [String?]) {
         online = payload.homelab.online
         ramPercent = min(100, max(0, payload.homelab.ram_pct))
         subscriptions = max(0, payload.spending.subs_count)
         pending = max(0, payload.reminders.pending_count)
-        titles = payload.reminders.lock_titles?.prefix(2).map { String($0.prefix(60)) }
+        let rows = (payload.reminders.lock_rows ?? []).prefix(2)
+        titles = rows.map { String($0.title.prefix(60)) }
+        dates = rows.map { $0.due_at }
+        actions = Array(references.prefix(rows.count))
     }
 }
 
@@ -22,7 +28,7 @@ struct WidgetPayload: Codable {
     let updated_at: String
     let homelab: HomelabStats
     let spending: SpendingStats
-    let reminders: RemindersStats
+    var reminders: RemindersStats
 
     struct HomelabStats: Codable {
         let online: Bool
@@ -53,9 +59,16 @@ struct WidgetPayload: Codable {
 
     struct RemindersStats: Codable {
         let feed_text: String
-        let pending_count: Int
-        let lock_titles: [String]?
-        let items: [ReminderItem]
+        var pending_count: Int
+        var lock_rows: [LockRow]?
+        var items: [ReminderItem]
+    }
+
+    struct LockRow: Codable {
+        let id: Int
+        let title: String
+        let due_at: String?
+        let revision: String
     }
 
     struct ReminderItem: Codable, Identifiable {

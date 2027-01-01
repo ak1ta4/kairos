@@ -45,12 +45,14 @@ export interface WidgetSnapshot {
     feed_text: string;
     pending_count: number;
     items: WidgetReminderItem[];
-    lock_titles?: string[];
+    lock_rows?: { id: number; title: string; due_at: string | null; revision: string }[];
   };
 }
 
+export const widgetSessions = new WeakMap<object, { session: string; origin: string }>();
+
 interface KairosWidgetNativeBridge {
-  writeSnapshot: (snapshotJSON: string) => Promise<boolean>;
+  writeSnapshot: (snapshotJSON: string, session: string, origin: string) => Promise<boolean>;
   clearSnapshot: () => Promise<boolean>;
   hasSnapshot: () => Promise<boolean>;
 }
@@ -207,10 +209,14 @@ export function normalizeWidgetSnapshot(raw: unknown): WidgetSnapshot | null {
       feed_text: reminders.feed_text,
       pending_count: reminders.pending_count,
       items,
-      lock_titles: Array.isArray(reminders.lock_titles)
-        ? reminders.lock_titles.filter((t): t is string => typeof t === 'string').slice(0, 2)
-          .map(t => Array.from(t).slice(0, 60).join(''))
-        : [],
+      lock_rows: Array.isArray(reminders.lock_rows) ? reminders.lock_rows.slice(0, 4).flatMap(r => {
+        if (!isRecord(r) || typeof r.id !== 'number' || !Number.isSafeInteger(r.id) || r.id <= 0 ||
+            typeof r.title !== 'string' || typeof r.revision !== 'string') return [];
+        const title = Array.from(r.title.split(/[\r\n]/, 1)[0].trim()).slice(0, 60).join('');
+        const due_at = typeof r.due_at === 'string' && /^\d{4}-\d{2}-\d{2}(T[0-9:.+Z-]+)?$/.test(r.due_at)
+          ? r.due_at : null;
+        return title ? [{ id: r.id, title, due_at, revision: r.revision }] : [];
+      }) : [],
     },
   };
 }
@@ -225,7 +231,13 @@ export async function saveWidgetSnapshot(raw: unknown): Promise<string> {
   const bridge = getNativeBridge();
   if (!bridge) return 'Esta instalación no tiene disponible el módulo nativo de widgets.';
   try {
-    if (!(await bridge.writeSnapshot(JSON.stringify(snapshot)))) {
+    // Separate arguments stay inside the app process, never in the shared JSON.
+    const { getStoredToken, getStoredServerUrl } = require('./api') as typeof import('./api');
+    const binding = isRecord(raw) ? widgetSessions.get(raw) : undefined;
+    if (!binding || binding.session !== await getStoredToken() || binding.origin !== await getStoredServerUrl()) {
+      return 'Sesión caducada.';
+    }
+    if (!(await bridge.writeSnapshot(JSON.stringify(snapshot), binding.session, binding.origin))) {
       return 'iOS no ha dado acceso al grupo compartido de Kairos. Hay que revisar la firma de la app y de la extensión.';
     }
     if (!(await bridge.hasSnapshot())) {

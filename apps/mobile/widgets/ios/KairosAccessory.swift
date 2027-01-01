@@ -1,9 +1,45 @@
+import Foundation
 import SwiftUI
 import WidgetKit
 
 // Accesorios de pantalla de bloqueo para Kairos (iOS 16).
-// Solo leen el resumen y hasta dos títulos de avisos. No usan importes,
-// tokens ni URLs. El fondo y la configuración del widget los pone la app.
+// Solo leen el resumen y hasta dos avisos (título, fecha compacta y acción
+// opcional). No usan importes, tokens ni URLs. La acción solo se entrega al
+// intent de completar; nunca se muestra. El fondo y la configuración del
+// widget los pone la app.
+
+private let kairosAccessoryMonthsShort = [
+    "ene", "feb", "mar", "abr", "may", "jun",
+    "jul", "ago", "sep", "oct", "nov", "dic"
+]
+
+private func kairosAccessoryCalendar() -> Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .current
+    return calendar
+}
+
+private func kairosAccessoryCompactDate(_ raw: String?) -> String? {
+    guard let raw else { return nil }
+    let calendar = kairosAccessoryCalendar()
+    let target: Date
+    if raw.count == 10 {
+        let parts = raw.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3,
+              let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])),
+              calendar.component(.day, from: date) == parts[2] else { return nil }
+        target = date
+    } else {
+        let iso = ISO8601DateFormatter()
+        if raw.contains(".") { iso.formatOptions.insert(.withFractionalSeconds) }
+        guard let date = iso.date(from: raw) else { return nil }
+        target = date
+    }
+    if calendar.isDateInToday(target) { return "Hoy" }
+    if calendar.isDateInTomorrow(target) { return "Mañana" }
+    let month = calendar.component(.month, from: target)
+    return "\(calendar.component(.day, from: target)) \(kairosAccessoryMonthsShort[month - 1])"
+}
 
 enum KairosTopic {
     case homelab, spending, reminders
@@ -26,23 +62,8 @@ struct KairosAccessory: View {
             circularView
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(accessibilityText))
-        case .accessoryRectangular where topic == .reminders && summary?.titles?.isEmpty == false:
-            if let summary, let titles = summary.titles {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(primaryText(summary))
-                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                    ForEach(Array(titles.prefix(2).enumerated()), id: \.offset) { index, title in
-                        HStack(spacing: 5) {
-                            Circle().stroke(lineWidth: 1.2).frame(width: 8, height: 8)
-                                .widgetAccentable().accessibilityHidden(true)
-                            Text(title).font(.system(size: 14, weight: index == 0 ? .semibold : .medium))
-                                .lineLimit(titles.count == 1 ? 2 : 1).minimumScaleFactor(0.82)
-                                .privacySensitive()
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+        case .accessoryRectangular where topic == .reminders && !reminderRows.isEmpty:
+            remindersRectangularView
         default:
             HStack(spacing: 8) {
                 if let summary, topic == .homelab, summary.online {
@@ -64,6 +85,93 @@ struct KairosAccessory: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(accessibilityText))
         }
+    }
+
+    private struct KairosReminderRowItem: Identifiable {
+        let index: Int
+        let title: String
+        let date: String?
+        let action: String?
+        var id: Int { index }
+    }
+
+    private var reminderRows: [KairosReminderRowItem] {
+        guard let summary, let titles = summary.titles else { return [] }
+        var rows: [KairosReminderRowItem] = []
+        for (index, title) in titles.prefix(2).enumerated() {
+            let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { continue }
+            rows.append(KairosReminderRowItem(
+                index: index,
+                title: String(clean.prefix(60)),
+                date: reminderDate(summary, at: index),
+                action: reminderAction(summary, at: index)
+            ))
+        }
+        return rows
+    }
+
+    private func reminderDate(_ summary: KairosSummary, at index: Int) -> String? {
+        guard let dates = summary.dates, dates.indices.contains(index) else { return nil }
+        return kairosAccessoryCompactDate(dates[index])
+    }
+
+    private func reminderAction(_ summary: KairosSummary, at index: Int) -> String? {
+        guard let actions = summary.actions, actions.indices.contains(index),
+              let action = actions[index], !action.isEmpty else {
+            return nil
+        }
+        return action
+    }
+
+    private var remindersRectangularView: some View {
+        let singleRow = reminderRows.count == 1
+        return VStack(alignment: .leading, spacing: 1) {
+            ForEach(reminderRows) { item in
+                reminderRow(item, allowsTwoLines: singleRow)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var completionCircle: some View {
+        Image(systemName: "circle")
+            .font(.system(size: 19, weight: .medium))
+            .widgetAccentable()
+            .frame(width: 27, height: 27)
+            .contentShape(Rectangle())
+    }
+
+    private func reminderRow(_ item: KairosReminderRowItem, allowsTwoLines: Bool) -> some View {
+        HStack(spacing: 3) {
+            if #available(iOSApplicationExtension 17.0, *), let action = item.action {
+                Button(intent: CompleteReminderIntent(action: action)) {
+                    completionCircle
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Completar aviso \(item.index + 1)"))
+            } else {
+                Image(systemName: "bell").accessibilityHidden(true)
+            }
+            Text(item.title)
+                .font(.system(size: 16, weight: .semibold))
+                .lineLimit(allowsTwoLines ? 2 : 1)
+                .minimumScaleFactor(0.9)
+                .privacySensitive()
+            Spacer(minLength: 4)
+            if let date = item.date {
+                Text(date)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .layoutPriority(1)
+                    .privacySensitive()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
     }
 
     @ViewBuilder private var circularView: some View {

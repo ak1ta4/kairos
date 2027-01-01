@@ -52,6 +52,8 @@ final class KairosWidgetBridge: NSObject {
 
     @objc func writeSnapshot(
         _ snapshotJSON: String,
+        session: String,
+        origin: String,
         resolver resolve: @escaping RCTPromiseResolveBlock,
         rejecter reject: @escaping RCTPromiseRejectBlock
     ) {
@@ -77,10 +79,7 @@ final class KairosWidgetBridge: NSObject {
         }
 
         do {
-            try data.write(to: url, options: [.atomic, .completeFileProtection])
-            let summaryURL = url.deletingLastPathComponent().appendingPathComponent(KairosSummary.filename)
-            let summary = try JSONEncoder().encode(KairosSummary(payload))
-            try summary.write(to: summaryURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try ReminderActions.publish(payload, at: url, session: session, origin: origin)
             Self.reloadWidgets()
             resolve(true)
         } catch {
@@ -99,6 +98,8 @@ final class KairosWidgetBridge: NSObject {
             return
         }
 
+        ReminderActions.lock.lock()
+        defer { ReminderActions.lock.unlock() }
         let summaryURL = url.deletingLastPathComponent().appendingPathComponent(KairosSummary.filename)
         var failure: NSError?
         for file in [summaryURL, url] {
