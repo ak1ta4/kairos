@@ -5,7 +5,7 @@ import { NativeModules } from 'react-native';
  *
  * The app writes the sanitized response of `GET /api/feed/widget` to a
  * complete-protection file inside the existing App Group container. The
- * widget extension only reads that file: no session token, API token or
+ * widget extension reads a separate allowlisted summary on the Lock Screen: no session token, API token or
  * server URL is ever persisted in UserDefaults or shared with the widget.
  */
 

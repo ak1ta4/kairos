@@ -42,7 +42,8 @@ abort "No se encontró el target principal #{APP_TARGET_NAME} en #{project_path}
 
 # --- Sources copied by the Expo config plugin into ios/KairosWidgets ---
 widget_dir = File.join(project_dir, 'KairosWidgets')
-required_widget_files = %w[KairosWidgets.swift Info.plist KairosWidgets.entitlements]
+widget_sources = %w[KairosWidgets.swift KairosHome.swift KairosAccessory.swift]
+required_widget_files = widget_sources + %w[Info.plist KairosWidgets.entitlements]
 missing_widget_files = required_widget_files.reject { |f| File.file?(File.join(widget_dir, f)) }
 unless missing_widget_files.empty?
   abort "Faltan ficheros de la extensión en #{widget_dir}: #{missing_widget_files.join(', ')}. Ejecuta primero `npx expo prebuild --platform ios`."
@@ -50,7 +51,7 @@ end
 
 # --- Main app bridge sources ---
 bridge_dir = File.join(mobile_root, 'widgets', 'bridge')
-bridge_files = %w[KairosGroup.swift KairosWidgetBridge.swift KairosWidgetBridge.m]
+bridge_files = %w[KairosGroup.swift KairosSnapshot.swift KairosWidgetBridge.swift KairosWidgetBridge.m]
 missing_bridge_files = bridge_files.reject { |f| File.file?(File.join(bridge_dir, f)) }
 unless missing_bridge_files.empty?
   abort "Faltan fuentes del bridge en #{bridge_dir}: #{missing_bridge_files.join(', ')}"
@@ -178,16 +179,17 @@ def add_to_source_phase(target, file_ref)
 end
 
 widget_group = find_or_create_group(project, WIDGET_TARGET_NAME, 'KairosWidgets')
-widget_swift_ref = find_or_create_file(widget_group, 'KairosWidgets.swift')
+widget_sources.each do |filename|
+  add_to_source_phase(widget_target, find_or_create_file(widget_group, filename))
+end
 find_or_create_file(widget_group, 'Info.plist')
 find_or_create_file(widget_group, 'KairosWidgets.entitlements')
-add_to_source_phase(widget_target, widget_swift_ref)
 
 bridge_group = find_or_create_group(project, 'KairosBridge', '../widgets/bridge')
 bridge_files.each do |filename|
   ref = find_or_create_file(bridge_group, filename)
   add_to_source_phase(main_target, ref)
-  add_to_source_phase(widget_target, ref) if filename == 'KairosGroup.swift'
+  add_to_source_phase(widget_target, ref) if %w[KairosGroup.swift KairosSnapshot.swift].include?(filename)
 end
 
 # --- Dependency and Embed App Extensions phase ---

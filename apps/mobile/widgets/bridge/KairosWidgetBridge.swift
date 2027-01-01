@@ -65,12 +65,7 @@ final class KairosWidgetBridge: NSObject {
             reject("E_SNAPSHOT", "Snapshot del widget inválido.", nil)
             return
         }
-        guard let parsed = try? JSONSerialization.jsonObject(with: data),
-              let object = parsed as? [String: Any],
-              object["updated_at"] is String,
-              object["homelab"] is [String: Any],
-              object["spending"] is [String: Any],
-              object["reminders"] is [String: Any] else {
+        guard let payload = try? JSONDecoder().decode(WidgetPayload.self, from: data) else {
             reject("E_SNAPSHOT", "Snapshot del widget inválido.", nil)
             return
         }
@@ -83,10 +78,9 @@ final class KairosWidgetBridge: NSObject {
 
         do {
             try data.write(to: url, options: [.atomic, .completeFileProtection])
-            try? FileManager.default.setAttributes(
-                [.protectionKey: FileProtectionType.complete],
-                ofItemAtPath: url.path
-            )
+            let summaryURL = url.deletingLastPathComponent().appendingPathComponent(KairosSummary.filename)
+            let summary = try JSONEncoder().encode(KairosSummary(payload))
+            try summary.write(to: summaryURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             Self.reloadWidgets()
             resolve(true)
         } catch {
@@ -105,14 +99,22 @@ final class KairosWidgetBridge: NSObject {
             return
         }
 
-        do {
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
+        let summaryURL = url.deletingLastPathComponent().appendingPathComponent(KairosSummary.filename)
+        var failure: NSError?
+        for file in [summaryURL, url] {
+            do {
+                try FileManager.default.removeItem(at: file)
+            } catch let error as NSError {
+                if error.domain != NSCocoaErrorDomain || error.code != NSFileNoSuchFileError {
+                    failure = error
+                }
             }
-            Self.reloadWidgets()
+        }
+        Self.reloadWidgets()
+        if let failure {
+            reject("E_CLEAR", "No se pudo limpiar el snapshot del widget.", failure)
+        } else {
             resolve(true)
-        } catch {
-            reject("E_CLEAR", "No se pudo limpiar el snapshot del widget.", error as NSError)
         }
     }
 
