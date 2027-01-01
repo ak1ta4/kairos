@@ -69,7 +69,7 @@ function KairosShell() {
   const [pendingDeepLinkTab, setPendingDeepLinkTab] = useState<TabKey | null>(null);
   const initialLinkCheckedRef = useRef(false);
   const offlineBootstrap = useRef(false);
-  const widgetRefreshRef = useRef<((manual?: boolean) => Promise<void>) | null>(null);
+  const widgetRefreshRef = useRef<((manual?: boolean, force?: boolean) => Promise<void>) | null>(null);
 
   // Smooth 160ms Reanimated fade on tab content change
   const screenOpacity = useSharedValue(1);
@@ -96,8 +96,18 @@ function KairosShell() {
         if (mounted) setBooting(false);
       }
     }
-    bootstrap();
+    // A background AppIntent can start the host before the Keychain is readable.
+    // Wait for foreground access instead of treating that as a logout.
+    const foreground = AppState.currentState === 'background'
+      ? AppState.addEventListener('change', state => {
+          if (state !== 'active') return;
+          foreground?.remove();
+          void bootstrap();
+        })
+      : null;
+    if (!foreground) void bootstrap();
     return () => {
+      foreground?.remove();
       mounted = false;
     };
   }, []);
@@ -152,18 +162,20 @@ function KairosShell() {
 
     let active = true;
     let lastRefreshAt = 0;
+    let generation = 0;
 
     const refresh = async (force: boolean, manual = false) => {
       const now = Date.now();
       if (!force && now - lastRefreshAt < 15_000) return;
       lastRefreshAt = now;
+      const request = ++generation;
       try {
         const snapshot = await api.getWidgetSnapshot();
-        if (!active) return;
+        if (!active || request !== generation) return;
         const result = await saveWidgetSnapshot(snapshot);
         if (active && manual) Alert.alert('Widgets', result);
       } catch (err) {
-        if (!active) return;
+        if (!active || request !== generation) return;
         if (manual) {
           Alert.alert('Widgets', err instanceof ApiError && err.status
             ? `El servidor rechazó la petición del widget (HTTP ${err.status}).`
@@ -177,7 +189,7 @@ function KairosShell() {
       }
     };
 
-    widgetRefreshRef.current = (manual = false) => refresh(manual, manual);
+    widgetRefreshRef.current = (manual = false, force = false) => refresh(manual || force, manual);
     void refresh(true);
 
     const subscription = AppState.addEventListener('change', (state) => {
@@ -210,7 +222,6 @@ function KairosShell() {
         <StatusBar style={theme.isDark ? 'light' : 'dark'} />
         <LoginScreen
           onLoggedIn={(u) => {
-            void clearWidgetSnapshot();
             setUser(u);
             setActiveTab(defaultTabForUser(u));
           }}
@@ -324,6 +335,8 @@ function KairosShell() {
         )}
         {currentTab === 'reminders' && user.role === 'admin' && (
           <RemindersScreen
+            userId={user.id}
+            onChanged={() => { void widgetRefreshRef.current?.(false, true); }}
             quickAddSignal={quickAddSignal}
             topInset={contentTopInset}
             bottomInset={bottomChromeHeight}

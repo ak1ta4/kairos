@@ -458,6 +458,17 @@ export const api = {
     await request(`/api/reminders/${id}`, { method: 'DELETE' });
   },
 
+  async reorderReminders(ids: number[]): Promise<Reminder[]> {
+    const data = await request<{ reminders?: Reminder[] } | Reminder[]>(
+      '/api/reminders/reorder',
+      {
+        method: 'PUT',
+        body: JSON.stringify({ ids }),
+      }
+    );
+    return unwrapList<Reminder>(data, 'reminders', 'items');
+  },
+
   async getFeed(): Promise<FeedResponse> {
     return request<FeedResponse>('/api/feed/text', {
       headers: { Accept: 'application/json' },

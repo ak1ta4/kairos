@@ -601,6 +601,17 @@ export const api = {
     return Array.isArray(data) ? data : data.reminders ?? data.items ?? [];
   },
 
+  async reorderReminders(ids: number[]): Promise<Reminder[]> {
+    const data = await request<{ reminders?: Reminder[] } | Reminder[]>(
+      '/api/reminders/reorder',
+      {
+        method: 'PUT',
+        body: JSON.stringify({ ids }),
+      }
+    );
+    return Array.isArray(data) ? data : data.reminders ?? [];
+  },
+
   async createReminder(input: CreateReminderInput): Promise<Reminder> {
     const data = await request<{ reminder?: Reminder } & Partial<Reminder>>(
       '/api/reminders',

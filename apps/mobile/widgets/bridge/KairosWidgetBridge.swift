@@ -2,6 +2,7 @@
 import Foundation
 import React
 import WidgetKit
+import UIKit
 
 /// React Native bridge for the snapshot-only WidgetKit integration.
 ///
@@ -20,6 +21,19 @@ final class KairosWidgetBridge: NSObject {
         "kairos_widget_cache_v1",
         "kairos_server_url",
     ]
+
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(protectedDataAvailable(_:)),
+            name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil
+        )
+    }
+
+    @objc private func protectedDataAvailable(_ notification: Notification) {
+        // Re-read the local snapshot even when the server is unreachable.
+        Self.reloadWidgets()
+    }
 
     @objc static func requiresMainQueueSetup() -> Bool {
         false

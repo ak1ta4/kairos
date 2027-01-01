@@ -59,14 +59,15 @@ struct KairosTimelineProvider: TimelineProvider {
         purgeLegacyWidgetDefaults()
         guard let url = widgetSnapshotURL() else { return placeholder(in: context) }
         let decoder = JSONDecoder()
-        // Only the limited summary is available to accessories.
-        if context.family.isAccessory {
-            let file = url.deletingLastPathComponent().appendingPathComponent(KairosSummary.filename)
-            let summary = try? decoder.decode(KairosSummary.self, from: Data(contentsOf: file))
-            return KairosEntry(payload: nil, summary: summary)
+        // WidgetKit can rebuild a Home timeline while the device is locked.
+        // Keep private data under complete protection and use only counters then.
+        if !context.family.isAccessory,
+           let payload = try? decoder.decode(WidgetPayload.self, from: Data(contentsOf: url)) {
+            return KairosEntry(payload: payload, summary: nil)
         }
-        let payload = try? decoder.decode(WidgetPayload.self, from: Data(contentsOf: url))
-        return KairosEntry(payload: payload, summary: nil)
+        let file = url.deletingLastPathComponent().appendingPathComponent(KairosSummary.filename)
+        let summary = try? decoder.decode(KairosSummary.self, from: Data(contentsOf: file))
+        return KairosEntry(payload: nil, summary: summary)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (KairosEntry) -> Void) {
@@ -74,7 +75,9 @@ struct KairosTimelineProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<KairosEntry>) -> Void) {
-        completion(Timeline(entries: [entry(in: context)], policy: .after(Date().addingTimeInterval(900))))
+        let current = entry(in: context)
+        let retry = !context.family.isAccessory && current.payload == nil
+        completion(Timeline(entries: [current], policy: .after(current.date.addingTimeInterval(retry ? 300 : 900))))
     }
 }
 
@@ -124,6 +127,29 @@ private struct KairosWidgetView: View {
             case .homelab: KairosHomelabHome(stats: payload.homelab)
             case .spending: KairosSpendingHome(stats: payload.spending)
             case .reminders: KairosRemindersHome(stats: payload.reminders)
+            }
+        } else if let summary = entry.summary {
+            VStack(alignment: .leading, spacing: 4) {
+                Group {
+                    switch topic {
+                    case .homelab: Label("Homelab", systemImage: "server.rack")
+                    case .spending: Label("Suscripciones", systemImage: "creditcard.fill")
+                    case .reminders: Label("Avisos", systemImage: "checklist")
+                    }
+                }
+                .font(.subheadline.bold()).foregroundStyle(Color.kairosOrange)
+                Spacer(minLength: 2)
+                Group {
+                    switch topic {
+                    case .homelab: Text(summary.online ? "\(summary.ramPercent) % RAM" : "Sin conexión")
+                    case .spending: Text("\(summary.subscriptions)")
+                    case .reminders: Text("\(summary.pending)")
+                    }
+                }
+                .font(.system(size: 32, weight: .bold, design: .rounded))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+                Label("Último resumen", systemImage: "clock")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         } else {
             VStack(alignment: .leading, spacing: 5) {

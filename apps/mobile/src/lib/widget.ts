@@ -5,8 +5,8 @@ import { NativeModules } from 'react-native';
  *
  * The app writes the sanitized response of `GET /api/feed/widget` to a
  * complete-protection file inside the existing App Group container. The
- * widget extension reads a separate allowlisted summary on the Lock Screen: no session token, API token or
- * server URL is ever persisted in UserDefaults or shared with the widget.
+ * extension uses a reduced summary on the Lock Screen and as a Home fallback
+ * while protected data is unavailable. Neither file contains credentials.
  */
 
 export interface WidgetUpcomingCharge {
@@ -225,7 +225,11 @@ export function isWidgetBridgeAvailable(): boolean {
   return getNativeBridge() !== null;
 }
 
+// Logout can run while SecureStore is resolving an earlier refresh.
+let clearGeneration = 0;
+
 export async function saveWidgetSnapshot(raw: unknown): Promise<string> {
+  const started = clearGeneration;
   const snapshot = normalizeWidgetSnapshot(raw);
   if (!snapshot) return 'El servidor devolvió datos incompatibles con el widget.';
   const bridge = getNativeBridge();
@@ -234,7 +238,8 @@ export async function saveWidgetSnapshot(raw: unknown): Promise<string> {
     // Separate arguments stay inside the app process, never in the shared JSON.
     const { getStoredToken, getStoredServerUrl } = require('./api') as typeof import('./api');
     const binding = isRecord(raw) ? widgetSessions.get(raw) : undefined;
-    if (!binding || binding.session !== await getStoredToken() || binding.origin !== await getStoredServerUrl()) {
+    if (!binding || binding.session !== await getStoredToken() || binding.origin !== await getStoredServerUrl() ||
+        started !== clearGeneration) {
       return 'Sesión caducada.';
     }
     if (!(await bridge.writeSnapshot(JSON.stringify(snapshot), binding.session, binding.origin))) {
@@ -252,6 +257,7 @@ export async function saveWidgetSnapshot(raw: unknown): Promise<string> {
 }
 
 export async function clearWidgetSnapshot(): Promise<void> {
+  clearGeneration++;
   const bridge = getNativeBridge();
   if (!bridge) return;
   try {

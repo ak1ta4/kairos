@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Bell,
   CalendarClock,
   Check,
@@ -8,11 +10,13 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Pencil,
   Pin,
   Plus,
   Save,
   StickyNote,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { FeedResponse, Reminder, Subscription } from '@kairos/shared';
 import { api, ApiError } from '../lib/api';
@@ -25,7 +29,10 @@ import {
 } from '../lib/format';
 import { BrandIcon } from './BrandIcon';
 
+type ReminderSortMode = 'manual' | 'priority';
+
 interface RemindersViewProps {
+  userId: number;
   refreshTick?: number;
 }
 
@@ -44,13 +51,81 @@ function daysUntilLabel(dateYmd: string): string {
   return `en ${diff}d`;
 }
 
-export function RemindersView({ refreshTick = 0 }: RemindersViewProps) {
+const SORT_MODE_STORAGE_PREFIX = 'kairos_reminders_sort_mode_v1';
+
+function getStoredSortMode(userId: number | null): ReminderSortMode | null {
+  if (userId == null) return null;
+  try {
+    const value = window.localStorage.getItem(`${SORT_MODE_STORAGE_PREFIX}:${userId}`);
+    return value === 'manual' || value === 'priority' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeSortMode(userId: number | null, mode: ReminderSortMode): void {
+  if (userId == null) return;
+  try {
+    window.localStorage.setItem(`${SORT_MODE_STORAGE_PREFIX}:${userId}`, mode);
+  } catch {
+    // localStorage unavailable (private mode / quota)
+  }
+}
+
+function normalizeDueDateInput(value: string | null | undefined): string {
+  if (!value) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? getTodayYmd(date) : '';
+}
+
+function compareDueDates(a: Reminder, b: Reminder): number {
+  return (normalizeDueDateInput(a.due_at) || '9999-12-31').localeCompare(
+    normalizeDueDateInput(b.due_at) || '9999-12-31'
+  );
+}
+
+function reminderPosition(r: Reminder): number {
+  return typeof r.position === 'number' && Number.isFinite(r.position)
+    ? r.position
+    : Number.MAX_SAFE_INTEGER;
+}
+
+function compareManual(a: Reminder, b: Reminder): number {
+  if (a.done !== b.done) return a.done ? 1 : -1;
+  const positionDiff = reminderPosition(a) - reminderPosition(b);
+  if (positionDiff !== 0) return positionDiff;
+  if (a.priority !== b.priority) return b.priority - a.priority;
+  const dueDiff = compareDueDates(a, b);
+  if (dueDiff !== 0) return dueDiff;
+  return b.id - a.id;
+}
+
+function compareByPriority(a: Reminder, b: Reminder): number {
+  if (a.done !== b.done) return a.done ? 1 : -1;
+  if (a.priority !== b.priority) return b.priority - a.priority;
+  const dueDiff = compareDueDates(a, b);
+  if (dueDiff !== 0) return dueDiff;
+  const positionDiff = reminderPosition(a) - reminderPosition(b);
+  if (positionDiff !== 0) return positionDiff;
+  return b.id - a.id;
+}
+
+export function RemindersView({ userId, refreshTick = 0 }: RemindersViewProps) {
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [upcomingSubs, setUpcomingSubs] = useState<Subscription[]>([]);
   const [feed, setFeed] = useState<FeedResponse | null>(null);
   const [filter, setFilter] = useState<'pending' | 'done' | 'all'>('pending');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sortMode, setSortMode] = useState<ReminderSortMode>(() => getStoredSortMode(userId) ?? 'manual');
+  const [reorderBusy, setReorderBusy] = useState(false);
+
+  // Inline edit state
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editText, setEditText] = useState('');
+  const [editDueAt, setEditDueAt] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
 
   // Quick add state
   const [text, setText] = useState('');
@@ -111,7 +186,7 @@ export function RemindersView({ refreshTick = 0 }: RemindersViewProps) {
     try {
       await api.createReminder({
         text: text.trim(),
-        due_at: dueAt || null,
+        due_at: normalizeDueDateInput(dueAt) || null,
         priority,
         show_in_feed: showInFeed,
       });
@@ -124,6 +199,86 @@ export function RemindersView({ refreshTick = 0 }: RemindersViewProps) {
       setError(err instanceof ApiError ? err.message : 'No se pudo crear el recordatorio.');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  function handleSortModeChange(mode: ReminderSortMode) {
+    setSortMode(mode);
+    storeSortMode(userId, mode);
+  }
+
+  async function handleMoveReminder(r: Reminder, direction: -1 | 1) {
+    if (sortMode !== 'manual' || reorderBusy) return;
+    const groupIds = (r.done ? doneIds : pendingIds).slice();
+    const currentIndex = groupIds.indexOf(r.id);
+    const nextIndex = currentIndex + direction;
+    if (currentIndex < 0 || nextIndex < 0 || nextIndex >= groupIds.length) return;
+
+    const [moved] = groupIds.splice(currentIndex, 1);
+    groupIds.splice(nextIndex, 0, moved);
+    const nextPendingIds = r.done ? pendingIds : groupIds;
+    const nextDoneIds = r.done ? groupIds : doneIds;
+    const orderedIds = [...nextPendingIds, ...nextDoneIds];
+
+    const previous = reminders;
+    const positionById = new Map(orderedIds.map((id, index) => [id, index]));
+    setReminders((prev) =>
+      prev.map((item) =>
+        positionById.has(item.id) ? { ...item, position: positionById.get(item.id) } : item
+      )
+    );
+    setReorderBusy(true);
+    setError(null);
+    try {
+      const saved = await api.reorderReminders(orderedIds);
+      if (saved.length > 0) {
+        setReminders(saved);
+      }
+    } catch (err) {
+      setReminders(previous);
+      setError(err instanceof ApiError ? err.message : 'No se pudo guardar el orden manual.');
+    } finally {
+      setReorderBusy(false);
+    }
+  }
+
+  function startEdit(r: Reminder) {
+    setEditingId(r.id);
+    setEditText(r.text);
+    setEditDueAt(normalizeDueDateInput(r.due_at));
+    setError(null);
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setEditText('');
+    setEditDueAt('');
+  }
+
+  async function handleSaveEdit(e: FormEvent, id: number) {
+    e.preventDefault();
+    const trimmed = editText.trim();
+    if (!trimmed || editSaving) return;
+    setEditSaving(true);
+    setError(null);
+    try {
+      const current = reminders.find((item) => item.id === id);
+      const nextDueDate = normalizeDueDateInput(editDueAt);
+      const dueChanged =
+        !current || nextDueDate !== normalizeDueDateInput(current.due_at);
+      const payload: { text: string; due_at?: string | null } = { text: trimmed };
+      if (dueChanged) {
+        payload.due_at = nextDueDate || null;
+      }
+      const updated = await api.updateReminder(id, payload);
+      setReminders((prev) => prev.map((item) => (item.id === id ? updated : item)));
+      cancelEdit();
+      const feedRes = await api.getFeed().catch(() => null);
+      if (feedRes) setFeed(feedRes);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'No se pudo actualizar el recordatorio.');
+    } finally {
+      setEditSaving(false);
     }
   }
 
@@ -184,7 +339,23 @@ export function RemindersView({ refreshTick = 0 }: RemindersViewProps) {
     }
   }
 
-  const filtered = reminders.filter((r) => {
+  const manualSorted = useMemo(() => [...reminders].sort(compareManual), [reminders]);
+  const pendingIds = useMemo(
+    () => manualSorted.filter((r) => !r.done).map((r) => r.id),
+    [manualSorted]
+  );
+  const doneIds = useMemo(
+    () => manualSorted.filter((r) => r.done).map((r) => r.id),
+    [manualSorted]
+  );
+  const sortedReminders = useMemo(
+    () =>
+      sortMode === 'priority'
+        ? [...reminders].sort(compareByPriority)
+        : manualSorted,
+    [reminders, sortMode, manualSorted]
+  );
+  const filtered = sortedReminders.filter((r) => {
     if (filter === 'pending') return !r.done;
     if (filter === 'done') return r.done;
     return true;
@@ -413,6 +584,41 @@ export function RemindersView({ refreshTick = 0 }: RemindersViewProps) {
           </div>
         </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div
+            className="glass-pill inline-flex items-center p-1"
+            role="group"
+            aria-label="Orden de recordatorios"
+          >
+            {(
+              [
+                { mode: 'manual' as const, label: 'Manual' },
+                { mode: 'priority' as const, label: 'Prioridad' },
+              ] as const
+            ).map((option) => (
+              <button
+                key={option.mode}
+                type="button"
+                aria-pressed={sortMode === option.mode}
+                disabled={reorderBusy}
+                onClick={() => handleSortModeChange(option.mode)}
+                className={`pressable rounded-full px-3 py-1 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                  sortMode === option.mode
+                    ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <span className="text-[11px] text-[var(--text-tertiary)]">
+            {sortMode === 'manual'
+              ? 'Usa las flechas para guardar el orden en Kairos.'
+              : 'Los avisos de mayor prioridad aparecen primero.'}
+          </span>
+        </div>
+
         {/* Upgraded Quick Add Form with Priority & Quick Date Chips */}
         <form onSubmit={handleCreate} className="glass-card space-y-3.5 p-4 sm:p-5">
           <div className="flex flex-col gap-2.5 sm:flex-row">
@@ -502,7 +708,8 @@ export function RemindersView({ refreshTick = 0 }: RemindersViewProps) {
                 type="date"
                 value={dueAt}
                 onChange={(e) => setDueAt(e.target.value)}
-                aria-label="Fecha personalizada"
+                aria-label="Fecha local específica"
+                title="Fecha local específica"
                 className="input-field w-auto py-1 text-xs tabular-nums"
               />
             </div>
@@ -535,14 +742,24 @@ export function RemindersView({ refreshTick = 0 }: RemindersViewProps) {
           <div className="glass-card divide-y divide-[var(--divider)] overflow-hidden">
             {filtered.map((r) => {
               const badge = priorityBadge(r.priority);
+              const isEditing = editingId === r.id;
+              const groupIds = r.done ? doneIds : pendingIds;
+              const groupIndex = groupIds.indexOf(r.id);
+              const canMoveUp = sortMode === 'manual' && !reorderBusy && groupIndex > 0;
+              const canMoveDown =
+                sortMode === 'manual' &&
+                !reorderBusy &&
+                groupIndex >= 0 &&
+                groupIndex < groupIds.length - 1;
+
               return (
                 <div
                   key={r.id}
-                  className={`flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5 ${
-                    r.done ? 'opacity-60' : ''
+                  className={`flex items-start justify-between gap-2 px-4 py-3.5 sm:gap-3 sm:px-5 ${
+                    r.done && !isEditing ? 'opacity-60' : ''
                   }`}
                 >
-                  <div className="flex min-w-0 items-start gap-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
                     <button
                       type="button"
                       onClick={() => void toggleDone(r)}
@@ -556,51 +773,149 @@ export function RemindersView({ refreshTick = 0 }: RemindersViewProps) {
                       )}
                     </button>
 
-                    <div className="min-w-0">
-                      <p
-                        className={`text-sm font-medium ${
-                          r.done
-                            ? 'line-through text-[var(--text-tertiary)]'
-                            : 'text-[var(--text-primary)]'
-                        }`}
+                    {isEditing ? (
+                      <form
+                        onSubmit={(e) => void handleSaveEdit(e, r.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            e.preventDefault();
+                            cancelEdit();
+                          }
+                        }}
+                        className="min-w-0 flex-1 space-y-2.5"
                       >
-                        {r.text}
-                      </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
-                          {badge.label}
-                        </span>
-                        {r.due_at && (
-                          <span className="font-mono text-[11px] text-[var(--text-secondary)] tabular-nums">
-                            {formatShortDate(r.due_at)}
+                        <input
+                          autoFocus
+                          type="text"
+                          required
+                          value={editText}
+                          onChange={(e) => setEditText(e.target.value)}
+                          aria-label="Texto del recordatorio"
+                          className="input-field py-1.5 text-sm"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="date"
+                            value={editDueAt}
+                            onChange={(e) => setEditDueAt(e.target.value)}
+                            aria-label="Fecha del recordatorio"
+                            className="input-field w-auto py-1 text-xs tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            disabled={!editDueAt}
+                            onClick={() => setEditDueAt('')}
+                            className="pressable rounded-full border border-[var(--glass-border)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] disabled:opacity-40"
+                          >
+                            Sin fecha
+                          </button>
+                          <div className="ml-auto flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={cancelEdit}
+                              disabled={editSaving}
+                              className="btn-secondary px-3 py-1.5 text-xs"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              Cancelar
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={editSaving || !editText.trim()}
+                              className="btn-primary px-3 py-1.5 text-xs"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              {editSaving ? 'Guardando…' : 'Guardar'}
+                            </button>
+                          </div>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className={`break-words text-sm font-medium ${
+                            r.done
+                              ? 'line-through text-[var(--text-tertiary)]'
+                              : 'text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {r.text}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
+                            {badge.label}
                           </span>
-                        )}
+                          {r.due_at && (
+                            <span className="font-mono text-[11px] text-[var(--text-secondary)] tabular-nums">
+                              {formatShortDate(normalizeDueDateInput(r.due_at))}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => void toggleFeed(r)}
-                      className={`pressable rounded-full p-2 transition-colors ${
-                        r.show_in_feed
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'text-[var(--text-tertiary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10'
-                      }`}
-                      title={r.show_in_feed ? 'Visible en el feed' : 'Oculto en el feed'}
-                    >
-                      {r.show_in_feed ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDelete(r.id)}
-                      className="pressable rounded-full p-2 text-[var(--text-tertiary)] transition-colors hover:bg-[#FB4934]/15 hover:text-[var(--gruv-red)]"
-                      title="Eliminar"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
+                  {!isEditing && (
+                    <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+                      {sortMode === 'manual' && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={!canMoveUp}
+                            onClick={() => void handleMoveReminder(r, -1)}
+                            className="pressable inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-tertiary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] disabled:opacity-25 disabled:hover:bg-transparent dark:hover:bg-white/10"
+                            title="Subir"
+                            aria-label={`Subir ${r.text}`}
+                          >
+                            <ArrowUp className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canMoveDown}
+                            onClick={() => void handleMoveReminder(r, 1)}
+                            className="pressable inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-tertiary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] disabled:opacity-25 disabled:hover:bg-transparent dark:hover:bg-white/10"
+                            title="Bajar"
+                            aria-label={`Bajar ${r.text}`}
+                          >
+                            <ArrowDown className="h-4 w-4" />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => startEdit(r)}
+                        className="pressable rounded-full p-2 text-[var(--text-tertiary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
+                        title="Editar texto y fecha"
+                        aria-label={`Editar ${r.text}`}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void toggleFeed(r)}
+                        className={`pressable rounded-full p-2 transition-colors ${
+                          r.show_in_feed
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'text-[var(--text-tertiary)] hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10'
+                        }`}
+                        title={r.show_in_feed ? 'Visible en el feed' : 'Oculto en el feed'}
+                        aria-label={
+                          r.show_in_feed ? 'Ocultar del feed' : 'Mostrar en el feed'
+                        }
+                      >
+                        {r.show_in_feed ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(r.id)}
+                        className="pressable rounded-full p-2 text-[var(--text-tertiary)] transition-colors hover:bg-[#FB4934]/15 hover:text-[var(--gruv-red)]"
+                        title="Eliminar"
+                        aria-label={`Eliminar ${r.text}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}

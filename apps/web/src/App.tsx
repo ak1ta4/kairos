@@ -205,7 +205,7 @@ function AppShell() {
             <DashboardView refreshTick={refreshTick} createTrigger={createSubTick} />
           )}
           {currentTab === 'reminders' && user.role === 'admin' && (
-            <RemindersView refreshTick={refreshTick} />
+            <RemindersView userId={user.id} refreshTick={refreshTick} />
           )}
           {currentTab === 'ai' && <AiAssistantView />}
           {currentTab === 'control' && user.role === 'admin' && (

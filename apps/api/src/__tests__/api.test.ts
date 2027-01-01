@@ -439,6 +439,46 @@ describe('Kairos API', () => {
     }
   });
 
+  it('persists manual reminder order, local dates and explicit date removal without losing priority', async () => {
+    const credentials = { username: 'admin', password: 'AdminPassword123!' };
+    const { app, db } = createApp({ dbPath: ':memory:', seedAdmin: credentials });
+    try {
+      const login = await jsonRequest(app, '/api/auth/login', { method: 'POST', body: credentials });
+      const token = (login.data as { token: string }).token;
+      const create = async (text: string, priority: number) => {
+        const { data, res } = await jsonRequest(app, '/api/reminders', {
+          token, method: 'POST', body: { text, priority, due_at: '2028-02-29', show_in_feed: false },
+        });
+        assert.equal(res.status, 201);
+        const { reminder } = data as { reminder: { id: number; due_at: string } };
+        assert.equal(reminder.due_at, '2028-02-29');
+        return reminder.id;
+      };
+      const a = await create('Primero', 5);
+      const b = await create('Segundo', 1);
+      const reorder = await jsonRequest(app, '/api/reminders/reorder', {
+        token, method: 'PUT', body: { ids: [b, a] },
+      });
+      assert.equal(reorder.res.status, 200);
+      for (const due_at of ['2027-03-28', null]) {
+        const edit = await jsonRequest(app, `/api/reminders/${a}`, {
+          token, method: 'PATCH', body: { text: 'Editado', due_at },
+        });
+        assert.equal(edit.res.status, 200);
+        const { data } = await jsonRequest(app, '/api/reminders?done=false', { token });
+        const { reminders } = data as { reminders: Array<{ id: number; text: string; due_at: string | null;
+          priority: number; show_in_feed: boolean }> };
+        assert.deepEqual(reminders.map(r => r.id), [b, a]);
+        assert.equal(reminders[1].text, 'Editado');
+        assert.equal(reminders[1].due_at, due_at);
+        assert.equal(reminders[1].priority, 5);
+        assert.equal(reminders[1].show_in_feed, false);
+      }
+    } finally {
+      db.close();
+    }
+  });
+
   it('supports GET/PUT /api/note, pinned feed prepend, and ETag 304 on feed, reminders, and subscriptions', async () => {
     const { app, db } = createApp({
       dbPath: ':memory:',

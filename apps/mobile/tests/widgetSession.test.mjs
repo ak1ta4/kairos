@@ -43,5 +43,9 @@ test('la sesión queda fuera del JSON y un cambio de cuenta o servidor impide pu
   session = 'test-session';
   origin = 'https://other.invalid';
   await widget.saveWidgetSnapshot(snapshot);
+  origin = 'https://test.invalid';
+  const refresh = widget.saveWidgetSnapshot(snapshot);
+  await widget.clearWidgetSnapshot();
+  await refresh;
   assert.equal(calls.length, 1);
 });
