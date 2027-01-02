@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import {
   isSameMobileSession,
+  rollbackReorderPositions,
   shouldApplyRemindersLoad,
 } from '../src/lib/reminderSync.ts';
 
@@ -283,4 +284,194 @@ test('móvil descarta GET tardío tras reordenación o cambio de sesión', () =>
     }),
     true
   );
+
+  // GET started DURING an in-flight PUT (startedVersion = 2 = optimistic version).
+  // PUT succeeds and bumps currentVersion to 3 while pendingReorders drops to 0.
+  // The stale GET must be discarded so it cannot restore the pre-PUT server order.
+  assert.equal(
+    shouldApplyRemindersLoad({
+      sessionActive: true,
+      loadId: 3,
+      latestLoadId: 3,
+      startedVersion: 2,
+      currentVersion: 3,
+      pendingReorders: 0,
+    }),
+    false
+  );
+});
+
+test('móvil rollback de PUT fallido restaura solo posiciones y conserva altas, borrados y ediciones', () => {
+  const previous = [
+    { id: 1, text: 'A', done: false, position: 0 },
+    { id: 2, text: 'B', done: false, position: 1 },
+    { id: 3, text: 'C', done: false }, // undefined position falls back to index 2
+  ];
+
+  // Optimistic reorder moved 3 -> 0, 1 -> 1, 2 -> 2.
+  // Concurrently: item 1 edited, item 2 deleted, item 4 added.
+  const current = [
+    { id: 3, text: 'C', done: false, position: 0 },
+    { id: 1, text: 'A editado', done: true, position: 1 },
+    { id: 4, text: 'Nuevo 4', done: false, position: 3 },
+  ];
+
+  const restored = rollbackReorderPositions(current, previous, 2, 1);
+  assert.deepEqual(restored, [
+    { id: 1, text: 'A editado', done: true, position: 0 },
+    { id: 3, text: 'C', done: false, position: 2 },
+    { id: 4, text: 'Nuevo 4', done: false, position: 3 },
+  ]);
+
+  // Intermediate PUT #1 succeeded (dataVersion bumped, serverLoadVersion untouched)
+  // and PUT #2 failed -> serverLoadVersion (1) <= moveVersion (3), so rollback still runs.
+  const plan1 = [
+    { id: 2, text: 'B', done: false, position: 0 },
+    { id: 1, text: 'A', done: false, position: 1 },
+  ];
+  const afterMove2WithEdit = [
+    { id: 1, text: 'A editado', done: false, position: 0 },
+    { id: 2, text: 'B', done: false, position: 1 },
+  ];
+  assert.deepEqual(rollbackReorderPositions(afterMove2WithEdit, plan1, 3, 1), [
+    { id: 2, text: 'B', done: false, position: 0 },
+    { id: 1, text: 'A editado', done: false, position: 1 },
+  ]);
+
+  // Newer server GET snapshot superseded moveVersion -> do not revert.
+  assert.equal(rollbackReorderPositions(current, previous, 2, 4), current);
+});
+
+test('cache de suscripciones (calendar/expenses/subscriptions) descarta escrituras tardías A -> B', async () => {
+  const { cacheMod } = loadMobileSessionStack();
+  const { cache } = cacheMod;
+
+  const epochA = cache.getEpoch();
+  await cache.setCalendar('2027-01', { days: [{ day: 1, owner: 'A' }] }, epochA);
+  await cache.setExpenses('2027-01', { expenses: [{ id: 1 }], total_eur: 10 }, epochA);
+  await cache.setSubscriptions([{ id: 1, name: 'Sub A' }], epochA);
+
+  const clearing = cache.clearAll();
+  const epochB = cache.getEpoch();
+  assert.notEqual(epochB, epochA);
+
+  // Late responses from A must not repopulate B's cache.
+  await cache.setCalendar('2027-01', { days: [{ day: 1, owner: 'A' }] }, epochA);
+  await cache.setExpenses('2027-01', { expenses: [{ id: 1 }], total_eur: 10 }, epochA);
+  await cache.setSubscriptions([{ id: 1, name: 'Sub A' }], epochA);
+  await clearing;
+
+  assert.equal(await cache.getCalendar('2027-01'), null);
+  assert.equal(await cache.getExpenses('2027-01'), null);
+  assert.equal(await cache.getSubscriptions(), null);
+
+  // Session B writes with epochB succeed normally.
+  await cache.setCalendar('2027-01', { days: [{ day: 2, owner: 'B' }] }, epochB);
+  await cache.setExpenses('2027-01', { expenses: [{ id: 2 }], total_eur: 20 }, epochB);
+  await cache.setSubscriptions([{ id: 2, name: 'Sub B' }], epochB);
+  assert.deepEqual(await cache.getCalendar('2027-01'), { days: [{ day: 2, owner: 'B' }] });
+  assert.deepEqual(await cache.getExpenses('2027-01'), {
+    expenses: [{ id: 2 }],
+    total_eur: 20,
+  });
+  assert.deepEqual(await cache.getSubscriptions(), [{ id: 2, name: 'Sub B' }]);
+});
+
+test('notifications aborta programación rezagada tras logout o cambio A -> B', async () => {
+  const permGate = createDeferred();
+  const scheduleGate = createDeferred();
+  let holdPerm = false;
+  let holdFirstSchedule = false;
+  const scheduled = [];
+  let cancelCount = 0;
+
+  const expoNotifications = {
+    SchedulableTriggerInputTypes: { DATE: 'date' },
+    setNotificationHandler: () => {},
+    getPermissionsAsync: async () => {
+      if (holdPerm) {
+        holdPerm = false;
+        await permGate.promise;
+      }
+      return { granted: true };
+    },
+    requestPermissionsAsync: async () => ({ granted: true }),
+    cancelAllScheduledNotificationsAsync: async () => {
+      cancelCount += 1;
+    },
+    scheduleNotificationAsync: async (req) => {
+      scheduled.push(req.content.body);
+      if (holdFirstSchedule) {
+        holdFirstSchedule = false;
+        await scheduleGate.promise;
+      }
+    },
+  };
+
+  const notifMod = loadTranspiled('../src/lib/notifications.ts', {
+    'expo-notifications': expoNotifications,
+  });
+
+  const subsA = [
+    {
+      id: 1,
+      name: 'Sub secreta A',
+      amount_eur: 9.99,
+      status: 'active',
+      next_charge_date: '2030-01-15',
+      remind_days_before: 1,
+    },
+  ];
+  const remsA = [
+    {
+      id: 10,
+      text: 'Recordatorio secreto A',
+      done: false,
+      due_at: '2030-01-10T10:00:00.000Z',
+    },
+  ];
+
+  // Case 1: logout happens while awaiting notification permissions.
+  const epochA1 = notifMod.getNotificationEpoch();
+  holdPerm = true;
+  const run1 = notifMod.scheduleLocalNotifications(subsA, remsA, epochA1);
+  await notifMod.cancelScheduledNotifications();
+  permGate.resolve();
+  const res1 = await run1;
+  assert.equal(res1.cancelled, true);
+  assert.equal(res1.scheduledCount, 0);
+  assert.equal(scheduled.length, 0);
+
+  // Case 2: logout happens mid-loop while scheduling A's first notification.
+  const epochA2 = notifMod.getNotificationEpoch();
+  holdFirstSchedule = true;
+  const cancelsBefore = cancelCount;
+  const run2 = notifMod.scheduleLocalNotifications(subsA, remsA, epochA2);
+  // Wait for scheduleNotificationAsync to enter.
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  await notifMod.cancelScheduledNotifications();
+  scheduleGate.resolve();
+  const res2 = await run2;
+  assert.equal(res2.cancelled, true);
+  assert.equal(res2.scheduledCount, 0);
+  // Reminder A must NOT have been scheduled after logout, and cleanup ran.
+  assert.equal(
+    scheduled.some((body) => body.includes('Recordatorio secreto A')),
+    false
+  );
+  assert.ok(cancelCount > cancelsBefore + 1);
+
+  // Case 3: isSessionValid() returning false prevents scheduling immediately.
+  const scheduledBefore = scheduled.length;
+  const res3 = await notifMod.scheduleLocalNotifications(
+    subsA,
+    remsA,
+    notifMod.getNotificationEpoch(),
+    () => false
+  );
+  assert.equal(res3.cancelled, true);
+  assert.equal(res3.scheduledCount, 0);
+  assert.equal(scheduled.length, scheduledBefore);
 });

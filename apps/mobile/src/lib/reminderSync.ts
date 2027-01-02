@@ -37,3 +37,51 @@ export function shouldApplyRemindersLoad(state: {
     state.pendingReorders === 0
   );
 }
+
+/**
+ * Reverts only the order/position values captured before a failed reorder so
+ * any concurrent additions, deletions, or field edits are preserved. If a
+ * newer server GET snapshot superseded the reorder generation, keep the newer
+ * server state untouched.
+ */
+export function rollbackReorderPositions<
+  T extends { id: number; position?: number | null }
+>(
+  current: T[],
+  previousSnapshot: T[],
+  moveVersion?: number,
+  latestServerLoadVersion?: number
+): T[] {
+  if (
+    moveVersion !== undefined &&
+    latestServerLoadVersion !== undefined &&
+    latestServerLoadVersion > moveVersion
+  ) {
+    return current;
+  }
+  const previousMetaById = new Map(
+    previousSnapshot.map((item, index) => [
+      item.id,
+      {
+        order: index,
+        position:
+          typeof item.position === 'number' && Number.isFinite(item.position)
+            ? item.position
+            : index,
+      },
+    ])
+  );
+  const mapped = current.map((item, index) => {
+    const prev = previousMetaById.get(item.id);
+    if (!prev) {
+      return { item, order: Number.MAX_SAFE_INTEGER, currentIndex: index };
+    }
+    return {
+      item: { ...item, position: prev.position },
+      order: prev.order,
+      currentIndex: index,
+    };
+  });
+  mapped.sort((a, b) => a.order - b.order || a.currentIndex - b.currentIndex);
+  return mapped.map((entry) => entry.item);
+}

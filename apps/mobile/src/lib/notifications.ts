@@ -18,7 +18,14 @@ export async function ensureNotificationPermissions(): Promise<boolean> {
   return requested.granted;
 }
 
+let scheduleEpoch = 0;
+
+export function getNotificationEpoch(): number {
+  return scheduleEpoch;
+}
+
 export async function cancelScheduledNotifications(): Promise<void> {
+  scheduleEpoch += 1;
   try {
     await Notifications.cancelAllScheduledNotificationsAsync();
   } catch {
@@ -40,22 +47,53 @@ function computeTriggerDate(dateStr: string, daysBefore: number): Date | null {
 export interface ScheduleResult {
   permissionGranted: boolean;
   scheduledCount: number;
+  cancelled?: boolean;
+}
+
+async function cleanupCancelledNotifications(): Promise<void> {
+  try {
+    await Notifications.cancelAllScheduledNotificationsAsync();
+  } catch {
+    // Best-effort cleanup when logout/session change interrupts scheduling.
+  }
 }
 
 export async function scheduleLocalNotifications(
   subscriptions: Subscription[],
-  reminders: Reminder[] = []
+  reminders: Reminder[] = [],
+  expectedEpoch?: number,
+  isSessionValid?: () => boolean
 ): Promise<ScheduleResult> {
+  const startEpoch = scheduleEpoch;
+  const isStillValid = (): boolean =>
+    scheduleEpoch === startEpoch &&
+    (expectedEpoch === undefined || scheduleEpoch === expectedEpoch) &&
+    (isSessionValid === undefined || isSessionValid());
+
+  if (!isStillValid()) {
+    return { permissionGranted: false, scheduledCount: 0, cancelled: true };
+  }
+
   const granted = await ensureNotificationPermissions();
+  if (!isStillValid()) {
+    return { permissionGranted: false, scheduledCount: 0, cancelled: true };
+  }
   if (!granted) {
     return { permissionGranted: false, scheduledCount: 0 };
   }
 
   await Notifications.cancelAllScheduledNotificationsAsync();
+  if (!isStillValid()) {
+    return { permissionGranted: true, scheduledCount: 0, cancelled: true };
+  }
 
   let scheduledCount = 0;
 
   for (const sub of subscriptions) {
+    if (!isStillValid()) {
+      await cleanupCancelledNotifications();
+      return { permissionGranted: true, scheduledCount: 0, cancelled: true };
+    }
     if (sub.status !== 'active' && sub.status !== 'trial') continue;
     const triggerDate = computeTriggerDate(sub.next_charge_date, sub.remind_days_before);
     if (!triggerDate) continue;
@@ -79,10 +117,18 @@ export async function scheduleLocalNotifications(
         date: triggerDate,
       },
     });
+    if (!isStillValid()) {
+      await cleanupCancelledNotifications();
+      return { permissionGranted: true, scheduledCount: 0, cancelled: true };
+    }
     scheduledCount += 1;
   }
 
   for (const rem of reminders) {
+    if (!isStillValid()) {
+      await cleanupCancelledNotifications();
+      return { permissionGranted: true, scheduledCount: 0, cancelled: true };
+    }
     if (rem.done || !rem.due_at) continue;
     const dueDate = new Date(rem.due_at);
     if (Number.isNaN(dueDate.getTime()) || dueDate.getTime() <= Date.now()) continue;
@@ -99,6 +145,10 @@ export async function scheduleLocalNotifications(
         date: dueDate,
       },
     });
+    if (!isStillValid()) {
+      await cleanupCancelledNotifications();
+      return { permissionGranted: true, scheduledCount: 0, cancelled: true };
+    }
     scheduledCount += 1;
   }
 

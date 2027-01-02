@@ -29,9 +29,13 @@ import {
 } from '../lib/api';
 import { cache } from '../lib/cache';
 import { copyText } from '../lib/clipboard';
-import { scheduleLocalNotifications } from '../lib/notifications';
+import {
+  getNotificationEpoch,
+  scheduleLocalNotifications,
+} from '../lib/notifications';
 import {
   isSameMobileSession,
+  rollbackReorderPositions,
   shouldApplyRemindersLoad,
   type MobileSessionGuard,
 } from '../lib/reminderSync';
@@ -363,6 +367,7 @@ export function RemindersScreen({
   const mountedRef = useRef(true);
   const userIdRef = useRef(userId);
   const dataVersionRef = useRef(0);
+  const serverLoadVersionRef = useRef(0);
   const loadRequestRef = useRef(0);
   const pendingReordersRef = useRef(0);
   const pendingRefreshRef = useRef(false);
@@ -390,6 +395,7 @@ export function RemindersScreen({
     if (userIdRef.current !== userId) {
       userIdRef.current = userId;
       dataVersionRef.current += 1;
+      serverLoadVersionRef.current = 0;
       loadRequestRef.current += 1;
       pendingReordersRef.current = 0;
       pendingRefreshRef.current = false;
@@ -466,6 +472,11 @@ export function RemindersScreen({
 
   const loadData = useCallback(
     async (isRefresh = false) => {
+      if (pendingReordersRef.current > 0) {
+        pendingRefreshRef.current = true;
+        if (isRefresh) setRefreshing(false);
+        return;
+      }
       const loadSession = captureSessionGuard();
       const loadId = ++loadRequestRef.current;
       const startedVersion = dataVersionRef.current;
@@ -522,7 +533,8 @@ export function RemindersScreen({
             pendingReorders: pendingReordersRef.current,
           })
         ) {
-          dataVersionRef.current += 1;
+          const nextVersion = ++dataVersionRef.current;
+          serverLoadVersionRef.current = nextVersion;
           remindersRef.current = remList;
           setReminders(remList);
           cache.setReminders(remList, loadSession.cacheEpoch).catch(() => {});
@@ -743,7 +755,7 @@ export function RemindersScreen({
     const moveSession = getSessionSnapshot();
     Haptics.selectionAsync().catch(() => {});
     setOrderFeedback(null);
-    dataVersionRef.current += 1;
+    const moveVersion = ++dataVersionRef.current;
     remindersRef.current = plan.reminders;
     setReminders(plan.reminders);
     cache.setReminders(plan.reminders, moveGuard.cacheEpoch).catch(() => {});
@@ -759,6 +771,7 @@ export function RemindersScreen({
           try {
             await api.reorderReminders(plan.ids, moveSession);
             if (!isSessionCurrent(moveGuard)) return;
+            dataVersionRef.current += 1;
             if (requestId !== reorderRequestRef.current) {
               reorderBackupRef.current = plan.reminders;
             } else {
@@ -770,16 +783,22 @@ export function RemindersScreen({
             if (!isSessionCurrent(moveGuard) || requestId !== reorderRequestRef.current) {
               return;
             }
-            const restore = reorderBackupRef.current ?? current;
+            const previousSnapshot = reorderBackupRef.current ?? current;
             reorderBackupRef.current = null;
             dataVersionRef.current += 1;
-            remindersRef.current = restore;
-            setReminders(restore);
+            const restored = rollbackReorderPositions(
+              remindersRef.current,
+              previousSnapshot,
+              moveVersion,
+              serverLoadVersionRef.current
+            );
+            remindersRef.current = restored;
+            setReminders(restored);
             setOrderFeedback('No se pudo guardar el orden. Se restauró el anterior.');
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
               () => {}
             );
-            cache.setReminders(restore, moveGuard.cacheEpoch).catch(() => {});
+            cache.setReminders(restored, moveGuard.cacheEpoch).catch(() => {});
           }
         } finally {
           if (isSessionCurrent(moveGuard)) {
@@ -796,12 +815,21 @@ export function RemindersScreen({
 
   async function handleSyncNotifications() {
     if (syncingNotifs) return;
+    const session = captureSessionGuard();
+    const notifEpoch = getNotificationEpoch();
     setSyncingNotifs(true);
     setSyncMessage(null);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     try {
       const subs = await api.getSubscriptions();
-      const res = await scheduleLocalNotifications(subs, reminders);
+      if (!isSessionCurrent(session)) return;
+      const res = await scheduleLocalNotifications(
+        subs,
+        remindersRef.current,
+        notifEpoch,
+        () => isSessionCurrent(session)
+      );
+      if (!isSessionCurrent(session) || res.cancelled) return;
       if (!res.permissionGranted) {
         setSyncMessage('Permiso de notificaciones denegado en iOS.');
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(
@@ -815,9 +843,13 @@ export function RemindersScreen({
         );
       }
     } catch {
-      setSyncMessage('No se pudieron sincronizar los avisos.');
+      if (isSessionCurrent(session)) {
+        setSyncMessage('No se pudieron sincronizar los avisos.');
+      }
     } finally {
-      setSyncingNotifs(false);
+      if (isSessionCurrent(session)) {
+        setSyncingNotifs(false);
+      }
     }
   }
 

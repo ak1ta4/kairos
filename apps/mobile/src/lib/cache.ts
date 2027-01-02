@@ -62,8 +62,12 @@ export const cache = {
 
   getCalendar: async (month: string) =>
     readMemory<SubscriptionCalendarResponse>(`calendar:${month}`),
-  setCalendar: async (month: string, data: SubscriptionCalendarResponse) => {
-    writeMemory(`calendar:${month}`, data);
+  setCalendar: async (
+    month: string,
+    data: SubscriptionCalendarResponse,
+    expectedEpoch?: number
+  ) => {
+    writeMemory(`calendar:${month}`, data, expectedEpoch);
   },
 
   getReminders: async () => readMemory<Reminder[]>('reminders'),
@@ -95,8 +99,12 @@ export const cache = {
 
   getExpenses: async (month: string) =>
     readMemory<ExpenseListResponse>(`expenses:${month}`),
-  setExpenses: async (month: string, data: ExpenseListResponse) => {
-    writeMemory(`expenses:${month}`, data);
+  setExpenses: async (
+    month: string,
+    data: ExpenseListResponse,
+    expectedEpoch?: number
+  ) => {
+    writeMemory(`expenses:${month}`, data, expectedEpoch);
   },
 
   getSummary: async (month: string) =>
