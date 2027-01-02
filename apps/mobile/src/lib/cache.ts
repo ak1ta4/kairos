@@ -19,6 +19,7 @@ const LEGACY_PERSISTED_CACHE_PREFIX = 'kairos_cache_v1:';
 const LEGACY_PERSISTED_DEVICES_KEY = 'kairos:devices:v1';
 
 const memoryCache = new Map<string, unknown>();
+let sessionEpoch = 0;
 
 async function purgeLegacyPersistedCache(): Promise<void> {
   try {
@@ -43,14 +44,20 @@ function readMemory<T>(key: string): T | null {
   return value === undefined ? null : (value as T);
 }
 
-function writeMemory<T>(key: string, data: T): void {
+function writeMemory<T>(key: string, data: T, expectedEpoch?: number): boolean {
+  if (expectedEpoch !== undefined && expectedEpoch !== sessionEpoch) {
+    return false;
+  }
   memoryCache.set(key, data);
+  return true;
 }
 
 export const cache = {
+  getEpoch: () => sessionEpoch,
+
   getSubscriptions: async () => readMemory<Subscription[]>('subscriptions'),
-  setSubscriptions: async (data: Subscription[]) => {
-    writeMemory('subscriptions', data);
+  setSubscriptions: async (data: Subscription[], expectedEpoch?: number) => {
+    writeMemory('subscriptions', data, expectedEpoch);
   },
 
   getCalendar: async (month: string) =>
@@ -60,8 +67,8 @@ export const cache = {
   },
 
   getReminders: async () => readMemory<Reminder[]>('reminders'),
-  setReminders: async (data: Reminder[]) => {
-    writeMemory('reminders', data);
+  setReminders: async (data: Reminder[], expectedEpoch?: number) => {
+    writeMemory('reminders', data, expectedEpoch);
   },
 
   getFeed: async () => readMemory<FeedResponse>('feed'),
@@ -94,8 +101,12 @@ export const cache = {
 
   getSummary: async (month: string) =>
     readMemory<SubscriptionSummaryResponse>(`summary:${month}`),
-  setSummary: async (month: string, data: SubscriptionSummaryResponse) => {
-    writeMemory(`summary:${month}`, data);
+  setSummary: async (
+    month: string,
+    data: SubscriptionSummaryResponse,
+    expectedEpoch?: number
+  ) => {
+    writeMemory(`summary:${month}`, data, expectedEpoch);
   },
 
   getAiStatus: async () => readMemory<AiStatusResponse>('ai_status'),
@@ -109,6 +120,7 @@ export const cache = {
   },
 
   async clearAll(): Promise<void> {
+    sessionEpoch += 1;
     memoryCache.clear();
     await purgeLegacyPersistedCache();
   },
