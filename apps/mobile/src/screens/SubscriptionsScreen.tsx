@@ -18,8 +18,12 @@ import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import Svg, { Circle, Defs, G, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
-import { api } from '../lib/api';
+import { api, getSessionEpoch } from '../lib/api';
 import { cache } from '../lib/cache';
+import {
+  isSameMobileSession,
+  type MobileSessionGuard,
+} from '../lib/reminderSync';
 import { useTheme } from '../theme';
 import {
   GlassButton,
@@ -37,6 +41,7 @@ import type {
 } from '../types';
 
 interface SubscriptionsScreenProps {
+  userId?: number;
   quickAddSignal?: number;
   topInset?: number;
   bottomInset?: number;
@@ -353,10 +358,48 @@ function SpiralBindingHeader({ isDark }: { isDark: boolean }) {
 }
 
 export function SubscriptionsScreen({
+  userId = 0,
   quickAddSignal = 0,
   topInset = 0,
   bottomInset = 96,
 }: SubscriptionsScreenProps) {
+  const mountedRef = useRef(true);
+  const userIdRef = useRef(userId);
+  const loadRequestRef = useRef(0);
+
+  const captureSessionGuard = useCallback(
+    (): MobileSessionGuard => ({
+      userId: userIdRef.current,
+      apiEpoch: getSessionEpoch(),
+      cacheEpoch: cache.getEpoch(),
+    }),
+    []
+  );
+
+  const isSessionCurrent = useCallback(
+    (guard: MobileSessionGuard): boolean =>
+      isSameMobileSession(guard, captureSessionGuard(), mountedRef.current),
+    [captureSessionGuard]
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (userIdRef.current !== userId) {
+      userIdRef.current = userId;
+      loadRequestRef.current += 1;
+      setCalendar(null);
+      setSubscriptions([]);
+      setExpenses([]);
+      setExpensesTotal(0);
+      setError(null);
+    }
+  }, [userId]);
   const { theme } = useTheme();
   const today = useMemo(() => new Date(), []);
   const currentMonthStr = useMemo(() => formatMonth(today), [today]);
@@ -482,57 +525,74 @@ export function SubscriptionsScreen({
     }
   }, [quickAddSignal, openQuickAddModal]);
 
-  const loadData = useCallback(async (targetMonth: string, isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
-    else setLoading(true);
-    setError(null);
-    let hasCached = false;
-    if (!isRefresh) {
-      const [cachedCal, cachedSubs, cachedExps] = await Promise.all([
-        cache.getCalendar(targetMonth),
-        cache.getSubscriptions(),
-        cache.getExpenses(targetMonth),
-      ]);
-      if (cachedCal) {
-        setCalendar(cachedCal);
-        hasCached = true;
+  const loadData = useCallback(
+    async (targetMonth: string, isRefresh = false) => {
+      const loadSession = captureSessionGuard();
+      const loadId = ++loadRequestRef.current;
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+      setError(null);
+      let hasCached = false;
+      if (!isRefresh) {
+        const [cachedCal, cachedSubs, cachedExps] = await Promise.all([
+          cache.getCalendar(targetMonth),
+          cache.getSubscriptions(),
+          cache.getExpenses(targetMonth),
+        ]);
+        if (!isSessionCurrent(loadSession) || loadId !== loadRequestRef.current) {
+          return;
+        }
+        if (cachedCal) {
+          setCalendar(cachedCal);
+          hasCached = true;
+        }
+        if (cachedSubs) {
+          setSubscriptions(cachedSubs);
+          hasCached = true;
+        }
+        if (cachedExps) {
+          setExpenses(cachedExps.expenses);
+          setExpensesTotal(cachedExps.total_eur);
+        }
+        if (hasCached) setLoading(false);
       }
-      if (cachedSubs) {
-        setSubscriptions(cachedSubs);
-        hasCached = true;
+      try {
+        const [cal, subs, expRes] = await Promise.all([
+          api.getCalendar(targetMonth),
+          api.getSubscriptions(),
+          api.listExpenses(targetMonth).catch(() => null),
+        ]);
+        if (!isSessionCurrent(loadSession) || loadId !== loadRequestRef.current) {
+          return;
+        }
+        setCalendar(cal);
+        setSubscriptions(subs);
+        if (expRes) {
+          setExpenses(expRes.expenses);
+          setExpensesTotal(expRes.total_eur);
+          cache.setExpenses(targetMonth, expRes, loadSession.cacheEpoch).catch(() => {});
+        }
+        setOffline(false);
+        cache.setCalendar(targetMonth, cal, loadSession.cacheEpoch).catch(() => {});
+        cache.setSubscriptions(subs, loadSession.cacheEpoch).catch(() => {});
+      } catch (err) {
+        if (isSessionCurrent(loadSession) && loadId === loadRequestRef.current) {
+          setOffline(true);
+          if (!hasCached) {
+            setError(
+              err instanceof Error ? err.message : 'Error al cargar suscripciones'
+            );
+          }
+        }
+      } finally {
+        if (isSessionCurrent(loadSession) && loadId === loadRequestRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-      if (cachedExps) {
-        setExpenses(cachedExps.expenses);
-        setExpensesTotal(cachedExps.total_eur);
-      }
-      if (hasCached) setLoading(false);
-    }
-    try {
-      const [cal, subs, expRes] = await Promise.all([
-        api.getCalendar(targetMonth),
-        api.getSubscriptions(),
-        api.listExpenses(targetMonth).catch(() => null),
-      ]);
-      setCalendar(cal);
-      setSubscriptions(subs);
-      if (expRes) {
-        setExpenses(expRes.expenses);
-        setExpensesTotal(expRes.total_eur);
-        cache.setExpenses(targetMonth, expRes).catch(() => {});
-      }
-      setOffline(false);
-      cache.setCalendar(targetMonth, cal).catch(() => {});
-      cache.setSubscriptions(subs).catch(() => {});
-    } catch (err) {
-      setOffline(true);
-      if (!hasCached) {
-        setError(err instanceof Error ? err.message : 'Error al cargar suscripciones');
-      }
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+    },
+    [captureSessionGuard, isSessionCurrent]
+  );
 
   useEffect(() => {
     loadData(month);

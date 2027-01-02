@@ -65,6 +65,25 @@ let tokenInvalidated = false;
 let cachedServerUrl: string | null = null;
 let cachedDeviceId: string | null = null;
 let legacyTokenPurge: Promise<void> | null = null;
+let sessionEpoch = 0;
+
+export interface SessionSnapshot {
+  epoch: number;
+  serverUrl: string | null;
+  token: string | null;
+}
+
+export function getSessionEpoch(): number {
+  return sessionEpoch;
+}
+
+export function getSessionSnapshot(): SessionSnapshot {
+  return {
+    epoch: sessionEpoch,
+    serverUrl: cachedServerUrl,
+    token: cachedToken,
+  };
+}
 
 export class ApiError extends Error {
   status: number;
@@ -274,6 +293,7 @@ export async function getStoredToken(): Promise<string | null> {
     const session = parseStoredSession(raw);
     if (!session || session.serverUrl !== currentServerUrl) {
       // Never reuse a token that is not bound to the exact current server.
+      sessionEpoch += 1;
       tokenInvalidated = true;
       cachedToken = null;
       await SecureStore.deleteItemAsync(SESSION_KEY).catch(() => {});
@@ -289,13 +309,20 @@ export async function getStoredToken(): Promise<string | null> {
 }
 
 export async function setStoredToken(token: string | null): Promise<void> {
+  if (token === null || token !== cachedToken) {
+    sessionEpoch += 1;
+  }
+  const writeEpoch = sessionEpoch;
   cachedToken = token;
   tokenInvalidated = token === null;
   await purgeLegacyPersistedToken();
+  if (writeEpoch !== sessionEpoch) return;
   if (token) {
     const serverUrl = cachedServerUrl ?? (await getStoredServerUrl());
+    if (writeEpoch !== sessionEpoch) return;
     const parsedServer = parseServerUrl(serverUrl);
     if (!parsedServer) {
+      sessionEpoch += 1;
       cachedToken = null;
       tokenInvalidated = true;
       throw new ApiError('No se puede guardar la sesión sin un servidor válido.', 400);
@@ -334,6 +361,9 @@ async function clearWidgetSnapshotBestEffort(): Promise<void> {
 }
 
 export async function clearSessionData(): Promise<void> {
+  sessionEpoch += 1;
+  cachedToken = null;
+  tokenInvalidated = true;
   await Promise.all([
     setStoredToken(null),
     cache.clearAll(),
@@ -346,8 +376,14 @@ async function request<T>(
   path: string,
   options: RequestInit = {},
   overrideServerUrl?: string,
-  includeAuth = true
+  includeAuth = true,
+  expectedSession?: SessionSnapshot
 ): Promise<T> {
+  const startEpoch = sessionEpoch;
+  if (includeAuth && expectedSession && sessionEpoch !== expectedSession.epoch) {
+    throw new ApiError('La sesión ha cambiado; petición cancelada.', 409);
+  }
+
   const storedServerUrl = await getStoredServerUrl();
   const base = parseServerUrl(overrideServerUrl ?? storedServerUrl);
   if (!base) {
@@ -356,6 +392,12 @@ async function request<T>(
   assertHttpsInProduction(base);
 
   if (includeAuth) {
+    if (
+      sessionEpoch !== startEpoch ||
+      (expectedSession && sessionEpoch !== expectedSession.epoch)
+    ) {
+      throw new ApiError('La sesión ha cambiado; petición cancelada.', 409);
+    }
     const stored = parseServerUrl(storedServerUrl);
     if (!stored || stored.origin !== base.origin) {
       throw new ApiError(
@@ -363,15 +405,34 @@ async function request<T>(
         400
       );
     }
+    if (expectedSession?.serverUrl && base.url !== expectedSession.serverUrl) {
+      throw new ApiError('El servidor de la sesión ha cambiado.', 409);
+    }
   }
 
   await purgeLegacyPersistedToken();
   const token = includeAuth ? await getStoredToken() : null;
+  if (includeAuth) {
+    if (
+      sessionEpoch !== startEpoch ||
+      (expectedSession && sessionEpoch !== expectedSession.epoch)
+    ) {
+      throw new ApiError('La sesión ha cambiado; petición cancelada.', 409);
+    }
+    if (
+      expectedSession &&
+      expectedSession.token !== null &&
+      token !== expectedSession.token
+    ) {
+      throw new ApiError('Las credenciales de la sesión han cambiado.', 409);
+    }
+  }
+  const authToken = includeAuth ? (expectedSession?.token ?? token) : null;
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
     ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
     ...((options.headers as Record<string, string>) || {}),
   };
 
@@ -603,13 +664,19 @@ export const api = {
     return Array.isArray(data) ? data : data.reminders ?? data.items ?? [];
   },
 
-  async reorderReminders(ids: number[]): Promise<Reminder[]> {
+  async reorderReminders(
+    ids: number[],
+    expectedSession?: SessionSnapshot
+  ): Promise<Reminder[]> {
     const data = await request<{ reminders?: Reminder[] } | Reminder[]>(
       '/api/reminders/reorder',
       {
         method: 'PUT',
         body: JSON.stringify({ ids }),
-      }
+      },
+      undefined,
+      true,
+      expectedSession
     );
     return Array.isArray(data) ? data : data.reminders ?? [];
   },

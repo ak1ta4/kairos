@@ -18,7 +18,28 @@ export async function ensureNotificationPermissions(): Promise<boolean> {
   return requested.granted;
 }
 
+let sessionEpoch = 0;
+let syncSeq = 0;
+let lastCommittedSeq = 0;
+let scheduleChain: Promise<void> = Promise.resolve();
+
+export function getNotificationEpoch(): number {
+  return sessionEpoch;
+}
+
+/**
+ * Reserves a monotonically increasing sequence number before a sync's GET
+ * requests start. Unlike cancelScheduledNotifications(), this does NOT abort
+ * an already-running schedule phase — if the newer GET fails, the previous
+ * healthy notifications remain intact.
+ */
+export function beginNotificationSync(): number {
+  syncSeq += 1;
+  return syncSeq;
+}
+
 export async function cancelScheduledNotifications(): Promise<void> {
+  sessionEpoch += 1;
   try {
     await Notifications.cancelAllScheduledNotificationsAsync();
   } catch {
@@ -40,67 +61,154 @@ function computeTriggerDate(dateStr: string, daysBefore: number): Date | null {
 export interface ScheduleResult {
   permissionGranted: boolean;
   scheduledCount: number;
+  cancelled?: boolean;
+}
+
+async function cancelOwnNotifications(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await Promise.all(
+    ids.map((id) =>
+      Notifications.cancelScheduledNotificationAsync(id).catch(() => {
+        // Best-effort cleanup of notifications created by this aborted run only.
+      })
+    )
+  );
 }
 
 export async function scheduleLocalNotifications(
   subscriptions: Subscription[],
-  reminders: Reminder[] = []
+  reminders: Reminder[] = [],
+  expectedSeq?: number,
+  isSessionValid?: () => boolean,
+  expectedSessionEpoch?: number
 ): Promise<ScheduleResult> {
-  const granted = await ensureNotificationPermissions();
-  if (!granted) {
-    return { permissionGranted: false, scheduledCount: 0 };
+  const capturedSessionEpoch = expectedSessionEpoch ?? sessionEpoch;
+  const reqSeq = expectedSeq ?? ++syncSeq;
+
+  const isSessionStillValid = (): boolean =>
+    sessionEpoch === capturedSessionEpoch &&
+    (isSessionValid === undefined || isSessionValid());
+
+  if (!isSessionStillValid() || reqSeq < lastCommittedSeq) {
+    return { permissionGranted: false, scheduledCount: 0, cancelled: true };
   }
 
-  await Notifications.cancelAllScheduledNotificationsAsync();
+  let resolveResult!: (value: ScheduleResult) => void;
+  let rejectResult!: (reason?: unknown) => void;
+  const resultPromise = new Promise<ScheduleResult>((resolve, reject) => {
+    resolveResult = resolve;
+    rejectResult = reject;
+  });
 
-  let scheduledCount = 0;
+  const run = async (): Promise<void> => {
+    if (!isSessionStillValid() || reqSeq < lastCommittedSeq) {
+      resolveResult({ permissionGranted: false, scheduledCount: 0, cancelled: true });
+      return;
+    }
 
-  for (const sub of subscriptions) {
-    if (sub.status !== 'active' && sub.status !== 'trial') continue;
-    const triggerDate = computeTriggerDate(sub.next_charge_date, sub.remind_days_before);
-    if (!triggerDate) continue;
+    const granted = await ensureNotificationPermissions();
+    if (!isSessionStillValid() || reqSeq < lastCommittedSeq) {
+      resolveResult({ permissionGranted: false, scheduledCount: 0, cancelled: true });
+      return;
+    }
+    if (!granted) {
+      resolveResult({ permissionGranted: false, scheduledCount: 0 });
+      return;
+    }
 
-    const daysLabel =
-      sub.remind_days_before === 0
-        ? 'hoy'
-        : sub.remind_days_before === 1
-          ? 'mañana'
-          : `en ${sub.remind_days_before} días`;
+    // Mark this ready snapshot as the latest committed order so older GETs
+    // resolving later are skipped without aborting this run when a newer GET
+    // has merely started.
+    lastCommittedSeq = reqSeq;
 
-    await Notifications.scheduleNotificationAsync({
-      content: {
-        title: `Cobro próximo: ${sub.name}`,
-        body: `${sub.amount_eur.toFixed(2)} € (${daysLabel} · ${sub.next_charge_date})`,
-        sound: true,
-        data: { kind: 'subscription', id: sub.id },
-      },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DATE,
-        date: triggerDate,
-      },
-    });
-    scheduledCount += 1;
-  }
+    await Notifications.cancelAllScheduledNotificationsAsync();
+    if (!isSessionStillValid()) {
+      resolveResult({ permissionGranted: true, scheduledCount: 0, cancelled: true });
+      return;
+    }
 
-  for (const rem of reminders) {
-    if (rem.done || !rem.due_at) continue;
-    const dueDate = new Date(rem.due_at);
-    if (Number.isNaN(dueDate.getTime()) || dueDate.getTime() <= Date.now()) continue;
+    let scheduledCount = 0;
+    const ownNotificationIds: string[] = [];
 
-    await Notifications.scheduleNotificationAsync({
-      content: {
-        title: 'Recordatorio Avalon',
-        body: rem.text,
-        sound: true,
-        data: { kind: 'reminder', id: rem.id },
-      },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DATE,
-        date: dueDate,
-      },
-    });
-    scheduledCount += 1;
-  }
+    for (const sub of subscriptions) {
+      if (!isSessionStillValid()) {
+        await cancelOwnNotifications(ownNotificationIds);
+        resolveResult({ permissionGranted: true, scheduledCount: 0, cancelled: true });
+        return;
+      }
+      if (sub.status !== 'active' && sub.status !== 'trial') continue;
+      const triggerDate = computeTriggerDate(sub.next_charge_date, sub.remind_days_before);
+      if (!triggerDate) continue;
 
-  return { permissionGranted: true, scheduledCount };
+      const daysLabel =
+        sub.remind_days_before === 0
+          ? 'hoy'
+          : sub.remind_days_before === 1
+            ? 'mañana'
+            : `en ${sub.remind_days_before} días`;
+
+      const id = await Notifications.scheduleNotificationAsync({
+        content: {
+          title: `Cobro próximo: ${sub.name}`,
+          body: `${sub.amount_eur.toFixed(2)} € (${daysLabel} · ${sub.next_charge_date})`,
+          sound: true,
+          data: { kind: 'subscription', id: sub.id },
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: triggerDate,
+        },
+      });
+      if (typeof id === 'string' && id.length > 0) {
+        ownNotificationIds.push(id);
+      }
+      if (!isSessionStillValid()) {
+        await cancelOwnNotifications(ownNotificationIds);
+        resolveResult({ permissionGranted: true, scheduledCount: 0, cancelled: true });
+        return;
+      }
+      scheduledCount += 1;
+    }
+
+    for (const rem of reminders) {
+      if (!isSessionStillValid()) {
+        await cancelOwnNotifications(ownNotificationIds);
+        resolveResult({ permissionGranted: true, scheduledCount: 0, cancelled: true });
+        return;
+      }
+      if (rem.done || !rem.due_at) continue;
+      const dueDate = new Date(rem.due_at);
+      if (Number.isNaN(dueDate.getTime()) || dueDate.getTime() <= Date.now()) continue;
+
+      const id = await Notifications.scheduleNotificationAsync({
+        content: {
+          title: 'Recordatorio Avalon',
+          body: rem.text,
+          sound: true,
+          data: { kind: 'reminder', id: rem.id },
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: dueDate,
+        },
+      });
+      if (typeof id === 'string' && id.length > 0) {
+        ownNotificationIds.push(id);
+      }
+      if (!isSessionStillValid()) {
+        await cancelOwnNotifications(ownNotificationIds);
+        resolveResult({ permissionGranted: true, scheduledCount: 0, cancelled: true });
+        return;
+      }
+      scheduledCount += 1;
+    }
+
+    resolveResult({ permissionGranted: true, scheduledCount });
+  };
+
+  scheduleChain = scheduleChain.then(run).catch((err) => {
+    rejectResult(err);
+  });
+
+  return resultPromise;
 }

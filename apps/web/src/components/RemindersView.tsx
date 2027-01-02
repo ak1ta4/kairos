@@ -17,6 +17,11 @@ import {
 import type { Reminder, Subscription } from '@kairos/shared';
 import { api, ApiError } from '../lib/api';
 import { formatDayMonthShort, formatEur, getTodayYmd } from '../lib/format';
+import {
+  applyReorderSuccess,
+  rollbackReorderPositions,
+  shouldApplyRemindersLoad,
+} from '../lib/reminderSync';
 import { BrandIcon } from './BrandIcon';
 
 type ReminderSortMode = 'manual' | 'priority';
@@ -155,6 +160,39 @@ export function RemindersView({ userId, refreshTick = 0 }: RemindersViewProps) {
   const [drag, setDrag] = useState<{ id: number; over: number; down: boolean } | null>(
     null
   );
+  const mountedRef = useRef(true);
+  const userIdRef = useRef(userId);
+  const sessionGenRef = useRef(0);
+  const dataVersionRef = useRef(0);
+  const serverVersionRef = useRef(0);
+  const loadRequestRef = useRef(0);
+  const reorderInFlightRef = useRef(0);
+  const pendingRefreshRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      sessionGenRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (userIdRef.current !== userId) {
+      userIdRef.current = userId;
+      sessionGenRef.current += 1;
+      dataVersionRef.current += 1;
+      serverVersionRef.current = 0;
+      reorderInFlightRef.current = 0;
+      pendingRefreshRef.current = false;
+      setReminders([]);
+      setUpcomingSubs([]);
+      setFeedText('');
+      setError(null);
+      setReorderBusy(false);
+      setEditingId(null);
+    }
+  }, [userId]);
 
   // Inline edit state
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -170,6 +208,13 @@ export function RemindersView({ userId, refreshTick = 0 }: RemindersViewProps) {
   const [submitting, setSubmitting] = useState(false);
 
   const loadAll = useCallback(async () => {
+    if (reorderInFlightRef.current > 0) {
+      pendingRefreshRef.current = true;
+      return;
+    }
+    const loadSessionGen = sessionGenRef.current;
+    const loadId = ++loadRequestRef.current;
+    const startedVersion = dataVersionRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -178,15 +223,50 @@ export function RemindersView({ userId, refreshTick = 0 }: RemindersViewProps) {
         api.getSummary().catch(() => null),
         api.getFeed().catch(() => null),
       ]);
-      setFeedText(feed?.text ?? '');
-      setReminders(remList);
-      if (summaryRes && Array.isArray(summaryRes.upcoming_7d)) {
-        setUpcomingSubs(summaryRes.upcoming_7d);
+      const sessionActive =
+        mountedRef.current && sessionGenRef.current === loadSessionGen;
+      if (!sessionActive) return;
+      if (loadId === loadRequestRef.current) {
+        setFeedText(feed?.text ?? '');
+        if (summaryRes && Array.isArray(summaryRes.upcoming_7d)) {
+          setUpcomingSubs(summaryRes.upcoming_7d);
+        }
+      }
+      if (
+        shouldApplyRemindersLoad({
+          sessionActive,
+          loadId,
+          latestLoadId: loadRequestRef.current,
+          startedVersion,
+          currentVersion: dataVersionRef.current,
+          reorderInFlight: reorderInFlightRef.current,
+        })
+      ) {
+        const nextVersion = ++dataVersionRef.current;
+        serverVersionRef.current = nextVersion;
+        setReminders(remList);
+      } else if (
+        loadId === loadRequestRef.current &&
+        reorderInFlightRef.current > 0
+      ) {
+        pendingRefreshRef.current = true;
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Error al cargar recordatorios.');
+      if (
+        mountedRef.current &&
+        sessionGenRef.current === loadSessionGen &&
+        loadId === loadRequestRef.current
+      ) {
+        setError(err instanceof ApiError ? err.message : 'Error al cargar recordatorios.');
+      }
     } finally {
-      setLoading(false);
+      if (
+        mountedRef.current &&
+        sessionGenRef.current === loadSessionGen &&
+        loadId === loadRequestRef.current
+      ) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -226,7 +306,14 @@ export function RemindersView({ userId, refreshTick = 0 }: RemindersViewProps) {
   }
 
   async function handleMoveReminder(r: Reminder, direction: number) {
-    if (sortMode !== 'manual' || reorderBusy || editingId !== null || !direction) return;
+    if (
+      sortMode !== 'manual' ||
+      reorderBusy ||
+      reorderInFlightRef.current > 0 ||
+      editingId !== null ||
+      !direction
+    )
+      return;
     const groupIds = (r.done ? doneIds : pendingIds).slice();
     const currentIndex = groupIds.indexOf(r.id);
     const nextIndex = currentIndex + direction;
@@ -238,7 +325,9 @@ export function RemindersView({ userId, refreshTick = 0 }: RemindersViewProps) {
     const nextDoneIds = r.done ? groupIds : doneIds;
     const orderedIds = [...nextPendingIds, ...nextDoneIds];
 
+    const moveSessionGen = sessionGenRef.current;
     const previous = reminders;
+    const moveVersion = ++dataVersionRef.current;
     const positionById = new Map(orderedIds.map((id, index) => [id, index]));
     setReminders((prev) =>
       prev.map((item) =>
@@ -247,20 +336,40 @@ export function RemindersView({ userId, refreshTick = 0 }: RemindersViewProps) {
           : item
       )
     );
+    reorderInFlightRef.current += 1;
     setReorderBusy(true);
     setError(null);
     try {
       const saved = await api.reorderReminders(orderedIds);
+      if (!mountedRef.current || sessionGenRef.current !== moveSessionGen) return;
+      const versionBeforeApply = dataVersionRef.current;
       if (saved.length > 0) {
-        setReminders(saved);
+        const nextVersion = ++dataVersionRef.current;
+        serverVersionRef.current = nextVersion;
+        setReminders((prev) =>
+          applyReorderSuccess(prev, saved, moveVersion, versionBeforeApply)
+        );
+      } else {
+        dataVersionRef.current += 1;
       }
     } catch (err) {
-      setReminders(previous);
+      if (!mountedRef.current || sessionGenRef.current !== moveSessionGen) return;
+      dataVersionRef.current += 1;
+      setReminders((prev) =>
+        rollbackReorderPositions(prev, previous, moveVersion, serverVersionRef.current)
+      );
       setError(
         err instanceof ApiError ? err.message : 'No se pudo guardar el orden manual.'
       );
     } finally {
-      setReorderBusy(false);
+      if (mountedRef.current && sessionGenRef.current === moveSessionGen) {
+        reorderInFlightRef.current = Math.max(0, reorderInFlightRef.current - 1);
+        setReorderBusy(false);
+        if (reorderInFlightRef.current === 0 && pendingRefreshRef.current) {
+          pendingRefreshRef.current = false;
+          void loadAll();
+        }
+      }
     }
   }
 
@@ -281,6 +390,7 @@ export function RemindersView({ userId, refreshTick = 0 }: RemindersViewProps) {
     e.preventDefault();
     const trimmed = editText.trim();
     if (!trimmed || editSaving) return;
+    const editSessionGen = sessionGenRef.current;
     setEditSaving(true);
     setError(null);
     try {
@@ -293,18 +403,28 @@ export function RemindersView({ userId, refreshTick = 0 }: RemindersViewProps) {
         payload.due_at = nextDueDate || null;
       }
       const updated = await api.updateReminder(id, payload);
+      if (!mountedRef.current || sessionGenRef.current !== editSessionGen) return;
+      dataVersionRef.current += 1;
       setReminders((prev) => prev.map((item) => (item.id === id ? updated : item)));
       cancelEdit();
       api
         .getFeed()
-        .then((feed) => setFeedText(feed.text))
+        .then((feed) => {
+          if (mountedRef.current && sessionGenRef.current === editSessionGen) {
+            setFeedText(feed.text);
+          }
+        })
         .catch(() => {});
     } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : 'No se pudo actualizar el recordatorio.'
-      );
+      if (mountedRef.current && sessionGenRef.current === editSessionGen) {
+        setError(
+          err instanceof ApiError ? err.message : 'No se pudo actualizar el recordatorio.'
+        );
+      }
     } finally {
-      setEditSaving(false);
+      if (mountedRef.current && sessionGenRef.current === editSessionGen) {
+        setEditSaving(false);
+      }
     }
   }
 

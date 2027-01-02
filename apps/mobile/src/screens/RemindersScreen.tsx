@@ -21,10 +21,25 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
 import { Ionicons } from '@expo/vector-icons';
-import { api, getStoredServerUrl } from '../lib/api';
+import {
+  api,
+  getSessionEpoch,
+  getSessionSnapshot,
+  getStoredServerUrl,
+} from '../lib/api';
 import { cache } from '../lib/cache';
 import { copyText } from '../lib/clipboard';
-import { scheduleLocalNotifications } from '../lib/notifications';
+import {
+  beginNotificationSync,
+  getNotificationEpoch,
+  scheduleLocalNotifications,
+} from '../lib/notifications';
+import {
+  isSameMobileSession,
+  rollbackReorderPositions,
+  shouldApplyRemindersLoad,
+  type MobileSessionGuard,
+} from '../lib/reminderSync';
 import {
   dueDateToLocalYMD,
   filterReminders,
@@ -351,10 +366,55 @@ export function RemindersScreen({
   const lastQuickAddRef = useRef(quickAddSignal);
   const remindersRef = useRef<Reminder[]>([]);
   const mountedRef = useRef(true);
+  const userIdRef = useRef(userId);
+  const dataVersionRef = useRef(0);
+  const serverLoadVersionRef = useRef(0);
+  const loadRequestRef = useRef(0);
+  const pendingReordersRef = useRef(0);
+  const pendingRefreshRef = useRef(false);
   const sortModeTouchedRef = useRef(false);
   const reorderRequestRef = useRef(0);
   const reorderChainRef = useRef<Promise<void>>(Promise.resolve());
   const reorderBackupRef = useRef<Reminder[] | null>(null);
+
+  const captureSessionGuard = useCallback(
+    (): MobileSessionGuard => ({
+      userId: userIdRef.current,
+      apiEpoch: getSessionEpoch(),
+      cacheEpoch: cache.getEpoch(),
+    }),
+    []
+  );
+
+  const isSessionValid = useCallback(
+    (guard: MobileSessionGuard): boolean =>
+      isSameMobileSession(guard, captureSessionGuard(), true),
+    [captureSessionGuard]
+  );
+
+  const isSessionCurrent = useCallback(
+    (guard: MobileSessionGuard): boolean =>
+      mountedRef.current && isSessionValid(guard),
+    [isSessionValid]
+  );
+
+  useEffect(() => {
+    if (userIdRef.current !== userId) {
+      userIdRef.current = userId;
+      dataVersionRef.current += 1;
+      serverLoadVersionRef.current = 0;
+      loadRequestRef.current += 1;
+      pendingReordersRef.current = 0;
+      pendingRefreshRef.current = false;
+      reorderRequestRef.current += 1;
+      reorderBackupRef.current = null;
+      remindersRef.current = [];
+      setReminders([]);
+      setUpcomingSubs([]);
+      setOrderFeedback(null);
+      setEditingId(null);
+    }
+  }, [userId]);
 
   useEffect(() => {
     remindersRef.current = reminders;
@@ -419,6 +479,14 @@ export function RemindersScreen({
 
   const loadData = useCallback(
     async (isRefresh = false) => {
+      if (pendingReordersRef.current > 0) {
+        pendingRefreshRef.current = true;
+        if (isRefresh) setRefreshing(false);
+        return;
+      }
+      const loadSession = captureSessionGuard();
+      const loadId = ++loadRequestRef.current;
+      const startedVersion = dataVersionRef.current;
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
 
@@ -428,14 +496,29 @@ export function RemindersScreen({
           cache.getSummary(currentMonth),
           cache.getSubscriptions(),
         ]);
-        if (cachedRem) {
+        const sessionActive = isSessionCurrent(loadSession);
+        if (!sessionActive) return;
+        if (
+          cachedRem &&
+          shouldApplyRemindersLoad({
+            sessionActive,
+            loadId,
+            latestLoadId: loadRequestRef.current,
+            startedVersion,
+            currentVersion: dataVersionRef.current,
+            pendingReorders: pendingReordersRef.current,
+          })
+        ) {
+          remindersRef.current = cachedRem;
           setReminders(cachedRem);
           setLoading(false);
         }
-        if (cachedSummary?.upcoming_7d) {
-          setUpcomingSubs(cachedSummary.upcoming_7d);
-        } else if (cachedSubs) {
-          setUpcomingSubs(deriveUpcoming7d(cachedSubs));
+        if (loadId === loadRequestRef.current) {
+          if (cachedSummary?.upcoming_7d) {
+            setUpcomingSubs(cachedSummary.upcoming_7d);
+          } else if (cachedSubs) {
+            setUpcomingSubs(deriveUpcoming7d(cachedSubs));
+          }
         }
       }
 
@@ -445,26 +528,57 @@ export function RemindersScreen({
           api.getSummary(currentMonth).catch(() => null),
           api.getSubscriptions().catch(() => null),
         ]);
-        setReminders(remList);
-        if (summaryData) {
-          setUpcomingSubs(summaryData.upcoming_7d ?? []);
-          cache.setSummary(currentMonth, summaryData).catch(() => {});
-        } else if (subsData) {
-          setUpcomingSubs(deriveUpcoming7d(subsData));
+        const sessionActive = isSessionCurrent(loadSession);
+        if (!sessionActive) return;
+        if (
+          shouldApplyRemindersLoad({
+            sessionActive,
+            loadId,
+            latestLoadId: loadRequestRef.current,
+            startedVersion,
+            currentVersion: dataVersionRef.current,
+            pendingReorders: pendingReordersRef.current,
+          })
+        ) {
+          const nextVersion = ++dataVersionRef.current;
+          serverLoadVersionRef.current = nextVersion;
+          remindersRef.current = remList;
+          setReminders(remList);
+          cache.setReminders(remList, loadSession.cacheEpoch).catch(() => {});
+        } else if (
+          loadId === loadRequestRef.current &&
+          pendingReordersRef.current > 0
+        ) {
+          pendingRefreshRef.current = true;
         }
-        if (subsData) {
-          cache.setSubscriptions(subsData).catch(() => {});
+        if (loadId === loadRequestRef.current) {
+          if (summaryData) {
+            setUpcomingSubs(summaryData.upcoming_7d ?? []);
+            cache
+              .setSummary(currentMonth, summaryData, loadSession.cacheEpoch)
+              .catch(() => {});
+          } else if (subsData) {
+            setUpcomingSubs(deriveUpcoming7d(subsData));
+          }
+          if (subsData) {
+            cache
+              .setSubscriptions(subsData, loadSession.cacheEpoch)
+              .catch(() => {});
+          }
+          setOffline(false);
         }
-        setOffline(false);
-        cache.setReminders(remList).catch(() => {});
       } catch {
-        setOffline(true);
+        if (isSessionCurrent(loadSession) && loadId === loadRequestRef.current) {
+          setOffline(true);
+        }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (isSessionCurrent(loadSession) && loadId === loadRequestRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
-    [currentMonth, deriveUpcoming7d]
+    [captureSessionGuard, currentMonth, deriveUpcoming7d, isSessionCurrent]
   );
 
   useEffect(() => {
@@ -484,6 +598,7 @@ export function RemindersScreen({
 
   async function handleAdd() {
     if (!newText.trim() || adding) return;
+    const session = captureSessionGuard();
     setAdding(true);
     try {
       const created = await api.createReminder({
@@ -492,48 +607,58 @@ export function RemindersScreen({
         show_in_feed: true,
         priority: priorityChoiceToNum(newPriority),
       });
+      if (!isSessionCurrent(session)) return;
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       const next = [...remindersRef.current, created];
+      dataVersionRef.current += 1;
       remindersRef.current = next;
       setReminders(next);
-      cache.setReminders(next).catch(() => {});
+      cache.setReminders(next, session.cacheEpoch).catch(() => {});
       setNewText('');
       setNewDate(defaultReminderDate());
       setNewDateOpen(false);
       onChanged();
     } catch {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+      if (isSessionCurrent(session)) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+      }
     } finally {
-      setAdding(false);
+      if (isSessionCurrent(session)) setAdding(false);
     }
   }
 
   async function toggleDone(item: Reminder) {
+    const session = captureSessionGuard();
     const nextDone = !item.done;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     const next = remindersRef.current.map((r) =>
       r.id === item.id ? { ...r, done: nextDone } : r
     );
+    dataVersionRef.current += 1;
     remindersRef.current = next;
     setReminders(next);
-    cache.setReminders(next).catch(() => {});
+    cache.setReminders(next, session.cacheEpoch).catch(() => {});
     try {
       await api.updateReminder(item.id, { done: nextDone });
-      onChanged();
+      if (isSessionCurrent(session)) onChanged();
     } catch {
+      if (!isSessionCurrent(session)) return;
       const restored = remindersRef.current.map((r) =>
         r.id === item.id ? { ...r, done: item.done } : r
       );
+      dataVersionRef.current += 1;
       remindersRef.current = restored;
       setReminders(restored);
-      cache.setReminders(restored).catch(() => {});
+      cache.setReminders(restored, session.cacheEpoch).catch(() => {});
     }
   }
 
   async function handleDelete(id: number) {
+    const session = captureSessionGuard();
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     const backup = remindersRef.current;
     const next = backup.filter((r) => r.id !== id);
+    dataVersionRef.current += 1;
     remindersRef.current = next;
     if (editingId === id) {
       setEditingId(null);
@@ -543,14 +668,16 @@ export function RemindersScreen({
       setEditError(null);
     }
     setReminders(next);
-    cache.setReminders(next).catch(() => {});
+    cache.setReminders(next, session.cacheEpoch).catch(() => {});
     try {
       await api.deleteReminder(id);
-      onChanged();
+      if (isSessionCurrent(session)) onChanged();
     } catch {
+      if (!isSessionCurrent(session)) return;
+      dataVersionRef.current += 1;
       remindersRef.current = backup;
       setReminders(backup);
-      cache.setReminders(backup).catch(() => {});
+      cache.setReminders(backup, session.cacheEpoch).catch(() => {});
     }
   }
 
@@ -575,6 +702,7 @@ export function RemindersScreen({
   async function handleSaveEdit(item: Reminder) {
     const trimmed = editText.trim();
     if (!trimmed || savingEdit) return;
+    const session = captureSessionGuard();
     setSavingEdit(true);
     setEditError(null);
     try {
@@ -582,12 +710,14 @@ export function RemindersScreen({
         text: trimmed,
         ...(editDate === dueDateToLocalYMD(item.due_at) ? {} : { due_at: editDate }),
       });
+      if (!isSessionCurrent(session)) return;
       const next = remindersRef.current.map((r) =>
         r.id === item.id ? { ...r, ...updated } : r
       );
+      dataVersionRef.current += 1;
       remindersRef.current = next;
       setReminders(next);
-      cache.setReminders(next).catch(() => {});
+      cache.setReminders(next, session.cacheEpoch).catch(() => {});
       setEditingId(null);
       setEditText('');
       setEditDate(null);
@@ -596,10 +726,12 @@ export function RemindersScreen({
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       onChanged();
     } catch {
-      setEditError('No se pudo guardar. Inténtalo de nuevo.');
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+      if (isSessionCurrent(session)) {
+        setEditError('No se pudo guardar. Inténtalo de nuevo.');
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+      }
     } finally {
-      setSavingEdit(false);
+      if (isSessionCurrent(session)) setSavingEdit(false);
     }
   }
 
@@ -626,38 +758,63 @@ export function RemindersScreen({
       destination
     );
     if (!plan) return;
+    const moveGuard = captureSessionGuard();
+    const moveSession = getSessionSnapshot();
     Haptics.selectionAsync().catch(() => {});
     setOrderFeedback(null);
+    const moveVersion = ++dataVersionRef.current;
     remindersRef.current = plan.reminders;
     setReminders(plan.reminders);
-    cache.setReminders(plan.reminders).catch(() => {});
+    cache.setReminders(plan.reminders, moveGuard.cacheEpoch).catch(() => {});
     if (!reorderBackupRef.current) reorderBackupRef.current = current;
     const requestId = ++reorderRequestRef.current;
+    pendingReordersRef.current += 1;
     reorderChainRef.current = reorderChainRef.current
       .then(async () => {
-        if (requestId !== reorderRequestRef.current) return;
         try {
-          await api.reorderReminders(plan.ids);
-          if (requestId !== reorderRequestRef.current) {
-            reorderBackupRef.current = plan.reminders;
-          } else {
-            onChanged();
-            reorderBackupRef.current = null;
-            if (mountedRef.current) setOrderFeedback(null);
+          if (!isSessionCurrent(moveGuard) || requestId !== reorderRequestRef.current) {
+            return;
           }
-        } catch {
-          if (requestId !== reorderRequestRef.current) return;
-          const restore = reorderBackupRef.current ?? current;
-          reorderBackupRef.current = null;
-          remindersRef.current = restore;
-          if (mountedRef.current) {
-            setReminders(restore);
+          try {
+            await api.reorderReminders(plan.ids, moveSession);
+            if (!isSessionCurrent(moveGuard)) return;
+            dataVersionRef.current += 1;
+            if (requestId !== reorderRequestRef.current) {
+              reorderBackupRef.current = plan.reminders;
+            } else {
+              onChanged();
+              reorderBackupRef.current = null;
+              setOrderFeedback(null);
+            }
+          } catch {
+            if (!isSessionCurrent(moveGuard) || requestId !== reorderRequestRef.current) {
+              return;
+            }
+            const previousSnapshot = reorderBackupRef.current ?? current;
+            reorderBackupRef.current = null;
+            dataVersionRef.current += 1;
+            const restored = rollbackReorderPositions(
+              remindersRef.current,
+              previousSnapshot,
+              moveVersion,
+              serverLoadVersionRef.current
+            );
+            remindersRef.current = restored;
+            setReminders(restored);
             setOrderFeedback('No se pudo guardar el orden. Se restauró el anterior.');
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
               () => {}
             );
+            cache.setReminders(restored, moveGuard.cacheEpoch).catch(() => {});
           }
-          cache.setReminders(restore).catch(() => {});
+        } finally {
+          if (isSessionCurrent(moveGuard)) {
+            pendingReordersRef.current = Math.max(0, pendingReordersRef.current - 1);
+            if (pendingReordersRef.current === 0 && pendingRefreshRef.current) {
+              pendingRefreshRef.current = false;
+              void loadData(true);
+            }
+          }
         }
       })
       .catch(() => {});
@@ -665,12 +822,23 @@ export function RemindersScreen({
 
   async function handleSyncNotifications() {
     if (syncingNotifs) return;
+    const session = captureSessionGuard();
+    const notifSessionEpoch = getNotificationEpoch();
+    const notifSeq = beginNotificationSync();
     setSyncingNotifs(true);
     setSyncMessage(null);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     try {
       const subs = await api.getSubscriptions();
-      const res = await scheduleLocalNotifications(subs, reminders);
+      if (!isSessionValid(session)) return;
+      const res = await scheduleLocalNotifications(
+        subs,
+        remindersRef.current,
+        notifSeq,
+        () => isSessionValid(session),
+        notifSessionEpoch
+      );
+      if (!isSessionCurrent(session) || res.cancelled) return;
       if (!res.permissionGranted) {
         setSyncMessage('Permiso de notificaciones denegado en iOS.');
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(
@@ -684,9 +852,13 @@ export function RemindersScreen({
         );
       }
     } catch {
-      setSyncMessage('No se pudieron sincronizar los avisos.');
+      if (isSessionCurrent(session)) {
+        setSyncMessage('No se pudieron sincronizar los avisos.');
+      }
     } finally {
-      setSyncingNotifs(false);
+      if (isSessionCurrent(session)) {
+        setSyncingNotifs(false);
+      }
     }
   }
 

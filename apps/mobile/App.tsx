@@ -340,6 +340,7 @@ function KairosShell() {
         )}
         {currentTab === 'subscriptions' && (
           <SubscriptionsScreen
+            userId={user.id}
             quickAddSignal={quickAddSignal}
             topInset={contentTopInset}
             bottomInset={bottomChromeHeight}
