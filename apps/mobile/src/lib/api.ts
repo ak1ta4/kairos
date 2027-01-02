@@ -1172,6 +1172,29 @@ export const api = {
     return `${base.url}/api/files/raw?${qs}`;
   },
 
+  async createVideoStreamTicket(
+    root: string,
+    path: string,
+    forceTranscode = false
+  ): Promise<{
+    ticket: string;
+    stream_path: string;
+    mode: 'direct' | 'transcode';
+    duration: number | null;
+    video_codec: string | null;
+    audio_codec: string | null;
+    expires_at: string;
+  }> {
+    return request('/api/files/stream-ticket', {
+      method: 'POST',
+      body: JSON.stringify({
+        root,
+        path,
+        ...(forceTranscode ? { force_transcode: true } : {}),
+      }),
+    });
+  },
+
   async getFileRoots(device?: string): Promise<FileRoot[]> {
     const qs = device ? `?device=${encodeURIComponent(device)}` : '';
     const data = await request<{ roots?: FileRoot[] } | FileRoot[]>(

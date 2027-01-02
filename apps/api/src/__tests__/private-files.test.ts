@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -11,6 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { createApp } from '../app.js';
+import { PUBLIC_ENTRY_HEADER, PUBLIC_ENTRY_MARKER } from '../auth.js';
 
 const FAKE_ADMIN = { username: 'fake-admin', password: 'FakeAdminPassword123!' };
 
@@ -423,6 +425,166 @@ describe('File manager private path protection', () => {
       );
       assert.equal(deleteDirOk.res.status, 200);
       assert.equal(existsSync(path.join(fixture.rootDir, 'docs-normal')), false);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+});
+
+describe('File manager video streaming and HEAD support', () => {
+  it('supports HEAD /api/files/raw and issues scoped direct/transcode video stream tickets', async () => {
+    const fixture = createFixture();
+    try {
+      const token = await login(fixture.app);
+      const mp4Path = path.join(fixture.rootDir, 'docs', 'clip.mp4');
+      const mkvPath = path.join(fixture.rootDir, 'docs', 'clip.mkv');
+      const oddWebmPath = path.join(fixture.rootDir, 'docs', 'odd.webm');
+
+      execFileSync('ffmpeg', [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=black:s=160x120:d=0.5',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=440:duration=0.5',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-shortest',
+        mp4Path,
+      ], { stdio: 'ignore' });
+
+      execFileSync('ffmpeg', [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=blue:s=160x120:d=0.5',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=440:duration=0.5',
+        '-c:v',
+        'mpeg4',
+        '-c:a',
+        'libmp3lame',
+        '-shortest',
+        mkvPath,
+      ], { stdio: 'ignore' });
+
+      execFileSync('ffmpeg', [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=green:s=161x121:d=0.4',
+        '-c:v',
+        'libvpx',
+        '-an',
+        oddWebmPath,
+      ], { stdio: 'ignore' });
+
+      // HEAD /api/files/raw returns headers without body
+      const headRaw = await fixture.app.request('/api/files/raw?root=datos&path=docs%2Fclip.mp4', {
+        method: 'HEAD',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      assert.equal(headRaw.status, 200);
+      assert.equal(headRaw.headers.get('accept-ranges'), 'bytes');
+      assert.ok(Number(headRaw.headers.get('content-length')) > 0);
+      assert.equal((await headRaw.arrayBuffer()).byteLength, 0);
+
+      // Auth & validation on stream-ticket
+      const unauth = await jsonRequest(fixture.app, '/api/files/stream-ticket', {
+        method: 'POST',
+        body: { root: 'datos', path: 'docs/clip.mp4' },
+      });
+      assert.equal(unauth.res.status, 401);
+
+      const nonVideo = await jsonRequest(fixture.app, '/api/files/stream-ticket', {
+        method: 'POST',
+        token,
+        body: { root: 'datos', path: 'docs/nota.md' },
+      });
+      assert.equal(nonVideo.res.status, 400);
+
+      const privateTicket = await jsonRequest(fixture.app, '/api/files/stream-ticket', {
+        method: 'POST',
+        token,
+        body: { root: 'datos', path: '.env' },
+      });
+      assert.equal(privateTicket.res.status, 403);
+
+      // Direct MP4 ticket works without Authorization header and supports Range 206
+      const mp4Ticket = await jsonRequest(fixture.app, '/api/files/stream-ticket', {
+        method: 'POST',
+        token,
+        body: { root: 'datos', path: 'docs/clip.mp4' },
+      });
+      assert.equal(mp4Ticket.res.status, 200);
+      const mp4Data = mp4Ticket.data as { ticket: string; stream_path: string; mode: string };
+      assert.equal(mp4Data.mode, 'direct');
+      assert.ok(mp4Data.stream_path.endsWith('.mp4'));
+
+      const directHead = await fixture.app.request(mp4Data.stream_path, { method: 'HEAD' });
+      assert.equal(directHead.status, 200);
+      assert.equal(directHead.headers.get('accept-ranges'), 'bytes');
+
+      const directRange = await fixture.app.request(mp4Data.stream_path, {
+        headers: { Range: 'bytes=0-31' },
+      });
+      assert.equal(directRange.status, 206);
+      assert.equal((await directRange.arrayBuffer()).byteLength, 32);
+
+      // Public entry header is rejected with 403
+      const blockedPublic = await fixture.app.request(mp4Data.stream_path, {
+        headers: { [PUBLIC_ENTRY_HEADER]: PUBLIC_ENTRY_MARKER },
+      });
+      assert.equal(blockedPublic.status, 403);
+
+      // Bogus ticket is 404
+      const bogus = await fixture.app.request('/api/files/stream/no-existe.mp4');
+      assert.equal(bogus.status, 404);
+
+      // MKV (mpeg4) and odd-width WebM transcode to fragmented MP4
+      for (const relPath of ['docs/clip.mkv', 'docs/odd.webm']) {
+        const ticketRes = await jsonRequest(fixture.app, '/api/files/stream-ticket', {
+          method: 'POST',
+          token,
+          body: { root: 'datos', path: relPath },
+        });
+        assert.equal(ticketRes.res.status, 200, relPath);
+        const ticketData = ticketRes.data as { stream_path: string; mode: string };
+        assert.equal(ticketData.mode, 'transcode', relPath);
+        assert.ok(ticketData.stream_path.endsWith('.mp4'), relPath);
+
+        const headRes = await fixture.app.request(ticketData.stream_path, { method: 'HEAD' });
+        assert.equal(headRes.status, 200, `HEAD ${relPath}`);
+        assert.equal(headRes.headers.get('content-type'), 'video/mp4');
+
+        const streamRes = await fixture.app.request(ticketData.stream_path);
+        assert.equal(streamRes.status, 200, `GET ${relPath}`);
+        assert.equal(streamRes.headers.get('content-type'), 'video/mp4');
+        const buf = Buffer.from(await streamRes.arrayBuffer());
+        assert.ok(buf.length > 256, `${relPath} output should be non-empty (${buf.length})`);
+        assert.ok(buf.includes(Buffer.from('ftyp')), `${relPath} missing ftyp box`);
+        assert.ok(buf.includes(Buffer.from('moof')), `${relPath} missing moof box`);
+      }
+
+      // force_transcode switches direct MP4 to transcode mode
+      const forced = await jsonRequest(fixture.app, '/api/files/stream-ticket', {
+        method: 'POST',
+        token,
+        body: { root: 'datos', path: 'docs/clip.mp4', force_transcode: true },
+      });
+      assert.equal(forced.res.status, 200);
+      assert.equal((forced.data as { mode: string }).mode, 'transcode');
     } finally {
       fixture.cleanup();
     }

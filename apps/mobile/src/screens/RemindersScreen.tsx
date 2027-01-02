@@ -1,4 +1,8 @@
-import { DraggableReminder, useReminderDrag } from '../components/DraggableReminder';
+import {
+  DraggableReminder,
+  ReminderDropIndicator,
+  useReminderDrag,
+} from '../components/DraggableReminder';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -1281,6 +1285,9 @@ export function RemindersScreen({
                   );
                 })
               )}
+              {filteredReminders.length > 0 ? (
+                <ReminderDropIndicator drag={drag} />
+              ) : null}
             </GlassCard>
             </View>
           )}

@@ -11,13 +11,13 @@ import {
   Platform,
   Pressable,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
@@ -139,23 +139,53 @@ function getKindMeta(
   }
 }
 
-function VideoPreviewPlayer({
+function VideoStreamPlayer({
   uri,
-  headers,
+  mode,
+  onTryCompat,
+  onRetry,
+  onSave,
 }: {
   uri: string;
-  headers: Record<string, string>;
+  mode: 'direct' | 'transcode';
+  onTryCompat?: () => void;
+  onRetry: () => void;
+  onSave: () => void;
 }) {
-  const player = useVideoPlayer(
-    {
-      uri,
-      headers,
-    },
-    (p) => {
-      p.loop = false;
-      p.play();
-    }
+  const { theme } = useTheme();
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+  const source = useMemo(
+    () => ({ uri, contentType: 'auto' as const }),
+    [uri]
   );
+
+  const player = useVideoPlayer(source, (p) => {
+    p.loop = false;
+    p.play();
+  });
+
+  useEffect(() => {
+    setStatus('loading');
+    setErrMsg(null);
+    const sub = player.addListener('statusChange', ({ status: next, error }) => {
+      if (next === 'readyToPlay') {
+        setStatus('ready');
+        setErrMsg(null);
+      } else if (next === 'error') {
+        setStatus('error');
+        setErrMsg(
+          error?.message ||
+            'iOS no pudo decodificar este vídeo en reproducción directa.'
+        );
+      } else if (next === 'loading') {
+        setStatus('loading');
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [player, uri]);
 
   return (
     <View style={styles.videoPreviewWrap}>
@@ -163,10 +193,201 @@ function VideoPreviewPlayer({
         player={player}
         style={styles.videoPreview}
         nativeControls
+        fullscreenOptions={{ enable: true }}
         allowsPictureInPicture
         contentFit="contain"
       />
+      <View
+        pointerEvents="none"
+        style={[
+          styles.videoModePill,
+          {
+            backgroundColor: 'rgba(0,0,0,0.62)',
+            borderColor: 'rgba(255,255,255,0.18)',
+          },
+        ]}
+      >
+        <Text style={styles.videoModeText}>
+          {mode === 'transcode' ? 'Compatible (MP4)' : 'Directo'}
+        </Text>
+      </View>
+      {status === 'loading' ? (
+        <View pointerEvents="none" style={styles.videoOverlay}>
+          <ActivityIndicator size="large" color={theme.accent} />
+          <Text style={styles.videoOverlayText}>
+            {mode === 'transcode' ? 'Convirtiendo vídeo para iPhone…' : 'Cargando vídeo…'}
+          </Text>
+        </View>
+      ) : null}
+      {status === 'error' ? (
+        <View style={styles.videoOverlay}>
+          <Ionicons name="alert-circle-outline" size={32} color="#FF6961" />
+          <Text style={styles.videoOverlayTitle}>No se pudo reproducir</Text>
+          {errMsg ? <Text style={styles.videoOverlaySub}>{errMsg}</Text> : null}
+          <View style={styles.videoOverlayActions}>
+            {mode === 'direct' && onTryCompat ? (
+              <Pressable
+                onPress={onTryCompat}
+                style={[styles.videoActionBtn, { backgroundColor: theme.accent }]}
+              >
+                <Text style={[styles.videoActionBtnText, { color: theme.accentText }]}>
+                  Modo compatibilidad
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={onRetry}
+              style={[
+                styles.videoActionBtn,
+                { backgroundColor: 'rgba(255,255,255,0.16)' },
+              ]}
+            >
+              <Text style={[styles.videoActionBtnText, { color: '#FFFFFF' }]}>
+                Reintentar
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={onSave}
+              style={[
+                styles.videoActionBtn,
+                { backgroundColor: 'rgba(255,255,255,0.12)' },
+              ]}
+            >
+              <Text style={[styles.videoActionBtnText, { color: '#FFFFFF' }]}>
+                Guardar
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
     </View>
+  );
+}
+
+function VideoPreviewPlayer({
+  rootId,
+  path,
+  serverUrl,
+  onSave,
+}: {
+  rootId: string;
+  path: string;
+  serverUrl: string;
+  onSave: () => void;
+}) {
+  const { theme } = useTheme();
+  const [attempt, setAttempt] = useState(0);
+  const [forceCompat, setForceCompat] = useState(false);
+  const [ticket, setTicket] = useState<{
+    url: string;
+    mode: 'direct' | 'transcode';
+  } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setForceCompat(false);
+    setAttempt(0);
+  }, [rootId, path]);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+    setTicket(null);
+    const resolveBase = async () => {
+      const raw = serverUrl || (await getStoredServerUrl().catch(() => ''));
+      const base = raw.replace(/\/+$/, '');
+      if (!base) {
+        throw new Error('No se encontró la dirección del servidor.');
+      }
+      return base;
+    };
+    Promise.all([
+      resolveBase(),
+      api.createVideoStreamTicket(rootId, path, forceCompat),
+    ])
+      .then(([base, res]) => {
+        if (!active) return;
+        setTicket({
+          url: `${base}${res.stream_path}`,
+          mode: res.mode,
+        });
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo preparar la reproducción del vídeo.'
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [rootId, path, serverUrl, forceCompat, attempt]);
+
+  if (loading) {
+    return (
+      <View style={styles.videoPreviewWrap}>
+        <View style={styles.videoOverlay}>
+          <ActivityIndicator size="large" color={theme.accent} />
+          <Text style={styles.videoOverlayText}>
+            {forceCompat ? 'Preparando conversión compatible…' : 'Preparando vídeo…'}
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (error || !ticket) {
+    return (
+      <View style={styles.videoPreviewWrap}>
+        <View style={styles.videoOverlay}>
+          <Ionicons name="alert-circle-outline" size={32} color="#FF6961" />
+          <Text style={styles.videoOverlayTitle}>Error al abrir el vídeo</Text>
+          {error ? <Text style={styles.videoOverlaySub}>{error}</Text> : null}
+          <View style={styles.videoOverlayActions}>
+            <Pressable
+              onPress={() => setAttempt((n) => n + 1)}
+              style={[styles.videoActionBtn, { backgroundColor: theme.accent }]}
+            >
+              <Text style={[styles.videoActionBtnText, { color: theme.accentText }]}>
+                Reintentar
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={onSave}
+              style={[
+                styles.videoActionBtn,
+                { backgroundColor: 'rgba(255,255,255,0.16)' },
+              ]}
+            >
+              <Text style={[styles.videoActionBtnText, { color: '#FFFFFF' }]}>
+                Guardar
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <VideoStreamPlayer
+      key={`${ticket.url}-${attempt}`}
+      uri={ticket.url}
+      mode={ticket.mode}
+      onTryCompat={() => {
+        setForceCompat(true);
+        setAttempt((n) => n + 1);
+      }}
+      onRetry={() => setAttempt((n) => n + 1)}
+      onSave={onSave}
+    />
   );
 }
 
@@ -177,6 +398,7 @@ export function FilesModal({
   onClose,
 }: FilesModalProps) {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const [roots, setRoots] = useState<FileRoot[]>([]);
   const [activeRootId, setActiveRootId] = useState<string | null>(null);
   const [currentPath, setCurrentPath] = useState<string>('');
@@ -764,7 +986,10 @@ export function FilesModal({
           style={StyleSheet.absoluteFill}
         />
 
-        <SafeAreaView style={styles.safeArea}>
+        <View style={[styles.safeArea, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+          <View style={styles.sheetGrabberRow}>
+            <View style={[styles.sheetGrabber, { backgroundColor: theme.textTertiary }]} />
+          </View>
           {/* Header Bar */}
           <View
             style={[
@@ -1118,7 +1343,7 @@ export function FilesModal({
               }
             />
           )}
-        </SafeAreaView>
+        </View>
 
         {/* Inline File Preview Sheet */}
         {previewEntry ? (
@@ -1129,7 +1354,10 @@ export function FilesModal({
               { backgroundColor: theme.sheetFill },
             ]}
           >
-            <SafeAreaView style={styles.safeArea}>
+            <View style={[styles.safeArea, { paddingBottom: Math.max(insets.bottom, 14) }]}>
+              <View style={styles.sheetGrabberRow}>
+                <View style={[styles.sheetGrabber, { backgroundColor: theme.textTertiary }]} />
+              </View>
               <View
                 style={[
                   styles.headerBar,
@@ -1225,11 +1453,13 @@ export function FilesModal({
               ) : previewEntry.kind === 'video' && activeRootId ? (
                 <View style={styles.imagePreviewWrap}>
                   <VideoPreviewPlayer
-                    uri={buildRawUrl(activeRootId, previewEntry.path)}
-                    headers={authHeaders}
+                    rootId={activeRootId}
+                    path={previewEntry.path}
+                    serverUrl={serverUrl}
+                    onSave={() => handleSaveToDevice(previewEntry)}
                   />
                   <Text style={[styles.zoomHint, { color: theme.textTertiary }]}>
-                    Pantalla completa y zoom en controles · Pulsa Guardar para bajarlo
+                    Pantalla completa en controles · Compatible con MP4, MKV, AVI y WebM
                   </Text>
                 </View>
               ) : previewEntry.kind === 'text' ? (
@@ -1340,7 +1570,7 @@ export function FilesModal({
                   </View>
                 </View>
               )}
-            </SafeAreaView>
+            </View>
           </View>
         ) : null}
 
@@ -1443,12 +1673,24 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
   },
+  sheetGrabberRow: {
+    alignItems: 'center',
+    paddingTop: 10,
+    paddingBottom: 2,
+  },
+  sheetGrabber: {
+    width: 38,
+    height: 4,
+    borderRadius: 999,
+    opacity: 0.45,
+  },
   headerBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 12,
   },
@@ -1718,10 +1960,71 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     overflow: 'hidden',
     backgroundColor: '#000000',
+    position: 'relative',
   },
   videoPreview: {
     width: '100%',
     height: '100%',
+  },
+  videoModePill: {
+    position: 'absolute',
+    top: 12,
+    left: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  videoModeText: {
+    color: '#F5F5F7',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  videoOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    gap: 10,
+    backgroundColor: 'rgba(0,0,0,0.78)',
+  },
+  videoOverlayText: {
+    color: '#E5E5EA',
+    fontSize: 13,
+    fontWeight: '500',
+    textAlign: 'center',
+  },
+  videoOverlayTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  videoOverlaySub: {
+    color: '#AEAEB2',
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 17,
+  },
+  videoOverlayActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 6,
+  },
+  videoActionBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+  },
+  videoActionBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   zoomHint: {
     fontSize: 12,

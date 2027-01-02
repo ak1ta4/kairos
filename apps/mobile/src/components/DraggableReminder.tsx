@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { type GestureResponderEvent, View } from 'react-native';
+import { type GestureResponderEvent, StyleSheet, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -15,6 +15,7 @@ const MOVE_CANCEL_PX = 8;
 export function useReminderDrag(rows: Reminder[]) {
   const [draggingId, setDraggingId] = useState<number | null>(null);
   const heights = useSharedValue<Record<number, number>>({});
+  const ys = useSharedValue<Record<number, number>>({});
   const ids = useSharedValue<number[]>([]);
   const groups = useSharedValue<boolean[]>([]);
   const source = useSharedValue(-1);
@@ -36,6 +37,7 @@ export function useReminderDrag(rows: Reminder[]) {
     setDraggingId,
     activeIdRef,
     heights,
+    ys,
     heightsRef,
     rowsRef,
     ids,
@@ -73,6 +75,7 @@ export function DraggableReminder({
   const { theme } = useTheme();
   const {
     heights,
+    ys,
     heightsRef,
     rowsRef,
     source,
@@ -232,6 +235,7 @@ export function DraggableReminder({
     return {
       zIndex: active ? 25 : 0,
       elevation: active ? 8 : 0,
+      opacity: active ? 0.92 : 1,
       backgroundColor: active ? surface : 'transparent',
       borderWidth: active ? 1 : 0,
       borderColor: active ? accentBorder : 'transparent',
@@ -254,6 +258,7 @@ export function DraggableReminder({
       onLayout={({ nativeEvent: { layout } }) => {
         heightsRef.current[id] = layout.height;
         heights.value = { ...heights.value, [id]: layout.height };
+        ys.value = { ...ys.value, [id]: layout.y };
         onRowLayout?.({ y: layout.y, height: layout.height });
       }}
       style={[
@@ -261,10 +266,10 @@ export function DraggableReminder({
         style,
       ]}
     >
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+      <View style={styles.rowInner}>
         {leading}
         <View
-          style={{ flex: 1 }}
+          style={styles.bodyFlex}
           onTouchStart={onPressBody || dragEnabled ? handleTouchStart : undefined}
           onTouchMove={onPressBody || dragEnabled ? handleTouchMove : undefined}
           onTouchEnd={onPressBody || dragEnabled ? handleTouchEnd : undefined}
@@ -276,3 +281,94 @@ export function DraggableReminder({
     </Animated.View>
   );
 }
+
+// Top-level overlay insertion marker rendered as a sibling above all rows
+// so the lifted dragged card (zIndex 25) can never obscure the drop seam.
+export function ReminderDropIndicator({
+  drag,
+}: {
+  drag: ReturnType<typeof useReminderDrag>;
+}) {
+  const { theme } = useTheme();
+  const { source, target, ids, ys, heights } = drag;
+
+  const indicatorStyle = useAnimatedStyle(() => {
+    const from = source.value;
+    const to = target.value;
+    const visible = from >= 0 && to >= 0 && to !== from;
+    const targetId = visible ? ids.value[to] : undefined;
+    const targetY = targetId !== undefined ? (ys.value[targetId] ?? 0) : 0;
+    const targetH = targetId !== undefined ? (heights.value[targetId] ?? 0) : 0;
+    // Exact boundary of the empty drop slot (works even with variable row heights).
+    const seamY = to < from ? targetY : targetY + targetH;
+    return {
+      opacity: visible ? 1 : 0,
+      transform: [
+        {
+          translateY: visible
+            ? withSpring(seamY - 5, { damping: 28, stiffness: 420 })
+            : seamY - 5,
+        },
+        { scaleX: withSpring(visible ? 1 : 0.88, { damping: 24, stiffness: 360 }) },
+      ],
+    };
+  });
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[styles.markerOverlay, indicatorStyle]}
+    >
+      <View
+        style={[
+          styles.markerDot,
+          { backgroundColor: theme.accent, shadowColor: theme.accent },
+        ]}
+      />
+      <View
+        style={[
+          styles.markerLine,
+          { backgroundColor: theme.accent, shadowColor: theme.accent },
+        ]}
+      />
+    </Animated.View>
+  );
+}
+
+const styles = StyleSheet.create({
+  rowInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  bodyFlex: {
+    flex: 1,
+  },
+  markerOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 2,
+    right: 2,
+    height: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    zIndex: 40,
+    elevation: 12,
+  },
+  markerDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    shadowOpacity: 0.7,
+    shadowRadius: 5,
+    shadowOffset: { width: 0, height: 0 },
+  },
+  markerLine: {
+    flex: 1,
+    height: 2.5,
+    borderRadius: 2,
+    marginLeft: -1,
+    shadowOpacity: 0.55,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 0 },
+  },
+});

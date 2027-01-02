@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import {
   accessSync,
   closeSync,
@@ -19,8 +21,8 @@ import {
 import path from 'node:path';
 import type { DatabaseSync } from '../sqlite.js';
 import { Readable } from 'node:stream';
-import { Hono } from 'hono';
-import { requireAdmin, requireAuth, type AppEnv } from '../auth.js';
+import { Hono, type Context } from 'hono';
+import { isPublicEntry, requireAdmin, requireAuth, type AppEnv } from '../auth.js';
 
 export type FileDevice = 'pc-principal' | 'homelab';
 
@@ -233,6 +235,14 @@ const EXT_INFO: Record<string, { mime: string; kind: FileKind }> = {
   '.webm': { mime: 'video/webm', kind: 'video' },
   '.mkv': { mime: 'video/x-matroska', kind: 'video' },
   '.avi': { mime: 'video/x-msvideo', kind: 'video' },
+  '.wmv': { mime: 'video/x-ms-wmv', kind: 'video' },
+  '.flv': { mime: 'video/x-flv', kind: 'video' },
+  '.mts': { mime: 'video/mp2t', kind: 'video' },
+  '.m2ts': { mime: 'video/mp2t', kind: 'video' },
+  '.mpg': { mime: 'video/mpeg', kind: 'video' },
+  '.mpeg': { mime: 'video/mpeg', kind: 'video' },
+  '.ogv': { mime: 'video/ogg', kind: 'video' },
+  '.3gp': { mime: 'video/3gpp', kind: 'video' },
   // Audio
   '.mp3': { mime: 'audio/mpeg', kind: 'audio' },
   '.wav': { mime: 'audio/wav', kind: 'audio' },
@@ -478,17 +488,466 @@ function contentDisposition(filename: string, download: boolean): string {
   return `${type}; filename="${safe}"; filename*=UTF-8''${encoded}`;
 }
 
+interface VideoProbeInfo {
+  format: string;
+  videoCodec: string;
+  videoTag: string;
+  audioCodec: string;
+  hasAudio: boolean;
+  duration: number | null;
+}
+
+interface StreamTicket {
+  userId: number;
+  rootId: string;
+  relPath: string;
+  mode: 'direct' | 'transcode';
+  ext: string;
+  probe: VideoProbeInfo | null;
+  expiresAt: number;
+}
+
+const STREAM_TICKET_TTL_MS = 30 * 60 * 1000;
+const STREAM_TICKET_MAX = 256;
+const PROBE_CACHE_TTL_MS = 60 * 1000;
+const DIRECT_VIDEO_EXTS = new Set(['.mp4', '.m4v', '.mov']);
+const DIRECT_VIDEO_CODECS = new Set(['h264', 'hevc']);
+const DIRECT_AUDIO_CODECS = new Set(['aac', 'mp3', 'alac']);
+
+function probeVideoFile(absPath: string, st: Stats): Promise<VideoProbeInfo | null> {
+  return new Promise((resolve) => {
+    const proc = spawn(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-print_format',
+        'json',
+        '-show_format',
+        '-show_streams',
+        absPath,
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore'] }
+    );
+    let out = '';
+    const timer = setTimeout(() => {
+      proc.kill('SIGKILL');
+      resolve(null);
+    }, 5000);
+    proc.stdout.on('data', (chunk: Buffer) => {
+      if (out.length < 128 * 1024) out += chunk.toString('utf8');
+    });
+    proc.on('error', () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0 || !out) {
+        resolve(null);
+        return;
+      }
+      try {
+        const parsed = JSON.parse(out) as {
+          format?: { format_name?: string; duration?: string };
+          streams?: Array<{
+            codec_type?: string;
+            codec_name?: string;
+            codec_tag_string?: string;
+          }>;
+        };
+        const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
+        const vStream = streams.find((s) => s.codec_type === 'video');
+        const aStream = streams.find((s) => s.codec_type === 'audio');
+        const durRaw = Number.parseFloat(parsed.format?.duration ?? '');
+        resolve({
+          format: String(parsed.format?.format_name ?? '').toLowerCase(),
+          videoCodec: String(vStream?.codec_name ?? '').toLowerCase(),
+          videoTag: String(vStream?.codec_tag_string ?? '').toLowerCase(),
+          audioCodec: String(aStream?.codec_name ?? '').toLowerCase(),
+          hasAudio: Boolean(aStream),
+          duration: Number.isFinite(durRaw) && durRaw > 0 ? durRaw : null,
+        });
+      } catch {
+        resolve(null);
+      }
+    });
+    void st;
+  });
+}
+
+function isDirectPlayable(ext: string, probe: VideoProbeInfo | null): boolean {
+  if (!DIRECT_VIDEO_EXTS.has(ext) || !probe) return false;
+  if (!DIRECT_VIDEO_CODECS.has(probe.videoCodec)) return false;
+  if (probe.videoCodec === 'hevc' && probe.videoTag !== 'hvc1') return false;
+  if (probe.hasAudio && !DIRECT_AUDIO_CODECS.has(probe.audioCodec)) return false;
+  return true;
+}
+
+function serveFileWithRanges(
+  c: Context<AppEnv>,
+  absPath: string,
+  download: boolean,
+  headOnly: boolean
+): Response {
+  let st: Stats;
+  try {
+    st = statSync(absPath);
+  } catch {
+    return c.json({ error: 'File not found' }, 404);
+  }
+  if (!st.isFile()) {
+    return c.json({ error: 'Path is not a file' }, 400);
+  }
+
+  const fileSize = st.size;
+  const filename = path.basename(absPath);
+  const { mime } = classifyFile(filename, false);
+
+  const baseHeaders: Record<string, string> = {
+    'Content-Type': mime,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'private, max-age=300',
+    'Content-Disposition': contentDisposition(filename, download),
+  };
+
+  if (headOnly) {
+    return new Response(null, {
+      status: 200,
+      headers: {
+        ...baseHeaders,
+        'Content-Length': String(fileSize),
+      },
+    });
+  }
+
+  const rangeHeader = c.req.header('range');
+  if (rangeHeader && fileSize > 0) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+    if (!match) {
+      return new Response(null, {
+        status: 416,
+        headers: { 'Content-Range': `bytes */${fileSize}` },
+      });
+    }
+
+    const [, startStr, endStr] = match;
+    let start: number;
+    let end: number;
+
+    if (startStr === '' && endStr !== '') {
+      const suffix = Number.parseInt(endStr, 10);
+      if (!Number.isFinite(suffix) || suffix <= 0) {
+        return new Response(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${fileSize}` },
+        });
+      }
+      start = Math.max(0, fileSize - suffix);
+      end = fileSize - 1;
+    } else {
+      start = startStr ? Number.parseInt(startStr, 10) : 0;
+      end = endStr ? Number.parseInt(endStr, 10) : fileSize - 1;
+    }
+
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      start < 0 ||
+      start >= fileSize ||
+      end < start
+    ) {
+      return new Response(null, {
+        status: 416,
+        headers: { 'Content-Range': `bytes */${fileSize}` },
+      });
+    }
+    end = Math.min(end, fileSize - 1);
+
+    const chunkSize = end - start + 1;
+    const nodeStream = createReadStream(absPath, { start, end });
+    nodeStream.on('error', () => {
+      nodeStream.destroy();
+    });
+    const webStream = Readable.toWeb(nodeStream) as ReadableStream;
+
+    return new Response(webStream, {
+      status: 206,
+      headers: {
+        ...baseHeaders,
+        'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+        'Content-Length': String(chunkSize),
+      },
+    });
+  }
+
+  const nodeStream = createReadStream(absPath);
+  nodeStream.on('error', () => {
+    nodeStream.destroy();
+  });
+  const webStream = Readable.toWeb(nodeStream) as ReadableStream;
+  return new Response(webStream, {
+    status: 200,
+    headers: {
+      ...baseHeaders,
+      'Content-Length': String(fileSize),
+    },
+  });
+}
+
+function streamTranscodedMp4(
+  c: Context<AppEnv>,
+  absPath: string,
+  probe: VideoProbeInfo | null,
+  headOnly: boolean
+): Response {
+  const filename = `${path.basename(absPath, path.extname(absPath))}.mp4`;
+  const headers: Record<string, string> = {
+    'Content-Type': 'video/mp4',
+    'Accept-Ranges': 'none',
+    'Cache-Control': 'no-store',
+    'Content-Disposition': contentDisposition(filename, false),
+  };
+
+  if (headOnly) {
+    return new Response(null, { status: 200, headers });
+  }
+
+  const startRaw = Number.parseFloat(c.req.query('start') ?? '');
+  const startSec = Number.isFinite(startRaw) && startRaw > 0 ? startRaw : 0;
+  const canCopyVideo = probe !== null && DIRECT_VIDEO_CODECS.has(probe.videoCodec);
+
+  const args: string[] = ['-nostdin', '-hide_banner', '-loglevel', 'error'];
+  if (startSec > 0) {
+    args.push('-ss', startSec.toFixed(2));
+  }
+  args.push('-i', absPath, '-map', '0:v:0');
+  if (probe?.hasAudio ?? true) {
+    args.push('-map', '0:a:0?');
+  }
+  if (canCopyVideo) {
+    args.push('-c:v', 'copy');
+    if (probe?.videoCodec === 'hevc') {
+      args.push('-tag:v', 'hvc1');
+    }
+  } else {
+    args.push(
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '23',
+      '-pix_fmt',
+      'yuv420p',
+      '-vf',
+      "scale='trunc(min(1920,iw)/2)*2':-2"
+    );
+  }
+  if (probe?.hasAudio ?? true) {
+    args.push('-c:a', 'aac', '-b:a', '160k', '-ac', '2');
+  } else {
+    args.push('-an');
+  }
+  args.push(
+    '-movflags',
+    'frag_keyframe+empty_moov+default_base_moof',
+    '-f',
+    'mp4',
+    'pipe:1'
+  );
+
+  const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'ignore'] });
+  const killProc = () => {
+    if (!proc.killed) {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // already exited
+      }
+    }
+  };
+
+  const onAbort = () => killProc();
+  c.req.raw.signal.addEventListener('abort', onAbort, { once: true });
+
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      let closed = false;
+      const finish = () => {
+        c.req.raw.signal.removeEventListener('abort', onAbort);
+        if (!closed) {
+          closed = true;
+          try {
+            controller.close();
+          } catch {
+            // stream already closed/cancelled
+          }
+        }
+      };
+      proc.stdout.on('data', (chunk: Buffer) => {
+        if (closed) return;
+        try {
+          controller.enqueue(new Uint8Array(chunk));
+        } catch {
+          closed = true;
+          killProc();
+        }
+      });
+      proc.stdout.on('end', finish);
+      proc.stdout.on('error', finish);
+      proc.on('error', finish);
+      proc.on('close', finish);
+    },
+    cancel() {
+      killProc();
+    },
+  });
+
+  return new Response(body, { status: 200, headers });
+}
+
 export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<AppEnv> {
   const router = new Hono<AppEnv>();
   const roots = loadConfiguredRoots(config);
   const rootMap = new Map<string, FileRootConfig>(roots.map((r) => [r.id, r]));
+  const streamTickets = new Map<string, StreamTicket>();
+  const probeCache = new Map<string, { info: VideoProbeInfo | null; expiresAt: number }>();
 
-  router.use('*', requireAuth(db, ['full', 'mcp']), requireAdmin());
+  const pruneTickets = (now: number) => {
+    for (const [key, ticket] of streamTickets) {
+      if (ticket.expiresAt <= now) streamTickets.delete(key);
+    }
+    while (streamTickets.size >= STREAM_TICKET_MAX) {
+      const oldest = streamTickets.keys().next().value;
+      if (!oldest) break;
+      streamTickets.delete(oldest);
+    }
+  };
 
   const getRoot = (id: string | undefined): FileRootConfig | null => {
     if (!id) return null;
     return rootMap.get(id) ?? null;
   };
+
+  // GET / HEAD /api/files/stream/:ticketFile
+  // Scoped opaque ticket issued only by authenticated admin POST /stream-ticket.
+  // Avoids placing long-lived Bearer tokens in URLs while keeping iOS AVPlayer happy.
+  const handleTicketStream = (c: Context<AppEnv>, headOnly: boolean) => {
+    if (isPublicEntry(c)) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+    const rawParam = c.req.param('ticketFile') ?? '';
+    const dot = rawParam.indexOf('.');
+    const ticketId = dot >= 0 ? rawParam.slice(0, dot) : rawParam;
+    const now = Date.now();
+    const ticket = streamTickets.get(ticketId);
+    if (!ticket || ticket.expiresAt <= now) {
+      if (ticket) streamTickets.delete(ticketId);
+      return c.json({ error: 'Stream ticket expired or not found' }, 404);
+    }
+    const root = getRoot(ticket.rootId);
+    if (!root) {
+      return c.json({ error: 'Unknown root' }, 404);
+    }
+    let resolved: ReturnType<typeof resolveSafePath>;
+    try {
+      resolved = resolveSafePath(root, ticket.relPath, { mustExist: true });
+    } catch (err) {
+      if (err instanceof PathSecurityError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      return c.json({ error: 'Failed to resolve path' }, 500);
+    }
+    if (classifyFile(path.basename(resolved.absPath), false).kind !== 'video') {
+      return c.json({ error: 'File is not a video' }, 400);
+    }
+    if (ticket.mode === 'direct') {
+      return serveFileWithRanges(c, resolved.absPath, false, headOnly);
+    }
+    return streamTranscodedMp4(c, resolved.absPath, ticket.probe, headOnly);
+  };
+
+  router.get('/stream/:ticketFile', (c) => handleTicketStream(c, false));
+  router.on('HEAD', '/stream/:ticketFile', (c) => handleTicketStream(c, true));
+
+  router.use('*', requireAuth(db, ['full', 'mcp']), requireAdmin());
+
+  // POST /api/files/stream-ticket { root, path, force_transcode? }
+  router.post('/stream-ticket', async (c) => {
+    const auth = c.get('auth');
+    const body = (await c.req.json().catch(() => null)) as {
+      root?: string;
+      path?: string;
+      force_transcode?: boolean;
+    } | null;
+    const root = getRoot(body?.root);
+    if (!root) {
+      return c.json({ error: 'Unknown root' }, 404);
+    }
+    let resolved: ReturnType<typeof resolveSafePath>;
+    try {
+      resolved = resolveSafePath(root, body?.path, { mustExist: true });
+    } catch (err) {
+      if (err instanceof PathSecurityError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      return c.json({ error: 'Failed to resolve path' }, 500);
+    }
+    let st: Stats;
+    try {
+      st = statSync(resolved.absPath);
+    } catch {
+      return c.json({ error: 'File not found' }, 404);
+    }
+    if (!st.isFile()) {
+      return c.json({ error: 'Path is not a file' }, 400);
+    }
+    const filename = path.basename(resolved.absPath);
+    if (classifyFile(filename, false).kind !== 'video') {
+      return c.json({ error: 'File is not a video' }, 400);
+    }
+
+    const ext = path.extname(filename).toLowerCase();
+    const cacheKey = `${resolved.absPath}|${st.mtimeMs}|${st.size}`;
+    const now = Date.now();
+    let probe: VideoProbeInfo | null;
+    const cached = probeCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      probe = cached.info;
+    } else {
+      probe = await probeVideoFile(resolved.absPath, st);
+      if (probeCache.size > 128) probeCache.clear();
+      probeCache.set(cacheKey, { info: probe, expiresAt: now + PROBE_CACHE_TTL_MS });
+    }
+
+    const direct = !body?.force_transcode && isDirectPlayable(ext, probe);
+    const mode: 'direct' | 'transcode' = direct ? 'direct' : 'transcode';
+    const urlExt = direct ? ext : '.mp4';
+
+    pruneTickets(now);
+    const ticketId = randomBytes(24).toString('base64url');
+    const expiresAt = now + STREAM_TICKET_TTL_MS;
+    streamTickets.set(ticketId, {
+      userId: auth.user.id,
+      rootId: root.id,
+      relPath: resolved.relPath,
+      mode,
+      ext: urlExt,
+      probe,
+      expiresAt,
+    });
+
+    return c.json({
+      ticket: ticketId,
+      stream_path: `/api/files/stream/${ticketId}${urlExt}`,
+      mode,
+      duration: probe?.duration ?? null,
+      video_codec: probe?.videoCodec || null,
+      audio_codec: probe?.audioCodec || null,
+      expires_at: new Date(expiresAt).toISOString(),
+    });
+  });
 
   // GET /api/files/roots?device=homelab|pc-principal
   router.get('/roots', (c) => {
@@ -686,8 +1145,8 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
     return c.json({ root: root.id, query, entries: hits });
   });
 
-  // GET /api/files/raw?root=<id>&path=<rel>&download=0|1
-  router.get('/raw', (c) => {
+  // GET / HEAD /api/files/raw?root=<id>&path=<rel>&download=0|1
+  const handleRaw = (c: Context<AppEnv>, headOnly: boolean) => {
     const root = getRoot(c.req.query('root'));
     if (!root) {
       return c.json({ error: 'Unknown root' }, 404);
@@ -703,96 +1162,12 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
       return c.json({ error: 'Failed to resolve path' }, 500);
     }
 
-    let st: Stats;
-    try {
-      st = statSync(resolved.absPath);
-    } catch {
-      return c.json({ error: 'File not found' }, 404);
-    }
-    if (!st.isFile()) {
-      return c.json({ error: 'Path is not a file' }, 400);
-    }
-
-    const fileSize = st.size;
-    const filename = path.basename(resolved.absPath);
-    const { mime } = classifyFile(filename, false);
     const download = c.req.query('download') === '1';
+    return serveFileWithRanges(c, resolved.absPath, download, headOnly);
+  };
 
-    const baseHeaders: Record<string, string> = {
-      'Content-Type': mime,
-      'Accept-Ranges': 'bytes',
-      'Cache-Control': 'private, max-age=300',
-      'Content-Disposition': contentDisposition(filename, download),
-    };
-
-    const rangeHeader = c.req.header('range');
-    if (rangeHeader && fileSize > 0) {
-      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
-      if (!match) {
-        return new Response(null, {
-          status: 416,
-          headers: { 'Content-Range': `bytes */${fileSize}` },
-        });
-      }
-
-      const [, startStr, endStr] = match;
-      let start: number;
-      let end: number;
-
-      if (startStr === '' && endStr !== '') {
-        // Suffix range: bytes=-500
-        const suffix = Number.parseInt(endStr, 10);
-        if (!Number.isFinite(suffix) || suffix <= 0) {
-          return new Response(null, {
-            status: 416,
-            headers: { 'Content-Range': `bytes */${fileSize}` },
-          });
-        }
-        start = Math.max(0, fileSize - suffix);
-        end = fileSize - 1;
-      } else {
-        start = startStr ? Number.parseInt(startStr, 10) : 0;
-        end = endStr ? Number.parseInt(endStr, 10) : fileSize - 1;
-      }
-
-      if (
-        !Number.isFinite(start) ||
-        !Number.isFinite(end) ||
-        start < 0 ||
-        start >= fileSize ||
-        end < start
-      ) {
-        return new Response(null, {
-          status: 416,
-          headers: { 'Content-Range': `bytes */${fileSize}` },
-        });
-      }
-      end = Math.min(end, fileSize - 1);
-
-      const chunkSize = end - start + 1;
-      const nodeStream = createReadStream(resolved.absPath, { start, end });
-      const webStream = Readable.toWeb(nodeStream) as ReadableStream;
-
-      return new Response(webStream, {
-        status: 206,
-        headers: {
-          ...baseHeaders,
-          'Content-Range': `bytes ${start}-${end}/${fileSize}`,
-          'Content-Length': String(chunkSize),
-        },
-      });
-    }
-
-    const nodeStream = createReadStream(resolved.absPath);
-    const webStream = Readable.toWeb(nodeStream) as ReadableStream;
-    return new Response(webStream, {
-      status: 200,
-      headers: {
-        ...baseHeaders,
-        'Content-Length': String(fileSize),
-      },
-    });
-  });
+  router.get('/raw', (c) => handleRaw(c, false));
+  router.on('HEAD', '/raw', (c) => handleRaw(c, true));
 
   // GET /api/files/text?root=<id>&path=<rel>
   router.get('/text', (c) => {
