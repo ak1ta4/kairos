@@ -121,8 +121,8 @@ function formatUptimeShort(seconds?: number): string {
 }
 
 function formatDiskLabel(mountPoint: string): string {
-  if (mountPoint === '/') return 'Sistema /';
-  if (mountPoint === '/srv/datos') return 'Datos /srv/datos';
+  if (mountPoint === '/') return 'Sistema';
+  if (mountPoint === '/srv/datos') return 'Datos';
   return mountPoint;
 }
 
@@ -1137,59 +1137,92 @@ export function ControlScreen({
                 style={({ pressed }) => [pressed && { opacity: 0.9 }]}
               >
                 <GlassCard radius={20} contentStyle={styles.compactPerfCard}>
-                  <View style={styles.compactPerfGrid}>
-                    <View style={styles.compactPerfCell}>
-                      <Text style={[styles.compactPerfLbl, { color: theme.textTertiary }]}>
-                        RAM
+                  {(
+                    [
+                      {
+                        label: 'RAM',
+                        icon: 'hardware-chip-outline',
+                        value: ramTotal ? Math.round(ramPct) + '%' : '—',
+                        pct: ramPct,
+                        detail: ramTotal ? mibToGb(ramUsed) + ' / ' + mibToGb(ramTotal) : 'Sin datos',
+                        color: ramPct >= 90 ? theme.danger : ramPct >= 75 ? theme.warning : theme.accent,
+                      },
+                      ...(['CPU', 'GPU'] as const).map((label) => {
+                        const temp = label === 'CPU' ? cpuTemp : gpu?.temp_c;
+                        const available = temp != null && Number.isFinite(temp) && temp > 0;
+                        return {
+                          label,
+                          icon:
+                            label === 'CPU'
+                              ? ('thermometer-outline' as const)
+                              : ('desktop-outline' as const),
+                          value: available ? Math.round(temp) + '°C' : '—',
+                          pct: available ? clampPct((temp / 95) * 100) : 0,
+                          detail: !available
+                            ? 'Sin sensor'
+                            : temp >= 80
+                              ? 'Alto'
+                              : temp >= 65
+                                ? 'Templado'
+                                : temp < 40
+                                  ? 'Frío'
+                                  : 'Normal',
+                          color: !available
+                            ? theme.textSecondary
+                            : temp >= 80
+                              ? theme.danger
+                              : temp >= 65
+                                ? theme.warning
+                                : theme.success,
+                        };
+                      }),
+                    ] as const
+                  ).map((metric) => (
+                    <View key={metric.label} style={styles.telemetryRow}>
+                      <Ionicons name={metric.icon} size={19} color={metric.color} />
+                      <View style={{ flex: 1, gap: 6 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
+                          <Text style={{ color: theme.text, fontWeight: '600', fontSize: 13 }}>
+                            {metric.label}
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            style={{
+                              flex: 1,
+                              textAlign: 'right',
+                              fontVariant: ['tabular-nums'],
+                              color: theme.textSecondary,
+                              fontSize: 12,
+                            }}
+                          >
+                            {metric.detail}
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', gap: 2 }}>
+                          {Array.from({ length: 20 }, (_, i) => (
+                            <View
+                              key={i}
+                              style={{
+                                flex: 1,
+                                height: 6,
+                                borderRadius: 2,
+                                backgroundColor:
+                                  i < Math.round(metric.pct / 5) ? metric.color : theme.separator,
+                              }}
+                            />
+                          ))}
+                        </View>
+                      </View>
+                      <Text
+                        adjustsFontSizeToFit
+                        numberOfLines={1}
+                        style={[styles.telemetryValue, { color: theme.text, width: 72, textAlign: 'right' }]}
+                      >
+                        {metric.value}
                       </Text>
-                      <Text style={[styles.compactPerfVal, { color: theme.text }]}>
-                        {ramTotal > 0 ? `${Math.round(ramPct)}%` : '—'}
-                      </Text>
-                      <AnimatedBar
-                        pct={ramPct}
-                        color={ramPct > 85 ? theme.gruvRed : theme.gruvYellow}
-                        height={4}
-                      />
                     </View>
-                    <View style={styles.compactPerfCell}>
-                      <Text style={[styles.compactPerfLbl, { color: theme.textTertiary }]}>
-                        CPU TEMP
-                      </Text>
-                      <Text style={[styles.compactPerfVal, { color: theme.text }]}>
-                        {cpuTemp !== null ? `${Math.round(cpuTemp)}°C` : '—'}
-                      </Text>
-                      <AnimatedBar
-                        pct={tempRingPct}
-                        color={
-                          (cpuTemp ?? 0) >= 80
-                            ? theme.gruvRed
-                            : (cpuTemp ?? 0) >= 65
-                              ? theme.accent
-                              : theme.gruvGreen
-                        }
-                        height={4}
-                      />
-                    </View>
-                    <View style={styles.compactPerfCell}>
-                      <Text style={[styles.compactPerfLbl, { color: theme.textTertiary }]}>
-                        GPU TEMP
-                      </Text>
-                      <Text style={[styles.compactPerfVal, { color: theme.text }]}>
-                        {gpu?.temp_c != null ? `${gpu.temp_c}°C` : '—'}
-                      </Text>
-                      <AnimatedBar
-                        pct={gpu?.temp_c != null ? clampPct((gpu.temp_c / 95) * 100) : 0}
-                        color={
-                          (gpu?.temp_c ?? 0) >= 80
-                            ? theme.gruvRed
-                            : (gpu?.temp_c ?? 0) >= 65
-                              ? theme.accent
-                              : theme.gruvGreen
-                        }
-                        height={4}
-                      />
-                    </View>
-                  </View>
+                  ))}
                 </GlassCard>
               </Pressable>
             </Animated.View>
@@ -1206,22 +1239,72 @@ export function ControlScreen({
                 COPIAS Y DISCOS
               </Text>
               <GlassCard radius={20} contentStyle={styles.groupedCard}>
-                {(snap?.discos ?? []).map((disk, idx) => (
-                  <FlatMetricRow
-                    key={disk.punto}
-                    isFirst={idx === 0}
-                    label={formatDiskLabel(disk.punto)}
-                    valueText={`${disk.usado_gb.toFixed(0)}/${disk.total_gb.toFixed(0)} GB · ${disk.libre_gb.toFixed(0)} GB libres`}
-                    pct={disk.pct}
-                    color={
-                      disk.pct >= 88
-                        ? theme.gruvRed
-                        : disk.pct >= 75
-                          ? theme.gruvYellow
-                          : theme.gruvGreen
-                    }
-                  />
-                ))}
+                {(snap?.discos ?? []).map((disk, idx) => {
+                  const color =
+                    disk.pct >= 90 ? theme.danger : disk.pct >= 75 ? theme.warning : theme.success;
+                  return (
+                    <View
+                      key={disk.punto}
+                      style={{
+                        padding: 16,
+                        gap: 11,
+                        borderTopWidth: idx ? StyleSheet.hairlineWidth : 0,
+                        borderTopColor: theme.separator,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Ionicons name="server-outline" size={18} color={theme.textSecondary} />
+                        <Text
+                          numberOfLines={1}
+                          style={{ flex: 1, fontSize: 16, fontWeight: '600', color: theme.text }}
+                        >
+                          {formatDiskLabel(disk.punto)}
+                        </Text>
+                        <View
+                          style={{
+                            backgroundColor: color + '24',
+                            paddingHorizontal: 8,
+                            paddingVertical: 4,
+                            borderRadius: 14,
+                          }}
+                        >
+                          <Text style={{ color: theme.text, fontSize: 11, fontWeight: '600' }}>
+                            {disk.pct >= 90 ? 'Crítico' : disk.pct >= 75 ? 'Atención' : 'Normal'}
+                          </Text>
+                        </View>
+                        <Text style={[styles.telemetryValue, { color: theme.text }]}>
+                          {Math.round(disk.pct)}%
+                        </Text>
+                      </View>
+                      <AnimatedBar pct={disk.pct} height={10} color={color} />
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        {(
+                          [
+                            ['Usado', disk.usado_gb],
+                            ['Libre', disk.libre_gb],
+                            ['Total', disk.total_gb],
+                          ] as const
+                        ).map(([label, gb]) => (
+                          <View key={label} style={{ flex: 1, gap: 3 }}>
+                            <Text style={{ fontSize: 11, color: theme.textSecondary }}>{label}</Text>
+                            <Text
+                              adjustsFontSizeToFit
+                              numberOfLines={1}
+                              style={{
+                                fontSize: 13,
+                                fontVariant: ['tabular-nums'],
+                                fontWeight: '600',
+                                color: theme.text,
+                              }}
+                            >
+                              {gb.toFixed(1)} GB
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  );
+                })}
                 <Pressable
                   onPress={() => setNetworkFilesOpen(true)}
                   style={[
@@ -1232,14 +1315,8 @@ export function ControlScreen({
                     },
                   ]}
                 >
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.taskName, { color: theme.text }]}>
-                      Copias & Snapshots (/srv/datos)
-                    </Text>
-                    <Text style={[styles.secMeta, { color: theme.textTertiary }]}>
-                      Explorar carpetas de copias, Syncthing y snapshots
-                    </Text>
-                  </View>
+                  <Ionicons name="folder-open-outline" size={21} color={theme.accent}/>
+                  <Text style={[styles.taskName,{color:theme.text}]}>Copias y snapshots</Text>
                   <Ionicons
                     name="chevron-forward"
                     size={16}
@@ -3380,21 +3457,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
   },
-  compactPerfGrid: {
+  telemetryRow: {
     flexDirection: 'row',
-    gap: 14,
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
   },
-  compactPerfCell: {
-    flex: 1,
-    gap: 5,
-  },
-  compactPerfLbl: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.6,
-  },
-  compactPerfVal: {
-    fontSize: 16,
+  telemetryValue: {
+    fontSize: 22,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },

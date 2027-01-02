@@ -82,7 +82,11 @@ struct KairosTimelineProvider: TimelineProvider {
 }
 
 extension Color {
-    static let kairosOrange = Color(red: 0.996, green: 0.502, blue: 0.098)
+    static let kairosOrange = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 1, green: 0.76, blue: 0.43, alpha: 1)
+            : UIColor(red: 0.59, green: 0.27, blue: 0.06, alpha: 1)
+    })
 }
 
 private struct KairosWidgetView: View {
@@ -105,10 +109,16 @@ private struct KairosWidgetView: View {
 
     private var backdrop: some View {
         ZStack {
-            Color(uiColor: .systemBackground)
-            LinearGradient(colors: [Color.kairosOrange.opacity(scheme == .dark ? 0.045 : 0.035),
-                                    Color(uiColor: .secondarySystemBackground).opacity(0.55)],
-                           startPoint: .topTrailing, endPoint: .bottomLeading)
+            LinearGradient(
+                colors: scheme == .dark
+                    ? [Color(red: 0.11, green: 0.15, blue: 0.23), Color(red: 0.05, green: 0.08, blue: 0.14)]
+                    : [Color(red: 1, green: 0.99, blue: 0.96), Color(red: 0.93, green: 0.95, blue: 0.98)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+            RadialGradient(colors: [.orange.opacity(scheme == .dark ? 0.14 : 0.09), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 145)
+            RadialGradient(colors: [.blue.opacity(0.09), .clear],
+                           center: .bottomTrailing, startRadius: 0, endRadius: 115)
         }
     }
 

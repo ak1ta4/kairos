@@ -116,6 +116,18 @@ private func kairosHomeReminderBuckets(
 
 // MARK: - Shared editorial chart pieces
 
+private struct HomeSymbol: View {
+    let name: String
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(Color.kairosOrange)
+            .frame(width: 21, height: 18)
+            .background(Color.kairosOrange.opacity(0.14), in: Capsule())
+            .accessibilityHidden(true)
+    }
+}
+
 private struct KairosHomeRing: View {
     let fraction: Double
     let tint: Color
@@ -132,7 +144,7 @@ private struct KairosHomeRing: View {
                 .stroke(Color.primary.opacity(0.10), lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: CGFloat(clamped))
-                .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .stroke(AngularGradient(colors: [tint.opacity(0.65), tint], center: .center), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             VStack(spacing: 0) {
                 Text(value)
@@ -307,10 +319,11 @@ struct KairosHomelabHome: View {
 
     private var header: some View {
         HStack(spacing: 5) {
+            HomeSymbol(name: "server.rack")
             Text("Homelab").font(.system(size: 14, weight: .bold))
             Spacer(minLength: 2)
-            Circle().fill(Color.kairosOrange).frame(width: 7, height: 7)
-                .shadow(color: Color.kairosOrange.opacity(0.45), radius: 4)
+            Circle().fill(Color.green).frame(width: 7, height: 7)
+                .overlay(Circle().stroke(Color.green.opacity(0.22), lineWidth: 4))
                 .accessibilityLabel("En línea")
         }
         .lineLimit(1)
@@ -324,11 +337,25 @@ struct KairosHomelabHome: View {
         stats.gpu_temp_c.map { "\($0) °C" } ?? "—"
     }
 
-    private func metric(_ name: String, _ value: String) -> some View {
+    @Environment(\.colorScheme) private var scheme
+    private var healthy: Color {
+        scheme == .dark ? .mint : Color(red: 0.04, green: 0.4, blue: 0.32)
+    }
+    private var dockerTint: Color {
+        guard stats.docker_total > 0 else { return .secondary }
+        return stats.docker_running == stats.docker_total ? healthy : .kairosOrange
+    }
+    private var gpuTint: Color {
+        guard let degrees = stats.gpu_temp_c else { return .secondary }
+        if degrees >= 80 { return scheme == .dark ? .orange : Color(red: 0.72, green: 0.15, blue: 0.09) }
+        return degrees >= 65 ? .kairosOrange : healthy
+    }
+
+    private func metric(_ name: String, _ value: String, tint: Color = .primary) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
             Spacer(minLength: 0)
-            Text(value).font(.system(size: 17, weight: .bold, design: .rounded))
+            Text(value).foregroundStyle(tint).font(.system(size: 17, weight: .bold, design: .rounded))
                 .monospacedDigit().minimumScaleFactor(0.68)
         }
         .lineLimit(1)
@@ -338,9 +365,9 @@ struct KairosHomelabHome: View {
         VStack(spacing: 3) {
             header
             Spacer(minLength: 2)
-            metric("Docker", docker)
+            metric("Docker", docker, tint: dockerTint)
             metric("RAM", kairosHomePct(stats.ram_pct))
-            metric("GPU", temperature)
+            metric("GPU", temperature, tint: gpuTint)
         }
     }
 
@@ -353,8 +380,8 @@ struct KairosHomelabHome: View {
                                value: kairosHomePct(stats.ram_pct), label: "RAM", size: 72, lineWidth: 6)
                     .padding(.horizontal, 6)
                 VStack(spacing: 3) {
-                    metric("Docker", docker)
-                    metric("GPU", temperature)
+                    metric("Docker", docker, tint: dockerTint)
+                    metric("GPU", temperature, tint: gpuTint)
                     metric("RAM libre", kairosHomeNumber(max(0, stats.ram_total_gb - stats.ram_used_gb), digits: 1) + " GB")
                 }
             }
@@ -399,9 +426,7 @@ struct KairosSpendingHome: View {
     private var smallLayout: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
-                Image(systemName: "creditcard.fill")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Color.kairosOrange)
+                HomeSymbol(name: "creditcard.fill")
                 Text("Consumos").lineLimit(1).minimumScaleFactor(0.8)
                     .font(.system(size: 9.5, weight: .semibold))
                     .tracking(0.2)
@@ -547,9 +572,7 @@ struct KairosRemindersHome: View {
     private var smallLayout: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
-                Image(systemName: "bell.fill")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Color.kairosOrange)
+                HomeSymbol(name: "bell.fill")
                 Text("RECORDATORIOS")
                     .font(.system(size: 9.5, weight: .semibold))
                     .tracking(1.1)
@@ -602,9 +625,7 @@ struct KairosRemindersHome: View {
     private var mediumLayout: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
-                Image(systemName: "bell.fill")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Color.kairosOrange)
+                HomeSymbol(name: "bell.fill")
                 Text("RECORDATORIOS")
                     .font(.system(size: 9.5, weight: .semibold))
                     .tracking(1.1)

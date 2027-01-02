@@ -311,7 +311,6 @@ export function RemindersScreen({
   // Filter, sorting & composer state
   const [filter, setFilter] = useState<ReminderFilter>('pending');
   const [sortMode, setSortMode] = useState<ReminderSortMode>('manual');
-  const [reordering, setReordering] = useState(false);
   const [orderFeedback, setOrderFeedback] = useState<string | null>(null);
   const [newText, setNewText] = useState('');
   const [newPriority, setNewPriority] = useState<PriorityChoice>('medium');
@@ -551,7 +550,6 @@ export function RemindersScreen({
 
   function startEdit(item: Reminder) {
     Haptics.selectionAsync().catch(() => {});
-    setReordering(false);
     setEditingId(item.id);
     setEditText(item.text);
     setEditDate(dueDateToLocalYMD(item.due_at));
@@ -603,21 +601,11 @@ export function RemindersScreen({
     sortModeTouchedRef.current = true;
     setSortMode(next);
     setOrderFeedback(null);
-    if (next !== 'manual') setReordering(false);
     const url = serverUrl || (await getStoredServerUrl().catch(() => ''));
     const saved = url && (await saveReminderSortMode(url, userId, next));
     if (!saved && mountedRef.current) {
       setOrderFeedback('El modo no se pudo guardar en este dispositivo.');
     }
-  }
-
-  function toggleReordering() {
-    if (sortMode !== 'manual') return;
-    setReordering((prev) => {
-      const next = !prev;
-      if (next) cancelEdit();
-      return next;
-    });
   }
 
   function handleMove(id: number, destination: number) {
@@ -743,7 +731,7 @@ export function RemindersScreen({
         onLayout={(e) => {
           scrollHeightRef.current = e.nativeEvent.layout.height;
         }}
-        scrollEnabled={!reordering && !drag.isDragging}
+        scrollEnabled={!drag.isDragging}
         contentContainerStyle={[
           styles.scrollContent,
           {
@@ -922,40 +910,6 @@ export function RemindersScreen({
             <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
               RECORDATORIOS
             </Text>
-            {sortMode === 'manual' && (
-              <Pressable
-                onPress={toggleReordering}
-                hitSlop={6}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  reordering
-                    ? 'Terminar de reordenar recordatorios'
-                    : 'Reordenar recordatorios'
-                }
-                style={({ pressed }) => [
-                  styles.miniActionPill,
-                  {
-                    backgroundColor: reordering ? theme.accent : theme.glassFillSubtle,
-                    borderColor: reordering ? theme.accent : theme.glassBorder,
-                    opacity: pressed ? 0.72 : 1,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name={reordering ? 'checkmark' : 'swap-vertical'}
-                  size={12}
-                  color={reordering ? theme.accentText : theme.textSecondary}
-                />
-                <Text
-                  style={[
-                    styles.miniActionText,
-                    { color: reordering ? theme.accentText : theme.textSecondary },
-                  ]}
-                >
-                  {reordering ? 'Listo' : 'Reordenar'}
-                </Text>
-              </Pressable>
-            )}
           </View>
 
           {/* Segmented Filter Pills */}
@@ -983,11 +937,11 @@ export function RemindersScreen({
               <Text style={[styles.orderHint, { color: theme.textTertiary }]}>
                 Orden automático por prioridad. Tu orden manual se conserva.
               </Text>
-            ) : reordering ? (
-              <Text style={[styles.orderHint, { color: theme.textSecondary }]}>
-                Arrastra un aviso hasta su nueva posición.
+            ) : (
+              <Text style={[styles.orderHint, { color: theme.textTertiary }]}>
+                Toca el texto para editar · mantén pulsado para mover.
               </Text>
-            ) : null}
+            )}
             {orderFeedback ? (
               <Text style={[styles.orderHint, { color: theme.warning }]}>
                 {orderFeedback}
@@ -1093,7 +1047,7 @@ export function RemindersScreen({
             <GlassCard
               radius={20}
               contentStyle={styles.listCard}
-              allowOverflow={reordering || drag.isDragging}
+              allowOverflow={drag.isDragging}
             >
               {filteredReminders.length === 0 ? (
                 <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
@@ -1120,12 +1074,34 @@ export function RemindersScreen({
                       drag={drag}
                       id={item.id}
                       index={idx}
-                      enabled={sortMode === 'manual' && editingId === null}
-                      immediate={reordering}
+                      dragEnabled={sortMode === 'manual' && editingId === null}
                       onDrop={handleMove}
+                      onPressBody={!isEditing ? () => startEdit(item) : undefined}
                       onRowLayout={(layout) => {
                         rowLayoutsRef.current[item.id] = layout;
                       }}
+                      leading={
+                        !isEditing ? (
+                          <Pressable
+                            onPress={() => toggleDone(item)}
+                            hitSlop={8}
+                            style={[styles.checkWrap, styles.leadingCheck]}
+                            accessibilityLabel={
+                              item.done
+                                ? `Marcar "${item.text}" como pendiente`
+                                : `Completar "${item.text}"`
+                            }
+                          >
+                            <Ionicons
+                              name={
+                                item.done ? 'checkmark-circle' : 'ellipse-outline'
+                              }
+                              size={24}
+                              color={item.done ? theme.gruvGreen : pColor}
+                            />
+                          </Pressable>
+                        ) : undefined
+                      }
                     >
                       <View
                         style={[
@@ -1187,6 +1163,32 @@ export function RemindersScreen({
                               </Text>
                             ) : null}
                             <View style={styles.editActions}>
+                              <Pressable
+                                onPress={() => handleDelete(item.id)}
+                                disabled={savingEdit}
+                                hitSlop={6}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Eliminar "${item.text}"`}
+                                style={({ pressed }) => [
+                                  styles.editDeleteBtn,
+                                  {
+                                    backgroundColor: theme.dangerSoft,
+                                    borderColor: theme.danger,
+                                    opacity: savingEdit ? 0.45 : pressed ? 0.72 : 1,
+                                  },
+                                ]}
+                              >
+                                <Ionicons
+                                  name="trash-outline"
+                                  size={16}
+                                  color={theme.danger}
+                                />
+                                <Text
+                                  style={[styles.editDeleteText, { color: theme.danger }]}
+                                >
+                                  Eliminar
+                                </Text>
+                              </Pressable>
                               <GlassButton
                                 label="Cancelar"
                                 compact
@@ -1206,132 +1208,73 @@ export function RemindersScreen({
                             </View>
                           </View>
                         ) : (
-                          <>
-                            {reordering ? (
+                          <View
+                            style={styles.rowBody}
+                            accessible
+                            accessibilityRole="button"
+                            accessibilityLabel={item.text}
+                            accessibilityHint="Toca para editar o eliminar. En modo Manual, mantén pulsado para mover."
+                            accessibilityActions={[
+                              ...(sortMode === 'manual' && canMoveUp
+                                ? [{ name: 'increment', label: 'Subir' }]
+                                : []),
+                              ...(sortMode === 'manual' && canMoveDown
+                                ? [{ name: 'decrement', label: 'Bajar' }]
+                                : []),
+                            ]}
+                            onAccessibilityAction={({ nativeEvent }) => {
+                              if (
+                                sortMode === 'manual' &&
+                                nativeEvent.actionName === 'increment' &&
+                                canMoveUp
+                              )
+                                handleMove(item.id, idx - 1);
+                              if (
+                                sortMode === 'manual' &&
+                                nativeEvent.actionName === 'decrement' &&
+                                canMoveDown
+                              )
+                                handleMove(item.id, idx + 1);
+                            }}
+                          >
+                            <Text
+                              style={[
+                                styles.rowText,
+                                {
+                                  color: item.done ? theme.textTertiary : theme.text,
+                                  textDecorationLine: item.done
+                                    ? 'line-through'
+                                    : 'none',
+                                },
+                              ]}
+                            >
+                              {item.text}
+                            </Text>
+                            <View style={styles.rowMetaLine}>
                               <View
-                                style={styles.reorderGrip}
-                                accessible
-                                accessibilityRole="adjustable"
-                                accessibilityLabel={item.text}
-                                accessibilityHint="Desliza hacia arriba o abajo para cambiar la posición"
-                                accessibilityActions={[
-                                  ...(canMoveUp
-                                    ? [{ name: 'increment', label: 'Subir' }]
-                                    : []),
-                                  ...(canMoveDown
-                                    ? [{ name: 'decrement', label: 'Bajar' }]
-                                    : []),
-                                ]}
-                                onAccessibilityAction={({ nativeEvent }) => {
-                                  if (nativeEvent.actionName === 'increment' && canMoveUp)
-                                    handleMove(item.id, idx - 1);
-                                  if (
-                                    nativeEvent.actionName === 'decrement' &&
-                                    canMoveDown
-                                  )
-                                    handleMove(item.id, idx + 1);
-                                }}
-                              >
-                                <Ionicons
-                                  name="reorder-three-outline"
-                                  size={20}
-                                  color={theme.textTertiary}
-                                />
-                              </View>
-                            ) : (
-                              <Pressable
-                                onPress={() => toggleDone(item)}
-                                hitSlop={8}
-                                style={styles.checkWrap}
-                                accessibilityLabel={
-                                  item.done
-                                    ? `Marcar "${item.text}" como pendiente`
-                                    : `Completar "${item.text}"`
-                                }
-                              >
-                                <Ionicons
-                                  name={
-                                    item.done ? 'checkmark-circle' : 'ellipse-outline'
-                                  }
-                                  size={24}
-                                  color={item.done ? theme.gruvGreen : pColor}
-                                />
-                              </Pressable>
-                            )}
-                            <View style={styles.rowBody}>
-                              <Text
                                 style={[
-                                  styles.rowText,
-                                  {
-                                    color: item.done ? theme.textTertiary : theme.text,
-                                    textDecorationLine: item.done
-                                      ? 'line-through'
-                                      : 'none',
-                                  },
+                                  styles.rowPriorityBadge,
+                                  { backgroundColor: `${pColor}22` },
                                 ]}
                               >
-                                {item.text}
-                              </Text>
-                              <View style={styles.rowMetaLine}>
-                                <View
+                                <Text
+                                  style={[styles.rowPriorityText, { color: pColor }]}
+                                >
+                                  {pMeta.label}
+                                </Text>
+                              </View>
+                              {dueYMD ? (
+                                <Text
                                   style={[
-                                    styles.rowPriorityBadge,
-                                    { backgroundColor: `${pColor}22` },
+                                    styles.rowMeta,
+                                    { color: theme.textSecondary },
                                   ]}
                                 >
-                                  <Text
-                                    style={[styles.rowPriorityText, { color: pColor }]}
-                                  >
-                                    {pMeta.label}
-                                  </Text>
-                                </View>
-                                {dueYMD ? (
-                                  <Text
-                                    style={[
-                                      styles.rowMeta,
-                                      { color: theme.textSecondary },
-                                    ]}
-                                  >
-                                    {formatShortLocalYMD(dueYMD, today)}
-                                  </Text>
-                                ) : null}
-                              </View>
+                                  {formatShortLocalYMD(dueYMD, today)}
+                                </Text>
+                              ) : null}
                             </View>
-                            {!reordering && (
-                              <View style={styles.rowActions}>
-                                <Pressable
-                                  onPress={() => startEdit(item)}
-                                  hitSlop={8}
-                                  style={({ pressed }) => [
-                                    styles.iconAction,
-                                    pressed && { opacity: 0.6 },
-                                  ]}
-                                  accessibilityLabel={`Editar "${item.text}"`}
-                                >
-                                  <Ionicons
-                                    name="create-outline"
-                                    size={18}
-                                    color={theme.textTertiary}
-                                  />
-                                </Pressable>
-                                <Pressable
-                                  onPress={() => handleDelete(item.id)}
-                                  hitSlop={8}
-                                  style={({ pressed }) => [
-                                    styles.iconAction,
-                                    pressed && { opacity: 0.6 },
-                                  ]}
-                                  accessibilityLabel={`Eliminar "${item.text}"`}
-                                >
-                                  <Ionicons
-                                    name="trash-outline"
-                                    size={18}
-                                    color={theme.textTertiary}
-                                  />
-                                </Pressable>
-                              </View>
-                            )}
-                          </>
+                          </View>
                         )}
                       </View>
                     </DraggableReminder>
@@ -1701,10 +1644,28 @@ const styles = StyleSheet.create({
   },
   editActions: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
+  },
+  editDeleteBtn: {
+    minHeight: 38,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  editDeleteText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   editActionBtn: {
     flex: 1,
+  },
+  leadingCheck: {
+    marginRight: 10,
   },
   reorderGrip: {
     width: 28,

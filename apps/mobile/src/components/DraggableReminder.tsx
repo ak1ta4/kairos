@@ -1,58 +1,104 @@
-import React, { useEffect, useState } from 'react';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import React, { useEffect, useRef, useState } from 'react';
+import { type GestureResponderEvent, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
 import * as Haptics from 'expo-haptics';
 import type { Reminder } from '../types';
 import { useTheme } from '../theme';
 
-const tick = () => {
-  Haptics.selectionAsync().catch(() => {});
-};
+const HOLD_DELAY_MS = 250;
+const MOVE_CANCEL_PX = 8;
 
 export function useReminderDrag(rows: Reminder[]) {
-  const [isDragging, setDragging] = useState(false);
+  const [draggingId, setDraggingId] = useState<number | null>(null);
   const heights = useSharedValue<Record<number, number>>({});
   const ids = useSharedValue<number[]>([]);
   const groups = useSharedValue<boolean[]>([]);
   const source = useSharedValue(-1);
   const target = useSharedValue(-1);
   const offset = useSharedValue(0);
+  const activeIdRef = useRef<number | null>(null);
+  const heightsRef = useRef<Record<number, number>>({});
+  const rowsRef = useRef<Reminder[]>(rows);
 
   useEffect(() => {
+    rowsRef.current = rows;
     ids.value = rows.map((r) => r.id);
     groups.value = rows.map((r) => r.done);
   }, [rows, ids, groups]);
 
-  return { isDragging, setDragging, heights, ids, groups, source, target, offset };
+  return {
+    isDragging: draggingId !== null,
+    draggingId,
+    setDraggingId,
+    activeIdRef,
+    heights,
+    heightsRef,
+    rowsRef,
+    ids,
+    groups,
+    source,
+    target,
+    offset,
+  };
 }
 
 type Props = React.PropsWithChildren<{
   drag: ReturnType<typeof useReminderDrag>;
   id: number;
   index: number;
-  enabled: boolean;
-  immediate: boolean;
+  dragEnabled: boolean;
   onDrop: (id: number, destination: number) => void;
+  onPressBody?: () => void;
   onRowLayout?: (layout: { y: number; height: number }) => void;
+  leading?: React.ReactNode;
 }>;
 
+// Pure long-press drag driven directly by row touch events + Reanimated
+// transforms, avoiding RNGH/ScrollView gesture races on iOS.
 export function DraggableReminder({
   drag,
   id,
   index,
-  enabled,
-  immediate,
+  dragEnabled,
   onDrop,
+  onPressBody,
   onRowLayout,
+  leading,
   children,
 }: Props) {
   const { theme } = useTheme();
-  const { heights, ids, groups, source, target, offset, setDragging } = drag;
+  const {
+    heights,
+    heightsRef,
+    rowsRef,
+    source,
+    target,
+    offset,
+    activeIdRef,
+    setDraggingId,
+  } = drag;
+
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startRef = useRef({ x: 0, y: 0, moved: false, grabbed: false, dest: index });
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      if (activeIdRef.current === id) {
+        activeIdRef.current = null;
+        source.value = -1;
+        target.value = -1;
+        offset.value = 0;
+      }
+    };
+  }, [activeIdRef, id, offset, source, target]);
 
   useEffect(() => {
     if (source.value === -1) {
@@ -60,85 +106,120 @@ export function DraggableReminder({
     }
   }, [index, source, offset]);
 
-  const start = () => {
-    setDragging(true);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+  const clearTimer = () => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
   };
-  const finish = (destination: number) => {
-    if (destination !== index) onDrop(id, destination);
+
+  const resetVisuals = () => {
+    activeIdRef.current = null;
     source.value = -1;
     target.value = -1;
     offset.value = 0;
-    setDragging(false);
+    if (mountedRef.current) setDraggingId(null);
   };
 
-  const pan = Gesture.Pan()
-    .enabled(enabled)
-    .maxPointers(1)
-    .shouldCancelWhenOutside(false);
-  if (immediate) pan.activeOffsetY([-3, 3]);
-  else pan.activateAfterLongPress(260);
+  const computeDestination = (dy: number) => {
+    const list = rowsRef.current;
+    const hMap = heightsRef.current;
+    const origin = list[index];
+    if (!origin) return { destination: index, clampedDy: 0 };
 
-  pan
-    .onStart(() => {
-      'worklet';
-      if (source.value !== -1) return;
+    const step = dy < 0 ? -1 : 1;
+    let distance = 0;
+    let destination = index;
+    for (let i = index + step; i >= 0 && i < list.length; i += step) {
+      if (list[i].done !== origin.done) break;
+      const h = hMap[list[i].id];
+      if (!h) break;
+      if (Math.abs(dy) >= distance + h / 2) destination = i;
+      distance += h;
+      if (distance >= Math.abs(dy)) break;
+    }
+    return {
+      destination,
+      clampedDy: step * Math.min(distance, Math.abs(dy)),
+    };
+  };
+
+  const handleTouchStart = (e: GestureResponderEvent) => {
+    clearTimer();
+    const { pageX, pageY } = e.nativeEvent;
+    startRef.current = { x: pageX, y: pageY, moved: false, grabbed: false, dest: index };
+    if (!dragEnabled || activeIdRef.current !== null) return;
+
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      if (!mountedRef.current || startRef.current.moved || activeIdRef.current !== null) {
+        return;
+      }
+      startRef.current.grabbed = true;
+      startRef.current.dest = index;
+      activeIdRef.current = id;
       offset.value = 0;
       target.value = index;
       source.value = index;
-      scheduleOnRN(start);
-    })
-    .onUpdate((event) => {
-      'worklet';
-      if (source.value !== index) return;
-      const listIds = ids.value;
-      const listGroups = groups.value;
-      const dy = event.translationY;
-      const step = dy < 0 ? -1 : 1;
-      let distance = 0;
-      let destination = index;
-      // The leading edge crosses each neighbour's midpoint in layout space.
-      // Transforms never feed back into the measured heights.
-      for (let i = index + step; i >= 0 && i < listIds.length; i += step) {
-        if (listGroups[i] !== listGroups[index]) break;
-        const height = heights.value[listIds[i]];
-        if (!height) break;
-        if (Math.abs(dy) >= distance + height / 2) destination = i;
-        distance += height;
-        if (distance >= Math.abs(dy)) break;
+      setDraggingId(id);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    }, HOLD_DELAY_MS);
+  };
+
+  const handleTouchMove = (e: GestureResponderEvent) => {
+    const st = startRef.current;
+    const dx = Math.abs(e.nativeEvent.pageX - st.x);
+    const dy = e.nativeEvent.pageY - st.y;
+
+    if (!st.grabbed) {
+      if (dx > MOVE_CANCEL_PX || Math.abs(dy) > MOVE_CANCEL_PX) {
+        st.moved = true;
+        clearTimer();
       }
-      offset.value = step * Math.min(distance, Math.abs(dy));
-      if (destination !== target.value) {
-        target.value = destination;
-        scheduleOnRN(tick);
+      return;
+    }
+
+    const { destination, clampedDy } = computeDestination(dy);
+    offset.value = clampedDy;
+    if (destination !== st.dest) {
+      st.dest = destination;
+      target.value = destination;
+      Haptics.selectionAsync().catch(() => {});
+    }
+  };
+
+  const handleTouchEnd = () => {
+    clearTimer();
+    const st = startRef.current;
+    if (st.grabbed) {
+      const dest = st.dest;
+      st.grabbed = false;
+      resetVisuals();
+      if (dest !== index) {
+        onDrop(id, dest);
       }
-    })
-    .onFinalize((_, success) => {
-      'worklet';
-      if (source.value !== index) return;
-      const listIds = ids.value;
-      const destination = success ? target.value : index;
-      if (destination === index) {
-        offset.value = withSpring(0, { damping: 26, stiffness: 360 });
-        scheduleOnRN(finish, index);
-        return;
-      }
-      const step = destination > index ? 1 : -1;
-      let landing = 0;
-      for (let i = index + step; i !== destination + step; i += step) {
-        landing += step * (heights.value[listIds[i]] ?? 0);
-      }
-      offset.value = withSpring(landing, { damping: 26, stiffness: 360 }, () => {
-        scheduleOnRN(finish, destination);
-      });
-    });
+      return;
+    }
+    if (!st.moved && onPressBody) {
+      onPressBody();
+    }
+  };
+
+  const handleTouchCancel = () => {
+    clearTimer();
+    if (startRef.current.grabbed) {
+      startRef.current.grabbed = false;
+      resetVisuals();
+    }
+  };
 
   const surface = theme.isDark ? theme.sheetFill : theme.glassFillStrong;
+  const accentBorder = theme.accentBorder;
   const style = useAnimatedStyle(() => {
     const from = source.value;
     const to = target.value;
     const active = from === index;
-    const listIds = ids.value;
+    const listIds = drag.ids.value;
     const shift =
       from < 0
         ? 0
@@ -147,12 +228,14 @@ export function DraggableReminder({
           : index < from && index >= to
             ? 1
             : 0;
-    const spring = { damping: 24, stiffness: 330 };
+    const spring = { damping: 24, stiffness: 340 };
     return {
-      zIndex: active ? 20 : 0,
+      zIndex: active ? 25 : 0,
       elevation: active ? 8 : 0,
       backgroundColor: active ? surface : 'transparent',
-      shadowOpacity: active ? 0.24 : 0,
+      borderWidth: active ? 1 : 0,
+      borderColor: active ? accentBorder : 'transparent',
+      shadowOpacity: active ? 0.28 : 0,
       transform: [
         {
           translateY: active
@@ -161,25 +244,35 @@ export function DraggableReminder({
               ? 0
               : withSpring(shift * (heights.value[listIds[from]] ?? 0), spring),
         },
-        { scale: withSpring(active ? 1.02 : 1, spring) },
+        { scale: withSpring(active ? 1.022 : 1, spring) },
       ],
     };
-  }, [index, surface]);
+  }, [index, surface, accentBorder]);
 
   return (
-    <GestureDetector gesture={pan}>
-      <Animated.View
-        onLayout={({ nativeEvent: { layout } }) => {
-          heights.value = { ...heights.value, [id]: layout.height };
-          onRowLayout?.({ y: layout.y, height: layout.height });
-        }}
-        style={[
-          { borderRadius: 14, shadowRadius: 12, shadowOffset: { width: 0, height: 6 } },
-          style,
-        ]}
-      >
-        {children}
-      </Animated.View>
-    </GestureDetector>
+    <Animated.View
+      onLayout={({ nativeEvent: { layout } }) => {
+        heightsRef.current[id] = layout.height;
+        heights.value = { ...heights.value, [id]: layout.height };
+        onRowLayout?.({ y: layout.y, height: layout.height });
+      }}
+      style={[
+        { borderRadius: 14, shadowRadius: 14, shadowOffset: { width: 0, height: 8 } },
+        style,
+      ]}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        {leading}
+        <View
+          style={{ flex: 1 }}
+          onTouchStart={onPressBody || dragEnabled ? handleTouchStart : undefined}
+          onTouchMove={onPressBody || dragEnabled ? handleTouchMove : undefined}
+          onTouchEnd={onPressBody || dragEnabled ? handleTouchEnd : undefined}
+          onTouchCancel={onPressBody || dragEnabled ? handleTouchCancel : undefined}
+        >
+          {children}
+        </View>
+      </View>
+    </Animated.View>
   );
 }

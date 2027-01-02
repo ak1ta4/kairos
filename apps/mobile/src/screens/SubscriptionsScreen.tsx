@@ -1,3 +1,4 @@
+import Motion, { FadeInDown, LinearTransition } from 'react-native-reanimated';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -862,7 +863,10 @@ export function SubscriptionsScreen({
         }
       >
         {/* 1. Top Total Block */}
-        <View style={styles.topTotalBlock}>
+        <Motion.View
+          entering={FadeInDown.delay(0).springify().damping(18).stiffness(160)}
+          style={styles.topTotalBlock}
+        >
           {offline && (
             <View
               style={[
@@ -925,7 +929,7 @@ export function SubscriptionsScreen({
               </View>
             ) : null}
           </View>
-        </View>
+        </Motion.View>
 
         {error ? (
           <GlassCard radius={20}>
@@ -936,7 +940,10 @@ export function SubscriptionsScreen({
         ) : null}
 
         {/* 2. Spiral-Bound Desk Calendar Card */}
-        <View style={styles.deskCalendarOuter}>
+        <Motion.View
+          entering={FadeInDown.delay(45).springify().damping(18).stiffness(160)}
+          style={styles.deskCalendarOuter}
+        >
           <SpiralBindingHeader isDark={theme.isDark} />
 
           <View
@@ -1230,10 +1237,14 @@ export function SubscriptionsScreen({
               },
             ]}
           />
-        </View>
+        </Motion.View>
 
         {/* 3. "Próximos" Section */}
-        <View style={styles.upcomingSection}>
+        <Motion.View
+          entering={FadeInDown.delay(90).springify().damping(18).stiffness(160)}
+          layout={LinearTransition.duration(180)}
+          style={styles.upcomingSection}
+        >
           <View style={styles.sectionHeaderRow}>
             <Text style={[styles.sectionTitle, { color: theme.text }]}>
               Próximos
@@ -1341,10 +1352,14 @@ export function SubscriptionsScreen({
               })}
             </View>
           )}
-        </View>
+        </Motion.View>
 
         {/* 4. "Gastos rápidos" Section */}
-        <View style={styles.upcomingSection}>
+        <Motion.View
+          entering={FadeInDown.delay(135).springify().damping(18).stiffness(160)}
+          layout={LinearTransition.duration(180)}
+          style={styles.upcomingSection}
+        >
           <View style={styles.sectionHeaderRow}>
             <View style={[styles.expenseHeaderLeft, { flex: 1, flexShrink: 1, marginRight: 8 }]}>
               <Text
@@ -1497,7 +1512,7 @@ export function SubscriptionsScreen({
               })}
             </View>
           )}
-        </View>
+        </Motion.View>
       </ScrollView>
 
       {/* Day Breakdown Sheet (Subscriptions + Quick Expenses) */}

@@ -104,13 +104,13 @@ export function GlassButton({
     : variant === 'danger'
       ? theme.danger
       : variant === 'success'
-        ? theme.success
+        ? (theme.isDark ? theme.success : '#187038')
         : theme.glassFillStrong;
 
   const textColor = isPrimary
     ? theme.accentText
     : isSemantic
-      ? '#FFFFFF'
+      ? (theme.isDark ? '#101010' : '#FFFFFF')
       : theme.text;
 
   const borderColor = isPrimary

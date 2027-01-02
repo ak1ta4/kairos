@@ -308,9 +308,7 @@ function KairosShell() {
   const contentTopInset = insets.top + 64;
   const topFadeHeight = insets.top + 68;
   const bottomChromeHeight = Math.max(insets.bottom, 10) + 78;
-  const topFadeColors: readonly [string, string, string] = theme.isDark
-    ? ['#26262B', 'rgba(38,38,43,0.88)', 'rgba(38,38,43,0)']
-    : ['#F5F5F7', 'rgba(245,245,247,0.88)', 'rgba(245,245,247,0)'];
+  const topFadeColors = theme.topFade;
 
   return (
     <View style={styles.root}>

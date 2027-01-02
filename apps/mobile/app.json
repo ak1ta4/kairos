@@ -3,14 +3,14 @@
     "name": "Avalon",
     "slug": "kairos",
     "scheme": "kairos",
-    "version": "1.0.9",
+    "version": "1.0.10",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#141418"
+      "backgroundColor": "#11141C"
     },
     "runtimeVersion": {
       "policy": "appVersion"

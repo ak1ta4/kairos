@@ -10,7 +10,6 @@ import {
   Circle,
   Eye,
   EyeOff,
-  Pencil,
   Plus,
   Trash2,
   X,
@@ -763,12 +762,22 @@ export function RemindersView({ userId, refreshTick = 0 }: RemindersViewProps) {
                           aria-label="Texto del recordatorio"
                           className="input-field py-1.5 text-sm"
                         />
-                        <div className="flex flex-wrap items-start gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <DateField
                             value={editDueAt}
                             onChange={setEditDueAt}
                             ariaLabel="Fecha del recordatorio"
                           />
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(r.id)}
+                            disabled={editSaving}
+                            className="pressable inline-flex items-center gap-1 rounded-full border border-[#FB4934]/40 bg-[#FB4934]/12 px-3 py-1.5 text-xs font-semibold text-[var(--gruv-red)] transition-colors hover:bg-[#FB4934]/20 disabled:opacity-45"
+                            aria-label={`Eliminar ${r.text}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Eliminar
+                          </button>
                           <div className="ml-auto flex items-center gap-1.5">
                             <button
                               type="button"
@@ -791,7 +800,12 @@ export function RemindersView({ userId, refreshTick = 0 }: RemindersViewProps) {
                         </div>
                       </form>
                     ) : (
-                      <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => startEdit(r)}
+                        className="min-w-0 flex-1 text-left"
+                        title="Toca para editar o eliminar"
+                      >
                         <p
                           className={`break-words text-sm font-medium ${
                             r.done
@@ -813,7 +827,7 @@ export function RemindersView({ userId, refreshTick = 0 }: RemindersViewProps) {
                             </span>
                           )}
                         </div>
-                      </div>
+                      </button>
                     )}
                   </div>
 
@@ -840,15 +854,6 @@ export function RemindersView({ userId, refreshTick = 0 }: RemindersViewProps) {
                       )}
                       <button
                         type="button"
-                        onClick={() => startEdit(r)}
-                        className="pressable rounded-full p-2 text-[var(--text-tertiary)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
-                        title="Editar texto y fecha"
-                        aria-label={`Editar ${r.text}`}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
                         onClick={() => void toggleFeed(r)}
                         className={`pressable rounded-full p-2 transition-colors ${
                           r.show_in_feed
@@ -867,15 +872,6 @@ export function RemindersView({ userId, refreshTick = 0 }: RemindersViewProps) {
                         ) : (
                           <EyeOff className="h-4 w-4" />
                         )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(r.id)}
-                        className="pressable rounded-full p-2 text-[var(--text-tertiary)] transition-colors hover:bg-[#FB4934]/15 hover:text-[var(--gruv-red)]"
-                        title="Eliminar"
-                        aria-label={`Eliminar ${r.text}`}
-                      >
-                        <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
                   )}

@@ -15,7 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { api, getStoredServerUrl } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { scheduleLocalNotifications } from '../lib/notifications';
-import { useTheme, type ThemePreference } from '../theme';
+import { palettes, useTheme, type ThemePreference } from '../theme';
 import {
   GlassButton,
   GlassCard,
@@ -70,7 +70,7 @@ export function SettingsScreen({
   onRefreshWidgets,
   onLoggedOut,
 }: SettingsScreenProps) {
-  const { theme, preference, setPreference } = useTheme();
+  const { theme, preference, setPreference, palette, setPalette } = useTheme();
   const [syncingWidgets, setSyncingWidgets] = useState(false);
   const isAdmin = user.role === 'admin';
 
@@ -518,6 +518,54 @@ export function SettingsScreen({
               { key: 'light', label: 'Claro' },
             ]}
           />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {palettes.map((item) => {
+              const selected = palette === item.id;
+              const sample = item[theme.mode];
+              return (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  onPress={() => setPalette(item.id)}
+                  style={{
+                    flexBasis: '46%',
+                    flexGrow: 1,
+                    minHeight: 48,
+                    paddingHorizontal: 10,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    borderRadius: 14,
+                    borderWidth: 1,
+                    borderColor: selected ? theme.accent : theme.glassBorder,
+                    backgroundColor: selected ? theme.accentSoft : theme.glassFillSubtle,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', paddingLeft: 4 }}>
+                    {[sample.backdropGradient[0], sample.accent].map((color) => (
+                      <View
+                        key={color}
+                        style={{
+                          width: 17,
+                          height: 17,
+                          borderRadius: 9,
+                          marginLeft: -4,
+                          backgroundColor: color,
+                          borderWidth: 1,
+                          borderColor: theme.glassBorderStrong,
+                        }}
+                      />
+                    ))}
+                  </View>
+                  <Text style={{ flex: 1, fontSize: 13, fontWeight: '600', color: theme.text }}>
+                    {item.name}
+                  </Text>
+                  {selected && <Ionicons name="checkmark" size={15} color={theme.text} />}
+                </Pressable>
+              );
+            })}
+          </View>
         </GlassCard>
 
         {/* Cuenta, seguridad y servidor */}

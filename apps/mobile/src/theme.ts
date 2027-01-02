@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useContext, useMemo, useState } from 'react';
 import { useColorScheme } from 'react-native';
 
@@ -12,7 +13,8 @@ export interface LiquidTheme {
   sheetBlurIntensity: number;
   // Obsidian / Paper backdrop
   backdropGradient: readonly [string, string, string];
-  topSheen: string;
+  topFade: readonly [string, string, string];
+  ambient: string;
   // Architectural surfaces
   glassFill: string;
   glassFillStrong: string;
@@ -56,7 +58,8 @@ export const darkTheme: LiquidTheme = {
   blurIntensity: 36,
   sheetBlurIntensity: 56,
   backdropGradient: ['#26262B', '#17171B', '#0E0E11'] as const,
-  topSheen: 'rgba(254, 128, 25, 0.06)',
+  topFade: fade('#26262B'),
+  ambient: '#6892C4',
   glassFill: 'rgba(30, 30, 36, 0.78)',
   glassFillStrong: 'rgba(36, 36, 44, 0.88)',
   glassFillSubtle: 'rgba(255, 255, 255, 0.05)',
@@ -96,7 +99,8 @@ export const lightTheme: LiquidTheme = {
   blurIntensity: 55,
   sheetBlurIntensity: 72,
   backdropGradient: ['#F5F5F7', '#F5F5F7', '#EFEFF2'] as const,
-  topSheen: 'rgba(214, 93, 14, 0.03)',
+  topFade: fade('#F5F5F7'),
+  ambient: '#587EAE',
   glassFill: '#FFFFFF',
   glassFillStrong: '#FFFFFF',
   glassFillSubtle: 'rgba(0, 0, 0, 0.04)',
@@ -112,7 +116,7 @@ export const lightTheme: LiquidTheme = {
   accentMuted: '#AF3A03',
   accentSoft: 'rgba(214, 93, 14, 0.12)',
   accentBorder: 'rgba(214, 93, 14, 0.35)',
-  accentText: '#FFFFFF',
+  accentText: '#14110F',
   gruvYellow: '#D79921',
   gruvGreen: '#248A3D',
   gruvRed: '#D70015',
@@ -129,7 +133,106 @@ export const lightTheme: LiquidTheme = {
   shadowColor: '#000000',
 };
 
+function fade(base: string): LiquidTheme['topFade'] {
+  return [base, base + 'E0', base + '00'];
+}
+
+export const palettes = [
+  { id: 'classic', name: 'Clásico', dark: darkTheme, light: lightTheme },
+  {
+    id: 'avalon',
+    name: 'Avalon',
+    dark: tint(
+      darkTheme,
+      ['#172236', '#111A2B', '#0E1522'],
+      '#E5BD72',
+      '#5486CC',
+      '#182438',
+      '#EEF1F7'
+    ),
+    light: tint(
+      lightTheme,
+      ['#F6F4EE', '#F3F0E7', '#ECE8DC'],
+      '#9A7228',
+      '#4C76A8',
+      '#FFFEFA',
+      '#171511',
+      '#050505'
+    ),
+  },
+  {
+    id: 'mist',
+    name: 'Niebla',
+    dark: tint(
+      darkTheme,
+      ['#172929', '#122020', '#0F1A1A'],
+      '#64CFC0',
+      '#74AFC8',
+      '#192B2B',
+      '#ECF5F4'
+    ),
+    light: tint(
+      lightTheme,
+      ['#F2F6F5', '#EDF3F2', '#E5EEEC'],
+      '#0E7A6E',
+      '#568AA0',
+      '#FAFFFE',
+      '#101A19'
+    ),
+  },
+  {
+    id: 'ember',
+    name: 'Brasa',
+    dark: tint(
+      darkTheme,
+      ['#281E24', '#20171C', '#1A1317'],
+      '#EC8A6B',
+      '#6A80B8',
+      '#35252D',
+      '#FFF2EF'
+    ),
+    light: tint(
+      lightTheme,
+      ['#F9F5F2', '#F5EFEA', '#EFE7E1'],
+      '#B54C2E',
+      '#5C74A8',
+      '#FFFDFB',
+      '#1B1413'
+    ),
+  },
+] as const;
+type PaletteId = (typeof palettes)[number]['id'];
+
+function tint(
+  base: LiquidTheme,
+  backdropGradient: LiquidTheme['backdropGradient'],
+  accent: string,
+  ambient: string,
+  surface: string,
+  text: string,
+  accentText = base.isDark ? '#10131A' : '#FFFFFF'
+): LiquidTheme {
+  return {
+    ...base,
+    backdropGradient,
+    topFade: fade(backdropGradient[0]),
+    ambient,
+    text,
+    glassFill: surface + (base.isDark ? 'C9' : 'E6'),
+    glassFillStrong: surface + 'EE',
+    sheetFill: surface,
+    inputFill: base.isDark ? backdropGradient[1] : backdropGradient[2],
+    accent,
+    accentMuted: accent + 'CC',
+    accentSoft: accent + '24',
+    accentBorder: accent + '65',
+    accentText,
+  };
+}
+
 interface ThemeContextValue {
+  palette: PaletteId;
+  setPalette: (id: PaletteId) => void;
   preference: ThemePreference;
   setPreference: (pref: ThemePreference) => void;
   toggleTheme: () => void;
@@ -140,35 +243,41 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
-  const [preference, setPreference] = useState<ThemePreference>('dark');
+  const [preference, changeMode] = useState<ThemePreference>('dark');
+  const [palette, changePalette] = useState<PaletteId>('classic');
+  const [ready, setReady] = useState(false);
+  React.useEffect(() => {
+    AsyncStorage.multiGet(['themePaletteId', 'themePreference'])
+      .then(([[, id], [, mode]]) => {
+        changePalette(palettes.find((p) => p.id === id)?.id ?? 'classic');
+        if (mode === 'dark' || mode === 'light' || mode === 'system') changeMode(mode);
+      })
+      .catch(() => {})
+      .finally(() => setReady(true));
+  }, []);
 
   const resolved: ResolvedTheme =
-    preference === 'system'
-      ? systemScheme === 'light'
-        ? 'light'
-        : 'dark'
-      : preference;
+    preference === 'system' ? (systemScheme === 'light' ? 'light' : 'dark') : preference;
 
-  const value = useMemo<ThemeContextValue>(
-    () => ({
+  const value = useMemo<ThemeContextValue>(() => {
+    const setPreference = (mode: ThemePreference) => {
+      changeMode(mode);
+      AsyncStorage.setItem('themePreference', mode).catch(() => {});
+    };
+    return {
       preference,
       setPreference,
-      toggleTheme: () => {
-        setPreference((prev) => {
-          const current =
-            prev === 'system'
-              ? systemScheme === 'light'
-                ? 'light'
-                : 'dark'
-              : prev;
-          return current === 'dark' ? 'light' : 'dark';
-        });
+      palette,
+      setPalette(id) {
+        changePalette(id);
+        AsyncStorage.setItem('themePaletteId', id).catch(() => {});
       },
-      theme: resolved === 'light' ? lightTheme : darkTheme,
-    }),
-    [preference, resolved, systemScheme]
-  );
+      toggleTheme: () => setPreference(resolved === 'dark' ? 'light' : 'dark'),
+      theme: (palettes.find((p) => p.id === palette) ?? palettes[0])[resolved],
+    };
+  }, [preference, resolved, palette]);
 
+  if (!ready) return null;
   return React.createElement(ThemeContext.Provider, { value }, children);
 }
 

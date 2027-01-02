@@ -161,7 +161,7 @@ struct KairosAccessory: View {
             Spacer(minLength: 4)
             if let date = item.date {
                 Text(date)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 11, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
