@@ -50,12 +50,15 @@ export interface ScheduleResult {
   cancelled?: boolean;
 }
 
-async function cleanupCancelledNotifications(): Promise<void> {
-  try {
-    await Notifications.cancelAllScheduledNotificationsAsync();
-  } catch {
-    // Best-effort cleanup when logout/session change interrupts scheduling.
-  }
+async function cancelOwnNotifications(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await Promise.all(
+    ids.map((id) =>
+      Notifications.cancelScheduledNotificationAsync(id).catch(() => {
+        // Best-effort cleanup of notifications created by this aborted run only.
+      })
+    )
+  );
 }
 
 export async function scheduleLocalNotifications(
@@ -88,10 +91,11 @@ export async function scheduleLocalNotifications(
   }
 
   let scheduledCount = 0;
+  const ownNotificationIds: string[] = [];
 
   for (const sub of subscriptions) {
     if (!isStillValid()) {
-      await cleanupCancelledNotifications();
+      await cancelOwnNotifications(ownNotificationIds);
       return { permissionGranted: true, scheduledCount: 0, cancelled: true };
     }
     if (sub.status !== 'active' && sub.status !== 'trial') continue;
@@ -105,7 +109,7 @@ export async function scheduleLocalNotifications(
           ? 'mañana'
           : `en ${sub.remind_days_before} días`;
 
-    await Notifications.scheduleNotificationAsync({
+    const id = await Notifications.scheduleNotificationAsync({
       content: {
         title: `Cobro próximo: ${sub.name}`,
         body: `${sub.amount_eur.toFixed(2)} € (${daysLabel} · ${sub.next_charge_date})`,
@@ -117,8 +121,11 @@ export async function scheduleLocalNotifications(
         date: triggerDate,
       },
     });
+    if (typeof id === 'string' && id.length > 0) {
+      ownNotificationIds.push(id);
+    }
     if (!isStillValid()) {
-      await cleanupCancelledNotifications();
+      await cancelOwnNotifications(ownNotificationIds);
       return { permissionGranted: true, scheduledCount: 0, cancelled: true };
     }
     scheduledCount += 1;
@@ -126,14 +133,14 @@ export async function scheduleLocalNotifications(
 
   for (const rem of reminders) {
     if (!isStillValid()) {
-      await cleanupCancelledNotifications();
+      await cancelOwnNotifications(ownNotificationIds);
       return { permissionGranted: true, scheduledCount: 0, cancelled: true };
     }
     if (rem.done || !rem.due_at) continue;
     const dueDate = new Date(rem.due_at);
     if (Number.isNaN(dueDate.getTime()) || dueDate.getTime() <= Date.now()) continue;
 
-    await Notifications.scheduleNotificationAsync({
+    const id = await Notifications.scheduleNotificationAsync({
       content: {
         title: 'Recordatorio Avalon',
         body: rem.text,
@@ -145,8 +152,11 @@ export async function scheduleLocalNotifications(
         date: dueDate,
       },
     });
+    if (typeof id === 'string' && id.length > 0) {
+      ownNotificationIds.push(id);
+    }
     if (!isStillValid()) {
-      await cleanupCancelledNotifications();
+      await cancelOwnNotifications(ownNotificationIds);
       return { permissionGranted: true, scheduledCount: 0, cancelled: true };
     }
     scheduledCount += 1;

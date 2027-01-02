@@ -6,6 +6,7 @@ import {
   isSameMobileSession,
   rollbackReorderPositions,
   shouldApplyRemindersLoad,
+  syncLocalNotificationsForSession,
 } from '../src/lib/reminderSync.ts';
 
 function loadTranspiled(relPath, mocks) {
@@ -377,13 +378,15 @@ test('cache de suscripciones (calendar/expenses/subscriptions) descarta escritur
   assert.deepEqual(await cache.getSubscriptions(), [{ id: 2, name: 'Sub B' }]);
 });
 
-test('notifications aborta programación rezagada tras logout o cambio A -> B', async () => {
+test('notifications aborta programación rezagada tras logout sin borrar avisos de B', async () => {
   const permGate = createDeferred();
-  const scheduleGate = createDeferred();
+  const scheduleGateA = createDeferred();
   let holdPerm = false;
-  let holdFirstSchedule = false;
-  const scheduled = [];
-  let cancelCount = 0;
+  let holdNextSchedule = false;
+  let nextId = 1;
+  const active = new Map();
+  const cancelledIds = [];
+  let cancelAllCount = 0;
 
   const expoNotifications = {
     SchedulableTriggerInputTypes: { DATE: 'date' },
@@ -397,14 +400,22 @@ test('notifications aborta programación rezagada tras logout o cambio A -> B', 
     },
     requestPermissionsAsync: async () => ({ granted: true }),
     cancelAllScheduledNotificationsAsync: async () => {
-      cancelCount += 1;
+      cancelAllCount += 1;
+      active.clear();
+    },
+    cancelScheduledNotificationAsync: async (id) => {
+      cancelledIds.push(id);
+      active.delete(id);
     },
     scheduleNotificationAsync: async (req) => {
-      scheduled.push(req.content.body);
-      if (holdFirstSchedule) {
-        holdFirstSchedule = false;
-        await scheduleGate.promise;
+      const id = `notif-${nextId++}`;
+      const body = req.content.body;
+      if (holdNextSchedule) {
+        holdNextSchedule = false;
+        await scheduleGateA.promise;
       }
+      active.set(id, body);
+      return id;
     },
   };
 
@@ -416,7 +427,7 @@ test('notifications aborta programación rezagada tras logout o cambio A -> B', 
     {
       id: 1,
       name: 'Sub secreta A',
-      amount_eur: 9.99,
+      amount_eur: 7.5,
       status: 'active',
       next_charge_date: '2030-01-15',
       remind_days_before: 1,
@@ -430,6 +441,24 @@ test('notifications aborta programación rezagada tras logout o cambio A -> B', 
       due_at: '2030-01-10T10:00:00.000Z',
     },
   ];
+  const subsB = [
+    {
+      id: 2,
+      name: 'Sub nueva B',
+      amount_eur: 19.99,
+      status: 'active',
+      next_charge_date: '2030-02-15',
+      remind_days_before: 1,
+    },
+  ];
+  const remsB = [
+    {
+      id: 20,
+      text: 'Recordatorio nuevo B',
+      done: false,
+      due_at: '2030-02-10T10:00:00.000Z',
+    },
+  ];
 
   // Case 1: logout happens while awaiting notification permissions.
   const epochA1 = notifMod.getNotificationEpoch();
@@ -440,31 +469,45 @@ test('notifications aborta programación rezagada tras logout o cambio A -> B', 
   const res1 = await run1;
   assert.equal(res1.cancelled, true);
   assert.equal(res1.scheduledCount, 0);
-  assert.equal(scheduled.length, 0);
+  assert.equal(active.size, 0);
 
-  // Case 2: logout happens mid-loop while scheduling A's first notification.
+  // Case 2: A is mid-scheduleNotificationAsync, logout occurs, B schedules its
+  // own notifications, then A's IPC resolves. A must cancel ONLY its own ID
+  // and must NEVER call cancelAll or delete B's notifications.
   const epochA2 = notifMod.getNotificationEpoch();
-  holdFirstSchedule = true;
-  const cancelsBefore = cancelCount;
-  const run2 = notifMod.scheduleLocalNotifications(subsA, remsA, epochA2);
-  // Wait for scheduleNotificationAsync to enter.
+  holdNextSchedule = true;
+  const runA = notifMod.scheduleLocalNotifications(subsA, remsA, epochA2);
   await Promise.resolve();
   await Promise.resolve();
   await Promise.resolve();
+
+  // Logout A -> login B -> B schedules its notifications.
   await notifMod.cancelScheduledNotifications();
-  scheduleGate.resolve();
-  const res2 = await run2;
-  assert.equal(res2.cancelled, true);
-  assert.equal(res2.scheduledCount, 0);
-  // Reminder A must NOT have been scheduled after logout, and cleanup ran.
+  const epochB = notifMod.getNotificationEpoch();
+  const resB = await notifMod.scheduleLocalNotifications(subsB, remsB, epochB);
+  assert.equal(resB.cancelled, undefined);
+  assert.equal(resB.scheduledCount, 2);
+  const cancelAllAfterB = cancelAllCount;
+
+  // Now A's suspended scheduleNotificationAsync resolves with notif-1.
+  scheduleGateA.resolve();
+  const resA = await runA;
+  assert.equal(resA.cancelled, true);
+  assert.equal(resA.scheduledCount, 0);
+
+  // cancelAll was NEVER called after B scheduled, only A's own ID was cancelled.
+  assert.equal(cancelAllCount, cancelAllAfterB);
+  assert.deepEqual(cancelledIds, ['notif-1']);
+  const remainingBodies = Array.from(active.values());
+  assert.equal(remainingBodies.length, 2);
+  assert.ok(remainingBodies.some((b) => b.includes('19.99')));
+  assert.ok(remainingBodies.some((b) => b.includes('Recordatorio nuevo B')));
   assert.equal(
-    scheduled.some((body) => body.includes('Recordatorio secreto A')),
+    remainingBodies.some((b) => b.includes('7.50') || b.includes('Recordatorio secreto A')),
     false
   );
-  assert.ok(cancelCount > cancelsBefore + 1);
 
   // Case 3: isSessionValid() returning false prevents scheduling immediately.
-  const scheduledBefore = scheduled.length;
   const res3 = await notifMod.scheduleLocalNotifications(
     subsA,
     remsA,
@@ -473,5 +516,36 @@ test('notifications aborta programación rezagada tras logout o cambio A -> B', 
   );
   assert.equal(res3.cancelled, true);
   assert.equal(res3.scheduledCount, 0);
-  assert.equal(scheduled.length, scheduledBefore);
+  assert.equal(active.size, 2);
+});
+
+test('SettingsScreen captura sesión antes de los GET y no programa avisos de A bajo sesión B', async () => {
+  const subsGate = createDeferred();
+  const remsGate = createDeferred();
+  let current = { userId: 1, apiEpoch: 1, cacheEpoch: 1 };
+  let notifEpoch = 1;
+  let scheduleCalls = 0;
+
+  const syncPromise = syncLocalNotificationsForSession({
+    fetchSubscriptions: () => subsGate.promise,
+    fetchReminders: () => remsGate.promise,
+    captureSession: () => ({ ...current }),
+    isSessionCurrent: (guard) => isSameMobileSession(guard, current, true),
+    getNotificationEpoch: () => notifEpoch,
+    schedule: async () => {
+      scheduleCalls += 1;
+      return { permissionGranted: true, scheduledCount: 1 };
+    },
+  });
+
+  // Logout A -> login B while A's GET requests are still in flight.
+  current = { userId: 2, apiEpoch: 3, cacheEpoch: 2 };
+  notifEpoch = 2;
+
+  subsGate.resolve([{ id: 1, name: 'Sub A' }]);
+  remsGate.resolve([{ id: 10, text: 'Aviso A' }]);
+
+  const outcome = await syncPromise;
+  assert.deepEqual(outcome, { status: 'cancelled' });
+  assert.equal(scheduleCalls, 0);
 });

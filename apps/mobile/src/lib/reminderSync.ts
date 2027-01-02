@@ -85,3 +85,50 @@ export function rollbackReorderPositions<
   mapped.sort((a, b) => a.order - b.order || a.currentIndex - b.currentIndex);
   return mapped.map((entry) => entry.item);
 }
+
+/**
+ * Captures session and notification epochs before fetching subscriptions and
+ * reminders, then validates both before and after scheduling so a stale fetch
+ * from session A can never schedule notifications under session B.
+ */
+export async function syncLocalNotificationsForSession<TSub, TRem>(params: {
+  fetchSubscriptions: () => Promise<TSub[]>;
+  fetchReminders: () => Promise<TRem[]>;
+  captureSession: () => MobileSessionGuard;
+  isSessionCurrent: (guard: MobileSessionGuard) => boolean;
+  getNotificationEpoch: () => number;
+  schedule: (
+    subscriptions: TSub[],
+    reminders: TRem[],
+    expectedEpoch: number,
+    isSessionValid: () => boolean
+  ) => Promise<{
+    permissionGranted: boolean;
+    scheduledCount: number;
+    cancelled?: boolean;
+  }>;
+}): Promise<
+  | { status: 'cancelled' }
+  | { status: 'denied' }
+  | { status: 'scheduled'; scheduledCount: number }
+> {
+  const session = params.captureSession();
+  const notifEpoch = params.getNotificationEpoch();
+  const [subscriptions, reminders] = await Promise.all([
+    params.fetchSubscriptions(),
+    params.fetchReminders(),
+  ]);
+  if (!params.isSessionCurrent(session)) {
+    return { status: 'cancelled' };
+  }
+  const result = await params.schedule(subscriptions, reminders, notifEpoch, () =>
+    params.isSessionCurrent(session)
+  );
+  if (!params.isSessionCurrent(session) || result.cancelled) {
+    return { status: 'cancelled' };
+  }
+  if (!result.permissionGranted) {
+    return { status: 'denied' };
+  }
+  return { status: 'scheduled', scheduledCount: result.scheduledCount };
+}

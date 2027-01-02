@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Platform,
@@ -12,9 +12,18 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { api, getStoredServerUrl } from '../lib/api';
+import { api, getSessionEpoch, getStoredServerUrl } from '../lib/api';
+import { cache } from '../lib/cache';
 import { copyText } from '../lib/clipboard';
-import { scheduleLocalNotifications } from '../lib/notifications';
+import {
+  getNotificationEpoch,
+  scheduleLocalNotifications,
+} from '../lib/notifications';
+import {
+  isSameMobileSession,
+  syncLocalNotificationsForSession,
+  type MobileSessionGuard,
+} from '../lib/reminderSync';
 import { palettes, useTheme, type ThemePreference } from '../theme';
 import {
   GlassButton,
@@ -73,6 +82,31 @@ export function SettingsScreen({
   const { theme, preference, setPreference, palette, setPalette } = useTheme();
   const [syncingWidgets, setSyncingWidgets] = useState(false);
   const isAdmin = user.role === 'admin';
+  const mountedRef = useRef(true);
+  const userIdRef = useRef(user.id);
+  userIdRef.current = user.id;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const captureSessionGuard = useCallback(
+    (): MobileSessionGuard => ({
+      userId: userIdRef.current,
+      apiEpoch: getSessionEpoch(),
+      cacheEpoch: cache.getEpoch(),
+    }),
+    []
+  );
+
+  const isSessionCurrent = useCallback(
+    (guard: MobileSessionGuard): boolean =>
+      isSameMobileSession(guard, captureSessionGuard(), mountedRef.current),
+    [captureSessionGuard]
+  );
 
   const [serverUrl, setServerUrl] = useState('—');
   const [refreshing, setRefreshing] = useState(false);
@@ -445,21 +479,29 @@ export function SettingsScreen({
   }
 
   async function handleSyncNotifs() {
+    const session = captureSessionGuard();
     setNotifStatus(null);
     try {
-      const [subs, rems] = await Promise.all([
-        api.getSubscriptions(),
-        api.getReminders(),
-      ]);
-      const res = await scheduleLocalNotifications(subs, rems);
-      if (!res.permissionGranted) {
+      const outcome = await syncLocalNotificationsForSession({
+        fetchSubscriptions: () => api.getSubscriptions(),
+        fetchReminders: () => api.getReminders(),
+        captureSession: captureSessionGuard,
+        isSessionCurrent,
+        getNotificationEpoch,
+        schedule: (subs, rems, expectedEpoch, isSessionValid) =>
+          scheduleLocalNotifications(subs, rems, expectedEpoch, isSessionValid),
+      });
+      if (!isSessionCurrent(session) || outcome.status === 'cancelled') return;
+      if (outcome.status === 'denied') {
         setNotifStatus('Permiso de notificaciones denegado.');
       } else {
-        setNotifStatus(`${res.scheduledCount} notificaciones locales programadas.`);
+        setNotifStatus(`${outcome.scheduledCount} notificaciones locales programadas.`);
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
     } catch {
-      setNotifStatus('Error al sincronizar notificaciones.');
+      if (isSessionCurrent(session)) {
+        setNotifStatus('Error al sincronizar notificaciones.');
+      }
     }
   }
 
