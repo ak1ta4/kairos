@@ -1,4 +1,4 @@
-# Kairos · Cifrado y recuperación
+# Avalon · Cifrado y recuperación
 
 Revisión del 31 de diciembre de 2026. El despliegue principal usa systemd y Node 24 en Linux. El tag `pre-cifrado-2026-12-31` apunta a `82b18e3`. La rama de trabajo es `feat/cifrado-db-sqlcipher`. El estado de producción y las referencias concretas de recuperación se guardan en la ficha privada del proyecto en Cerebro.
 
@@ -38,9 +38,9 @@ El ensayo restaura en un directorio privado de tmpfs, usa la clave de restic por
 ## Copias y claves
 
 - `kairos-backup.timer` programa la copia a las 03:35 locales con hasta cinco minutos de demora aleatoria. El servicio consolida WAL, obtiene el bloqueo de escritor y reintenta si ha cambiado WAL. Verifica esquema, filas, integridad y claves foráneas antes de entregar a restic el archivo cifrado. Los lectores pueden seguir trabajando. La etiqueta de estas copias es `kairos-db`.
-- `kairos-external.timer` (03:55 locales) replica con `restic copy` las etiquetas `kairos-db`, `kairos-recovery` y `kairos-config` hacia `/mnt/hdd-copias/restic/sistema` cuando el disco externo está montado. La réplica general `homelab-externa` solo copia `nocturna`, por eso Kairos mantiene su propia unidad y verificación (`infra/security/test-recovery.sh --external`).
+- `kairos-external.timer` (03:55 locales) replica con `restic copy` las etiquetas `kairos-db`, `kairos-recovery` y `kairos-config` hacia `/mnt/hdd-copias/restic/sistema` cuando el disco externo está montado. La réplica general `homelab-externa` solo copia `nocturna`, por eso Avalon mantiene su propia unidad y verificación (`infra/security/test-recovery.sh --external`).
 - `infra/security/backup-credentials.sh` empaqueta las tres credenciales directamente en un flujo hacia restic y compara los bytes recuperados. Ejecutarlo tras cada cambio de configuración, clave SSH o clave de base. Etiqueta `kairos-recovery`. Mantener cada versión de clave mientras existan copias que dependan de ella.
-- La etiqueta `kairos-config` conserva la unidad previa y el compilado del backend anterior. Las etiquetas propias de Kairos no participan en el borrado automático de instantáneas con etiqueta nocturna. Revisar espacio y retención antes de eliminar versiones.
+- La etiqueta `kairos-config` conserva la unidad previa y el compilado del backend anterior. Las etiquetas propias de Avalon no participan en el borrado automático de instantáneas con etiqueta nocturna. Revisar espacio y retención antes de eliminar versiones.
 - En una pérdida total del host se necesita una copia independiente del repositorio y su contraseña. En la máquina de sustitución, restaurar la configuración y las credenciales de una pareja de copias previamente verificada. Para cada nombre, canalizar el miembro de `kairos-recovery.tar` desde `restic dump` y `tar -xOf` directamente a `systemd-creds encrypt --with-key=host+tpm2 --tpm2-pcrs= --name=NOMBRE - DESTINO`. Guardar los tres archivos en `/etc/credstore.encrypted/` con propietario root y modo 0600. Comprobar la salida de cada operación con `set -o pipefail`. Verificar la base restaurada antes del arranque.
 - La configuración TPM no fija PCR concretos. Permite actualizar el arranque sin depender de un valor de PCR. Probar restauración antes de sustituir la placa, borrar el TPM o reinstalar el sistema.
 
@@ -75,7 +75,7 @@ infra/security/rollback-db-encryption.sh --restore-current
 
 El script verifica la base, detiene servicio y copias, guarda una copia cifrada reciente, convierte los datos actuales a SQLite convencional y selecciona el compilado previo mediante `kairos.service.d/rollback.conf`. Se mantienen la configuración y la clave SSH bajo credenciales de systemd. La versión anterior usa sudo para las acciones locales, por lo que la reversión desactiva temporalmente NoNewPrivileges. Se deshabilita la copia diaria cifrada. Comprobar el estado, el número de recordatorios y el uso de los tokens. **Mientras dure esta reversión la base activa queda en claro.**
 
-Para reaplicar la protección, parar el servicio anterior y repetir la conversión con la misma clave. Una vez verificada, retirar exclusivamente el archivo `rollback.conf` creado por el script, recargar systemd, iniciar Kairos, reactivar el temporizador y repetir el ensayo de recuperación.
+Para reaplicar la protección, parar el servicio anterior y repetir la conversión con la misma clave. Una vez verificada, retirar exclusivamente el archivo `rollback.conf` creado por el script, recargar systemd, iniciar Avalon, reactivar el temporizador y repetir el ensayo de recuperación.
 
 **Si la base actual está dañada**, elegir explícitamente una copia histórica. Se perderán los cambios posteriores a esa copia. Restaurarla primero en otra ruta, comprobarla con el modo `verify` y su clave correspondiente. Con el servicio y el temporizador parados, conservar el conjunto averiado completo (base, WAL y SHM) en un directorio privado independiente antes de instalar el archivo validado como `orca:orca` con modo 0600. Arrancar con la versión cifrada y comprobar el servicio. Nunca mezclar una base restaurada con auxiliares de otra versión.
 

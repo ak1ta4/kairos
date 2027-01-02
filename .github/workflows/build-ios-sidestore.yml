@@ -1,4 +1,4 @@
-name: Build Kairos iOS IPA (SideStore)
+name: Build Avalon iOS IPA (SideStore)
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ on:
 
 jobs:
   build-ipa:
-    name: Build Unsigned Kairos.ipa (macOS)
+    name: Build Unsigned Avalon.ipa (macOS)
     runs-on: macos-latest
     timeout-minutes: 40
 
@@ -91,7 +91,7 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            -archivePath "$PWD/build/Kairos.xcarchive" \
+            -archivePath "$PWD/build/Avalon.xcarchive" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -104,25 +104,25 @@ jobs:
               exit 1
             }
 
-      - name: Package Kairos-sidestore.ipa
+      - name: Package Avalon-sidestore.ipa
         working-directory: apps/mobile/ios
         run: |
           set -euo pipefail
           rm -rf build/Payload
           mkdir -p build/Payload
-          app_src="$(find build/Kairos.xcarchive/Products/Applications -maxdepth 1 -name '*.app' -print | sort | head -n 1)"
+          app_src="$(find build/Avalon.xcarchive/Products/Applications -maxdepth 1 -name '*.app' -print | sort | head -n 1)"
           test -n "$app_src"
           echo "Packaging $app_src"
           cp -R "$app_src" build/Payload/
           cd build
-          zip -qry Kairos-sidestore.ipa Payload
-          ls -lh Kairos-sidestore.ipa
+          zip -qry Avalon-sidestore.ipa Payload
+          ls -lh Avalon-sidestore.ipa
 
-      - name: Validate Kairos-sidestore.ipa embeds KairosWidgets.appex
+      - name: Validate Avalon-sidestore.ipa embeds KairosWidgets.appex
         working-directory: apps/mobile/ios
         run: |
           set -euo pipefail
-          ipa="build/Kairos-sidestore.ipa"
+          ipa="build/Avalon-sidestore.ipa"
           app="$(find build/Payload -maxdepth 1 -name '*.app' -print | sort | head -n 1)"
           test -n "$app"
           app_name="$(basename "$app")"
@@ -152,9 +152,9 @@ jobs:
           esac
           echo "OK: $ipa contiene $appex ($ext_id, $ext_ver ($ext_build))"
 
-      - name: Upload Kairos-sidestore.ipa artifact
+      - name: Upload Avalon-sidestore.ipa artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Kairos-sidestore-ipa
-          path: apps/mobile/ios/build/Kairos-sidestore.ipa
+          name: Avalon-sidestore-ipa
+          path: apps/mobile/ios/build/Avalon-sidestore.ipa
           retention-days: 30

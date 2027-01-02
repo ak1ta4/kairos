@@ -2,9 +2,9 @@
 
 Este atajo envía `POST /api/control/wol` al homelab usando un token dedicado con scope `wol` (solo `admin`).
 
-## 1. Crear el token `wol` en Kairos
+## 1. Crear el token `wol` en Avalon
 
-1. Inicia sesión en Kairos como `admin`.
+1. Inicia sesión en Avalon como `admin`.
 2. Ve a **Ajustes -> API Tokens**.
 3. Crea un token llamado `iPhone WoL` con scope **`wol`**.
 4. Copia el token generado (solo se muestra una vez).
@@ -21,7 +21,7 @@ Este atajo envía `POST /api/control/wol` al homelab usando un token dedicado co
      - `Authorization`: `Bearer <TU_TOKEN_WOL>`
      - `Content-Type`: `application/json`
 4. *(Opcional)* Añade **Mostrar notificación (Show Notification)**:
-   - Título: `Kairos WoL`
+   - Título: `Avalon WoL`
    - Texto: `Paquete mágico enviado al PC` (o el contenido de la respuesta JSON).
 
 ## 3. Añadir a la pantalla de bloqueo

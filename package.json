@@ -2,7 +2,7 @@
   "name": "kairos",
   "version": "0.1.0",
   "private": true,
-  "description": "Kairos — Hub self-hosted de recordatorios, suscripciones en espiral y control del homelab",
+  "description": "Avalon — Self-hosted personal hub for homelab telemetry, devices, subscriptions, reminders, and HLS file streaming",
   "workspaces": [
     "packages/shared",
     "apps/api",

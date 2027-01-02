@@ -8,10 +8,10 @@ Esta guía configura dos automatizaciones en iPhone (sin necesidad de PSD2 ni cr
 
 ## Parte A — Automatización automática con Apple Pay (`Transacción de Wallet`)
 
-Cada vez que pagues con Apple Pay en iPhone o Apple Watch, iOS enviará comercio e importe a Kairos de forma transparente (0 toques).
+Cada vez que pagues con Apple Pay en iPhone o Apple Watch, iOS enviará comercio e importe a Avalon de forma transparente (0 toques).
 
 ### Paso 1 — Generar un token dedicado con scope `expense`
-1. Abre Kairos (en iPhone o en la web) y ve a **Ajustes → Tokens de API** (o la tarjeta **Atajos iOS · Apple Pay**).
+1. Abre Avalon (en iPhone o en la web) y ve a **Ajustes → Tokens de API** (o la tarjeta **Atajos iOS · Apple Pay**).
 2. Crea un token llamado `iPhone Apple Pay` con scope **`expense`**.
 3. Copia el token generado (`krs_expense_...`); solo se muestra una vez.
 
@@ -32,12 +32,12 @@ Cada vez que pagues con Apple Pay en iPhone o Apple Watch, iOS enviará comercio
      - `Content-Type`: `application/json`
    - **Cuerpo de la solicitud (Request Body):** `JSON` con estas 3 claves:
      - `merchant` *(Texto)* → toca el campo y selecciona la variable mágica **`Comercio` (Merchant)** del disparador de Transacción.
-     - `amount` *(Texto)* → selecciona la variable mágica **`Importe` (Amount)** (Kairos entiende automáticamente formatos como `"14,50 €"`, `"14.50 EUR"` o `14.5`).
+     - `amount` *(Texto)* → selecciona la variable mágica **`Importe` (Amount)** (Avalon entiende automáticamente formatos como `"14,50 €"`, `"14.50 EUR"` o `14.5`).
      - `source` *(Texto)* → escribe literalmente `apple_pay`.
 
 ### Paso 4 — Confirmación visual opcional
 1. *(Opcional)* Añade la acción **Mostrar notificación (Show Notification)**:
-   - **Título:** `Kairos · Gasto registrado`
+   - **Título:** `Avalon · Gasto registrado`
    - **Texto:** `Comercio · Importe` (usando las mismas variables de la transacción).
 2. Pulsa **OK** para guardar.
 
@@ -49,7 +49,7 @@ Cada vez que pagues con Apple Pay en iPhone o Apple Watch, iOS enviará comercio
      -H "Content-Type: application/json" \
      -d '{"merchant":"Mercadona","amount":"23,40 €","source":"apple_pay"}'
    ```
-2. Comprueba en Kairos (**Pagos → Gastos rápidos del mes** y en el punto naranja del calendario) que aparece `Mercadona` categorizado automáticamente en `Supermercado` y elimina el gasto de prueba.
+2. Comprueba en Avalon (**Pagos → Gastos rápidos del mes** y en el punto naranja del calendario) que aparece `Mercadona` categorizado automáticamente en `Supermercado` y elimina el gasto de prueba.
 
 ---
 
@@ -57,8 +57,8 @@ Cada vez que pagues con Apple Pay en iPhone o Apple Watch, iOS enviará comercio
 
 Ideal para pagos en efectivo, Bizum o tarjetas físicas en 2 segundos sin abrir la app.
 
-### Paso 1 — Crear el Atajo `Gasto rápido Kairos`
-1. Abre **Atajos** → pestaña **Atajos** → pulsa **`+`** y renómbralo a **`Gasto rápido Kairos`**.
+### Paso 1 — Crear el Atajo `Gasto rápido Avalon`
+1. Abre **Atajos** → pestaña **Atajos** → pulsa **`+`** y renómbralo a **`Gasto rápido Avalon`**.
 2. Añade la acción **Solicitar entrada (Ask for Input)**:
    - Tipo: **Texto**
    - Indicación: `Gasto (ej. Mercadona 23,40 o Café 2,20)`
@@ -78,14 +78,14 @@ Ideal para pagos en efectivo, Bizum o tarjetas físicas en 2 segundos sin abrir 
 ### Paso 3 — Vincularlo al Doble toque trasero del iPhone
 1. Abre **Ajustes de iOS → Accesibilidad → Tocar → Tocar atrás (Back Tap)**.
 2. Elige **Tocar dos veces** (o **Tocar tres veces**).
-3. Baja hasta la sección **Atajos** y selecciona **`Gasto rápido Kairos`**.
+3. Baja hasta la sección **Atajos** y selecciona **`Gasto rápido Avalon`**.
 
 ### Paso 4 — Usar también con Siri o Botón de Acción
-- **Siri:** *"Oye Siri, gasto rápido Kairos"* → dicta *"Café 2 con 20"* o *"Mercadona 18 con 50"*.
-- **Botón de Acción (iPhone 15 Pro / 16+):** **Ajustes → Botón de Acción → Atajo → `Gasto rápido Kairos`**.
+- **Siri:** *"Oye Siri, gasto rápido Avalon"* → dicta *"Café 2 con 20"* o *"Mercadona 18 con 50"*.
+- **Botón de Acción (iPhone 15 Pro / 16+):** **Ajustes → Botón de Acción → Atajo → `Gasto rápido Avalon`**.
 
 ### Paso 5 — Formato de texto libre soportado
-El parser determinista de Kairos extrae comercio, importe, moneda y categoría automáticamente:
+El parser determinista de Avalon extrae comercio, importe, moneda y categoría automáticamente:
 - `"Mercadona 23,40"` → `Mercadona`, `23.40 EUR`, categoría `Supermercado`
 - `"2.50€ café"` → `café`, `2.50 EUR`, categoría `Café`
 - `"Uber 11,20 transporte"` → `Uber`, `11.20 EUR`, categoría `Transporte`

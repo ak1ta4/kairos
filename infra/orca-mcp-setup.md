@@ -1,6 +1,6 @@
 # Conectar `@kairos/mcp` a un bot dedicado en Orca
 
-El servidor MCP fino (`apps/mcp`) expone 7 herramientas sobre la API REST de Kairos usando un token personal ligado exclusivamente al `user_id` del dueño:
+El servidor MCP fino (`apps/mcp`) expone 9 herramientas sobre la API REST de Avalon usando un token personal ligado exclusivamente al `user_id` del dueño:
 
 - `list_subscriptions`
 - `get_monthly_summary_eur`
@@ -22,10 +22,10 @@ npm run build:mcp
 
 Esto genera `apps/mcp/dist/index.js`.
 
-## 2. Generar un token `mcp` en Kairos
+## 2. Generar un token `mcp` en Avalon
 
-1. Inicia sesión en Kairos con tu cuenta de dueño (`admin`).
-2. Ve a **Ajustes -> API Tokens** y crea un token con scope **`mcp`** (por ejemplo, `Orca Kairos Bot`).
+1. Inicia sesión en Avalon con tu cuenta de dueño (`admin`).
+2. Ve a **Ajustes -> API Tokens** y crea un token con scope **`mcp`** (por ejemplo, `Orca Avalon Bot`).
 3. Guarda el valor en `KAIROS_MCP_TOKEN`.
 
 ## 3. Registrar el MCP en un bot de Orca

@@ -1,4 +1,4 @@
-# Auditoría de Seguridad, Calidad, Rendimiento y Fiabilidad — Kairos
+# Auditoría de Seguridad, Calidad, Rendimiento y Fiabilidad — Avalon
 
 Este informe describe la revisión histórica. Para el estado de producción del 31 de diciembre de 2026, consultar [cifrado, copias y reversión](SEGURIDAD_Y_ROLLBACK.md). Las recomendaciones antiguas sobre SQLite convencional, cookies HTTP y AsyncStorage han quedado sustituidas.
 
@@ -9,7 +9,7 @@ Este informe describe la revisión histórica. Para el estado de producción del
 
 ## 1. Resumen ejecutivo
 
-La arquitectura general de **Kairos** presenta una base sólida y bien acotada: aislamiento estricto por `user_id` en SQLite con sentencias preparadas, contraseñas con `scrypt`, tokens hasheados en `SHA-256`, contenedor Docker no-root (`uid 1001`) y control del homelab sin exponer `/var/run/docker.sock` ni claves SSH.
+La arquitectura general de **Avalon** presenta una base sólida y bien acotada: aislamiento estricto por `user_id` en SQLite con sentencias preparadas, contraseñas con `scrypt`, tokens hasheados en `SHA-256`, contenedor Docker no-root (`uid 1001`) y control del homelab sin exponer `/var/run/docker.sock` ni claves SSH.
 
 Durante esta auditoría se detectaron **7 hallazgos de severidad Alta/Media-Alta** en seguridad y tiempo de ejecución que fueron **reportados y corregidos en esta misma iteración**, más varios **riesgos residuales de severidad Media/Baja** documentados con mitigaciones concretas para las próximas iteraciones.
 
@@ -78,7 +78,7 @@ Durante esta auditoría se detectaron **7 hallazgos de severidad Alta/Media-Alta
 - **CORS (`✅ VERIFICADO`):** sin cabeceras permisivas `*`; el cliente web se sirve desde el mismo origen (`:3080`) y la app iOS nativa no depende de CORS.
 - **Docker (`✅ VERIFICADO` + `🟡 NOTA`):** imagen multi-stage `node:24-slim`, ejecución no-root `kairos` (`uid 1001`), `no-new-privileges:true`, montajes `:ro` para `snapshot.json` y `servicios.json`.
   - **AUD-10:** al requerir `network_mode: host` (para WoL UDP broadcast y Ollama local), el puerto `3080` queda enlazado a `0.0.0.0`. Asegura con `ufw`/`nftables` que el puerto `3080` solo acepte tráfico de LAN (`192.168.0.0/16`) y Tailscale (`100.64.0.0/10`), o configura `HOST=127.0.0.1` si todo entra por Caddy local.
-  - Si deseas controlar contenedores Docker desde dentro del contenedor Kairos, monta el directorio del socket (`/run/homelab-panel-ayudante:/run/homelab-panel-ayudante`) con permisos de grupo apropiados para `uid 1001`.
+  - Si deseas controlar contenedores Docker desde dentro del contenedor Avalon, monta el directorio del socket (`/run/homelab-panel-ayudante:/run/homelab-panel-ayudante`) con permisos de grupo apropiados para `uid 1001`.
 - **Caveat crítico de Caddy + Cloudflare Tunnel (`🟡 AUD-08`):**
   - En `infra/Caddyfile.example`, `@public_blocked` excluye `127.0.0.1` y `::1` de los bloqueos a `/api/control/*` y `/api/mcp/*`.
   - Si `cloudflared` se ejecuta **en el mismo servidor** y apunta a `https://127.0.0.1:443` (Caddy), la IP remota TCP que ve Caddy será `127.0.0.1`, eludiendo `@public_blocked`.

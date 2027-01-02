@@ -1,6 +1,6 @@
-# Exponer Kairos con Cloudflare Tunnel (0 puertos abiertos)
+# Exponer Avalon con Cloudflare Tunnel (0 puertos abiertos)
 
-Cloudflare Tunnel (`cloudflared`) publica el subdominio público de Kairos para el usuario secundario y el iPhone fuera de casa **sin abrir puertos en el router**. La decisión de acceso no depende de la IP remota ni de cabeceras públicas de Cloudflare: el túnel apunta a una entrada pública local de Caddy en `127.0.0.1:3091`, con allowlist estricta de API y marcado obligatorio `X-Kairos-Public: 1`.
+Cloudflare Tunnel (`cloudflared`) publica el subdominio público de Avalon para el usuario secundario y el iPhone fuera de casa **sin abrir puertos en el router**. La decisión de acceso no depende de la IP remota ni de cabeceras públicas de Cloudflare: el túnel apunta a una entrada pública local de Caddy en `127.0.0.1:3091`, con allowlist estricta de API y marcado obligatorio `X-Kairos-Public: 1`.
 
 ## 1. Crear el túnel en Cloudflare Zero Trust (preparado, aún sin publicar)
 
@@ -18,7 +18,7 @@ No apuntes el túnel directamente a la API (`127.0.0.1:3080`). La entrada públi
 
 La API, al recibir `X-Kairos-Public: 1`, bloquea el login y cualquier sesión o token con rol `admin` (además de mantener sus comprobaciones de rol habituales). El acceso privado de `admin` no pasa por esta entrada: se hace desde LAN o Tailscale directamente contra la API privada (`127.0.0.1:3080`) o su proxy privado.
 
-## 2. Variables de entorno recomendadas en Kairos (`.env`)
+## 2. Variables de entorno recomendadas en Avalon (`.env`)
 
 ```env
 PUBLIC_ORIGIN=https://kairos.akit4.com

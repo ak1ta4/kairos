@@ -1,4 +1,4 @@
-name: Build iOS IPA (SideStore)
+name: Build Avalon iOS IPA (Unsigned)
 
 on:
   workflow_dispatch:
@@ -65,7 +65,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Package Kairos-unsigned.ipa
+      - name: Package Avalon-unsigned.ipa
         run: |
           set -euo pipefail
           rm -rf build-ipa
@@ -74,12 +74,12 @@ jobs:
           test -n "$app_src"
           cp -R "$app_src" build-ipa/Payload/
           cd build-ipa
-          zip -r ../Kairos-unsigned.ipa Payload
+          zip -r ../Avalon-unsigned.ipa Payload
 
-      - name: Validate Kairos-unsigned.ipa embeds KairosWidgets.appex
+      - name: Validate Avalon-unsigned.ipa embeds KairosWidgets.appex
         run: |
           set -euo pipefail
-          ipa="Kairos-unsigned.ipa"
+          ipa="Avalon-unsigned.ipa"
           app="$(find build-ipa/Payload -maxdepth 1 -name '*.app' -print | sort | head -n 1)"
           test -n "$app"
           app_name="$(basename "$app")"
@@ -109,9 +109,9 @@ jobs:
           esac
           echo "OK: $ipa contiene $appex ($ext_id, $ext_ver ($ext_build))"
 
-      - name: Upload Kairos-unsigned.ipa artifact
+      - name: Upload Avalon-unsigned.ipa artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Kairos-unsigned-ipa
-          path: apps/mobile/Kairos-unsigned.ipa
+          name: Avalon-unsigned-ipa
+          path: apps/mobile/Avalon-unsigned.ipa
           retention-days: 30

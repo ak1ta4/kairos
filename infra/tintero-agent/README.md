@@ -1,6 +1,6 @@
 # Tintero Agent (control remoto sin SSH)
 
-Demonio HTTP Node 24 sin dependencias que expone el control de los motores locales (Tintero, llama-server, Strata y Ollama) y de los perfiles de cuantización por LAN con autenticación Bearer, para que Kairos pueda arrancar y parar Tintero sin claves SSH.
+Demonio HTTP Node 24 sin dependencias que expone el control de los motores locales (Tintero, llama-server, Strata y Ollama) y de los perfiles de cuantización por LAN con autenticación Bearer, para que Avalon pueda arrancar y parar Tintero sin claves SSH.
 
 La distribución es **local y empaquetada desde este directorio del repo** (`infra/tintero-agent/`): no hay descargas remotas en la instalación ni en la actualización. El agente no se autoactualiza desde la red; `/self-update` responde `410 Gone`.
 
@@ -15,7 +15,7 @@ Todas las peticiones requieren `Authorization: Bearer <TINTERO_AGENT_TOKEN>`:
 - `POST /model` con `{ "profile": "iq3" | "q4" }` → cambia el perfil activo.
 - `POST /engine` con `{ "engine": "tintero" | "llama" | "strata" | "ollama", "action": "start" | "stop" }` → controla un motor.
 
-Las respuestas y el uso de `TINTERO_AGENT_URL` / `TINTERO_AGENT_TOKEN` desde Kairos no cambian. El puerto por defecto sigue siendo `:8086`.
+Las respuestas y el uso de `TINTERO_AGENT_URL` / `TINTERO_AGENT_TOKEN` desde Avalon no cambian. El puerto por defecto sigue siendo `:8086`.
 
 ## Paquete local
 
@@ -47,7 +47,7 @@ Copia el directorio completo del repo al equipo destino (o cópialo desde una co
 
 2. El script instala `~/bin/tintero-agent.mjs` y `~/.config/systemd/user/tintero-agent.service`; también puedes hacerlo a mano copiando esos dos archivos del repo con `install`/`cp`, sin descargas.
 
-3. Configura Kairos `.env` en el servidor solo con valores locales:
+3. Configura Avalon `.env` en el servidor solo con valores locales:
    ```env
    TINTERO_URL=http://192.168.1.100:8085
    TINTERO_AGENT_URL=http://192.168.1.100:8086
@@ -86,7 +86,7 @@ Copia el directorio completo del repo al equipo destino (o cópialo desde una co
    systemctl --user restart tintero-agent.service
    systemctl --user status tintero-agent.service
    ```
-4. No cambian `TINTERO_AGENT_URL` ni `TINTERO_AGENT_TOKEN` en Kairos ni el puerto `:8086`.
+4. No cambian `TINTERO_AGENT_URL` ni `TINTERO_AGENT_TOKEN` en Avalon ni el puerto `:8086`.
 
 ## Pruebas aisladas
 

@@ -1,4 +1,4 @@
-# Arquitectura y Plan Maestro — Kairos
+# Arquitectura y Plan Maestro — Avalon
 
 > **Estado:** Producción / Homelab 24/7. Monorepo TypeScript completo (`@kairos/shared`, `@kairos/api`, `@kairos/web`, `@kairos/mcp`, `apps/mobile`), auditoría de seguridad y fiabilidad documentada en [`docs/AUDITORIA.md`](./AUDITORIA.md).
 
@@ -6,7 +6,7 @@
 
 ## 1. Visión general e identidad
 
-**Kairos** unifica en un **único backend ligero self-hosted en el homelab** (detrás de Caddy HTTPS y/o Cloudflare Tunnel) cuatro necesidades cotidianas que comparten infraestructura, usuarios, caché y avisos, con acceso desde escritorio/web e iPhone nativo (sin necesidad de Mac):
+**Avalon** unifica en un **único backend ligero self-hosted en el homelab** (detrás de Caddy HTTPS y/o Cloudflare Tunnel) cuatro necesidades cotidianas que comparten infraestructura, usuarios, caché y avisos, con acceso desde escritorio/web e iPhone nativo (sin necesidad de Mac):
 
 1. **Control remoto de PC y Homelab (`control`, exclusivo rol `admin`):** telemetría en vivo desde `/var/lib/homelab-estado/snapshot.json` (anillos de apertura CPU/RAM/Temp, discos, GPU, seguridad Wazuh/Suricata/ClamAV/Fail2ban), accesos rápidos reordenables sincronizados (`servicios.json` + `/api/preferences`), **Wake-on-LAN (WoL)** UDP en LAN, gestión de contenedores Docker vía socket Unix (`homelab-panel-ayudante`) y control remoto de **Motor Tintero** sin SSH (`tintero-agent`).
 2. **Módulo `Dispositivos` (`devices`, exclusivo rol `admin`):** inspirado en **`TimBlazic/PluggedIn`** + terminal segura estilo **Termius** sobre `/api/devices/*`. Ofrece vista limpia de equipos (`Homelab` · Debian y `PC Principal` · Arch), titular dinámico (`"X encendidos · Y dormidos"`), acciones rápidas (`Terminal`, `Pantalla / Moonlight`, `IA / GPU`, `Energía / Wake`), métricas `hairline`, snippets guardados y **terminal remota con Step-up TOTP 2FA anti-replay (`totp_last_step`) y sesiones efímeras de 15 min**.
@@ -29,7 +29,7 @@
 | `apps/api` (`@kairos/api`) | Node 24 + Hono + SQLite3 Multiple Ciphers | API REST, auth (`scrypt` + TOTP + sesiones/tokens), SQLite WAL en `/srv/datos/kairos`, gastos rápidos, preferencias, WoL, ayudante Docker, `tintero-agent`, IA y servicio del bundle estático web en `:3080` |
 | `apps/web` (`@kairos/web`) | React + Vite + Tailwind + TypeScript | Web app responsiva en paridad visual/funcional con iOS: Homelab con accesos reordenables, calendario en espiral + gastos rápidos, avisos en 3 bloques, chat IA con estado en vivo y ajustes |
 | `apps/mobile` | Expo (React Native + Reanimated + TypeScript) | App iOS nativa compilable en la nube sin Mac (GitHub Actions `macos-latest` / EAS Build) para **SideStore** (0 €), caché en memoria, `SecureStore` y notificaciones locales |
-| `apps/mcp` (`@kairos/mcp`) | `@modelcontextprotocol/sdk` (stdio) | Servidor MCP fino con **9 herramientas** sobre la API REST de Kairos usando `KAIROS_MCP_TOKEN` |
+| `apps/mcp` (`@kairos/mcp`) | `@modelcontextprotocol/sdk` (stdio) | Servidor MCP fino con **9 herramientas** sobre la API REST de Avalon usando `KAIROS_MCP_TOKEN` |
 | `infra/tintero-agent` | Node 24 (0 dependencias) + systemd user | Agente HTTP ligero (`:8086`) con Bearer token en tiempo constante para arrancar/parar `tintero.service` sin claves SSH |
 
 ---
@@ -130,7 +130,7 @@ Configurado con `PRAGMA journal_mode = WAL`, `busy_timeout = 5000`, `synchronous
 
 ## 7. Mejoras recomendadas al plan (revisión arquitectónica)
 
-Tras auditar la implementación completa ([`docs/AUDITORIA.md`](./AUDITORIA.md)), estas son las **6 mejoras de mayor retorno** recomendadas para las próximas iteraciones de Kairos, ordenadas por impacto en resiliencia, seguridad y experiencia diaria:
+Tras auditar la implementación completa ([`docs/AUDITORIA.md`](./AUDITORIA.md)), estas son las **6 mejoras de mayor retorno** recomendadas para las próximas iteraciones de Avalon, ordenadas por impacto en resiliencia, seguridad y experiencia diaria:
 
 ### 1. Verificación de las copias
 
