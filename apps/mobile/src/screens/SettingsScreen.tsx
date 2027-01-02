@@ -17,6 +17,7 @@ import { cache } from '../lib/cache';
 import { copyText } from '../lib/clipboard';
 import {
   beginNotificationSync,
+  getNotificationEpoch,
   scheduleLocalNotifications,
 } from '../lib/notifications';
 import {
@@ -493,9 +494,16 @@ export function SettingsScreen({
         fetchReminders: () => api.getReminders(),
         captureSession: captureSessionGuard,
         isSessionValid,
-        beginSyncEpoch: beginNotificationSync,
-        schedule: (subs, rems, expectedEpoch, checkSessionValid) =>
-          scheduleLocalNotifications(subs, rems, expectedEpoch, checkSessionValid),
+        beginSyncSeq: beginNotificationSync,
+        getNotificationEpoch,
+        schedule: (subs, rems, expectedSeq, checkSessionValid, expectedSessionEpoch) =>
+          scheduleLocalNotifications(
+            subs,
+            rems,
+            expectedSeq,
+            checkSessionValid,
+            expectedSessionEpoch
+          ),
       });
       if (!isSessionCurrent(session) || outcome.status === 'cancelled') return;
       if (outcome.status === 'denied') {

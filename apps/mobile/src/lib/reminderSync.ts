@@ -97,12 +97,14 @@ export async function syncLocalNotificationsForSession<TSub, TRem>(params: {
   fetchReminders: () => Promise<TRem[]>;
   captureSession: () => MobileSessionGuard;
   isSessionValid: (guard: MobileSessionGuard) => boolean;
-  beginSyncEpoch: () => number;
+  beginSyncSeq: () => number;
+  getNotificationEpoch: () => number;
   schedule: (
     subscriptions: TSub[],
     reminders: TRem[],
-    expectedEpoch: number,
-    isSessionValid: () => boolean
+    expectedSeq: number,
+    isSessionValid: () => boolean,
+    expectedSessionEpoch: number
   ) => Promise<{
     permissionGranted: boolean;
     scheduledCount: number;
@@ -114,7 +116,8 @@ export async function syncLocalNotificationsForSession<TSub, TRem>(params: {
   | { status: 'scheduled'; scheduledCount: number }
 > {
   const session = params.captureSession();
-  const notifEpoch = params.beginSyncEpoch();
+  const notifSessionEpoch = params.getNotificationEpoch();
+  const reqSeq = params.beginSyncSeq();
   const [subscriptions, reminders] = await Promise.all([
     params.fetchSubscriptions(),
     params.fetchReminders(),
@@ -122,8 +125,12 @@ export async function syncLocalNotificationsForSession<TSub, TRem>(params: {
   if (!params.isSessionValid(session)) {
     return { status: 'cancelled' };
   }
-  const result = await params.schedule(subscriptions, reminders, notifEpoch, () =>
-    params.isSessionValid(session)
+  const result = await params.schedule(
+    subscriptions,
+    reminders,
+    reqSeq,
+    () => params.isSessionValid(session),
+    notifSessionEpoch
   );
   if (!params.isSessionValid(session) || result.cancelled) {
     return { status: 'cancelled' };

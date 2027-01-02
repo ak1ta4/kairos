@@ -31,6 +31,7 @@ import { cache } from '../lib/cache';
 import { copyText } from '../lib/clipboard';
 import {
   beginNotificationSync,
+  getNotificationEpoch,
   scheduleLocalNotifications,
 } from '../lib/notifications';
 import {
@@ -822,7 +823,8 @@ export function RemindersScreen({
   async function handleSyncNotifications() {
     if (syncingNotifs) return;
     const session = captureSessionGuard();
-    const notifEpoch = beginNotificationSync();
+    const notifSessionEpoch = getNotificationEpoch();
+    const notifSeq = beginNotificationSync();
     setSyncingNotifs(true);
     setSyncMessage(null);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -832,8 +834,9 @@ export function RemindersScreen({
       const res = await scheduleLocalNotifications(
         subs,
         remindersRef.current,
-        notifEpoch,
-        () => isSessionValid(session)
+        notifSeq,
+        () => isSessionValid(session),
+        notifSessionEpoch
       );
       if (!isSessionCurrent(session) || res.cancelled) return;
       if (!res.permissionGranted) {
