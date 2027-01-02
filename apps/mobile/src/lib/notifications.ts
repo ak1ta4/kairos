@@ -24,6 +24,16 @@ export function getNotificationEpoch(): number {
   return scheduleEpoch;
 }
 
+/**
+ * Starts a new notification sync turn across all screens. Any earlier sync
+ * still fetching or mid-scheduling sees an epoch mismatch and aborts without
+ * cancelling the newer sync's notifications.
+ */
+export function beginNotificationSync(): number {
+  scheduleEpoch += 1;
+  return scheduleEpoch;
+}
+
 export async function cancelScheduledNotifications(): Promise<void> {
   scheduleEpoch += 1;
   try {

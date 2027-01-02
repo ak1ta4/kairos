@@ -16,7 +16,7 @@ import { api, getSessionEpoch, getStoredServerUrl } from '../lib/api';
 import { cache } from '../lib/cache';
 import { copyText } from '../lib/clipboard';
 import {
-  getNotificationEpoch,
+  beginNotificationSync,
   scheduleLocalNotifications,
 } from '../lib/notifications';
 import {
@@ -493,7 +493,7 @@ export function SettingsScreen({
         fetchReminders: () => api.getReminders(),
         captureSession: captureSessionGuard,
         isSessionValid,
-        getNotificationEpoch,
+        beginSyncEpoch: beginNotificationSync,
         schedule: (subs, rems, expectedEpoch, checkSessionValid) =>
           scheduleLocalNotifications(subs, rems, expectedEpoch, checkSessionValid),
       });

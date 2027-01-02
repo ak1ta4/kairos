@@ -97,7 +97,7 @@ export async function syncLocalNotificationsForSession<TSub, TRem>(params: {
   fetchReminders: () => Promise<TRem[]>;
   captureSession: () => MobileSessionGuard;
   isSessionValid: (guard: MobileSessionGuard) => boolean;
-  getNotificationEpoch: () => number;
+  beginSyncEpoch: () => number;
   schedule: (
     subscriptions: TSub[],
     reminders: TRem[],
@@ -114,7 +114,7 @@ export async function syncLocalNotificationsForSession<TSub, TRem>(params: {
   | { status: 'scheduled'; scheduledCount: number }
 > {
   const session = params.captureSession();
-  const notifEpoch = params.getNotificationEpoch();
+  const notifEpoch = params.beginSyncEpoch();
   const [subscriptions, reminders] = await Promise.all([
     params.fetchSubscriptions(),
     params.fetchReminders(),

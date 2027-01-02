@@ -531,7 +531,7 @@ test('SettingsScreen captura sesión antes de los GET y no programa avisos de A 
     fetchReminders: () => remsGate.promise,
     captureSession: () => ({ ...current }),
     isSessionValid: (guard) => isSameMobileSession(guard, current, true),
-    getNotificationEpoch: () => notifEpoch,
+    beginSyncEpoch: () => ++notifEpoch,
     schedule: async () => {
       scheduleCalls += 1;
       return { permissionGranted: true, scheduledCount: 1 };
@@ -614,7 +614,7 @@ test('desmontar SettingsScreen sin logout ni cambio de epoch completa la program
     fetchReminders: async () => rems,
     captureSession: () => ({ ...sessionState }),
     isSessionValid,
-    getNotificationEpoch: () => notifMod.getNotificationEpoch(),
+    beginSyncEpoch: () => notifMod.beginNotificationSync(),
     schedule: (s, r, expectedEpoch, checkValid) =>
       notifMod.scheduleLocalNotifications(s, r, expectedEpoch, checkValid),
   });
@@ -636,4 +636,114 @@ test('desmontar SettingsScreen sin logout ni cambio de epoch completa la program
   assert.equal(active.size, 2);
   // Caller suppresses setState/Alert/Haptics because UI is unmounted.
   assert.equal(isUiCurrent(sessionState), false);
+});
+
+test('sincronización cruzada RemindersScreen vs SettingsScreen descarta GET antiguo de A sin borrar avisos de B', async () => {
+  const getAGate = createDeferred();
+  let nextId = 1;
+  const active = new Map();
+  let cancelAllCount = 0;
+
+  const expoNotifications = {
+    SchedulableTriggerInputTypes: { DATE: 'date' },
+    setNotificationHandler: () => {},
+    getPermissionsAsync: async () => ({ granted: true }),
+    requestPermissionsAsync: async () => ({ granted: true }),
+    cancelAllScheduledNotificationsAsync: async () => {
+      cancelAllCount += 1;
+      active.clear();
+    },
+    cancelScheduledNotificationAsync: async (id) => {
+      active.delete(id);
+    },
+    scheduleNotificationAsync: async (req) => {
+      const id = `notif-${nextId++}`;
+      active.set(id, req.content.body);
+      return id;
+    },
+  };
+
+  const notifMod = loadTranspiled('../src/lib/notifications.ts', {
+    'expo-notifications': expoNotifications,
+  });
+
+  const session = { userId: 1, apiEpoch: 1, cacheEpoch: 1 };
+  const isSessionValid = (guard) => isSameMobileSession(guard, session, true);
+
+  const oldSubs = [
+    {
+      id: 1,
+      name: 'Sub vieja',
+      amount_eur: 7.25,
+      status: 'active',
+      next_charge_date: '2030-01-15',
+      remind_days_before: 1,
+    },
+  ];
+  const oldRems = [
+    {
+      id: 10,
+      text: 'Aviso viejo',
+      done: false,
+      due_at: '2030-01-10T10:00:00.000Z',
+    },
+  ];
+  const newSubs = [
+    {
+      id: 2,
+      name: 'Sub actualizada',
+      amount_eur: 15.0,
+      status: 'active',
+      next_charge_date: '2030-03-15',
+      remind_days_before: 1,
+    },
+  ];
+  const newRems = [
+    {
+      id: 20,
+      text: 'Aviso editado nuevo',
+      done: false,
+      due_at: '2030-03-10T10:00:00.000Z',
+    },
+  ];
+
+  // Sync A (RemindersScreen) begins and suspends on its GET.
+  const epochA = notifMod.beginNotificationSync();
+  const syncAPromise = getAGate.promise.then((subs) =>
+    notifMod.scheduleLocalNotifications(subs, oldRems, epochA, () =>
+      isSessionValid(session)
+    )
+  );
+
+  // Sync B (SettingsScreen) starts via syncLocalNotificationsForSession,
+  // calls beginNotificationSync(), and schedules the updated list.
+  const outcomeB = await syncLocalNotificationsForSession({
+    fetchSubscriptions: async () => newSubs,
+    fetchReminders: async () => newRems,
+    captureSession: () => ({ ...session }),
+    isSessionValid,
+    beginSyncEpoch: () => notifMod.beginNotificationSync(),
+    schedule: (s, r, expectedEpoch, checkValid) =>
+      notifMod.scheduleLocalNotifications(s, r, expectedEpoch, checkValid),
+  });
+  assert.deepEqual(outcomeB, { status: 'scheduled', scheduledCount: 2 });
+  const cancelAllAfterB = cancelAllCount;
+
+  // Now Sync A's stale GET resolves with old data. Even though isSessionValid
+  // is still true (same account), epochA !== scheduleEpoch must abort A
+  // BEFORE cancelAllScheduledNotificationsAsync or any scheduleNotificationAsync.
+  getAGate.resolve(oldSubs);
+  const outcomeA = await syncAPromise;
+  assert.equal(outcomeA.cancelled, true);
+  assert.equal(outcomeA.scheduledCount, 0);
+  assert.equal(cancelAllCount, cancelAllAfterB);
+
+  const bodies = Array.from(active.values());
+  assert.equal(bodies.length, 2);
+  assert.ok(bodies.some((b) => b.includes('15.00')));
+  assert.ok(bodies.some((b) => b.includes('Aviso editado nuevo')));
+  assert.equal(
+    bodies.some((b) => b.includes('7.25') || b.includes('Aviso viejo')),
+    false
+  );
 });
