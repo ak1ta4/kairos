@@ -102,10 +102,16 @@ export function SettingsScreen({
     []
   );
 
+  const isSessionValid = useCallback(
+    (guard: MobileSessionGuard): boolean =>
+      isSameMobileSession(guard, captureSessionGuard(), true),
+    [captureSessionGuard]
+  );
+
   const isSessionCurrent = useCallback(
     (guard: MobileSessionGuard): boolean =>
-      isSameMobileSession(guard, captureSessionGuard(), mountedRef.current),
-    [captureSessionGuard]
+      mountedRef.current && isSessionValid(guard),
+    [isSessionValid]
   );
 
   const [serverUrl, setServerUrl] = useState('—');
@@ -486,10 +492,10 @@ export function SettingsScreen({
         fetchSubscriptions: () => api.getSubscriptions(),
         fetchReminders: () => api.getReminders(),
         captureSession: captureSessionGuard,
-        isSessionCurrent,
+        isSessionValid,
         getNotificationEpoch,
-        schedule: (subs, rems, expectedEpoch, isSessionValid) =>
-          scheduleLocalNotifications(subs, rems, expectedEpoch, isSessionValid),
+        schedule: (subs, rems, expectedEpoch, checkSessionValid) =>
+          scheduleLocalNotifications(subs, rems, expectedEpoch, checkSessionValid),
       });
       if (!isSessionCurrent(session) || outcome.status === 'cancelled') return;
       if (outcome.status === 'denied') {

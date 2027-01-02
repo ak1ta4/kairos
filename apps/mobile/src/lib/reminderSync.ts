@@ -88,14 +88,15 @@ export function rollbackReorderPositions<
 
 /**
  * Captures session and notification epochs before fetching subscriptions and
- * reminders, then validates both before and after scheduling so a stale fetch
- * from session A can never schedule notifications under session B.
+ * reminders, then validates session identity (independent of component mount
+ * state) before and after scheduling so navigating away keeps syncing the same
+ * account while logout or A->B switches abort immediately.
  */
 export async function syncLocalNotificationsForSession<TSub, TRem>(params: {
   fetchSubscriptions: () => Promise<TSub[]>;
   fetchReminders: () => Promise<TRem[]>;
   captureSession: () => MobileSessionGuard;
-  isSessionCurrent: (guard: MobileSessionGuard) => boolean;
+  isSessionValid: (guard: MobileSessionGuard) => boolean;
   getNotificationEpoch: () => number;
   schedule: (
     subscriptions: TSub[],
@@ -118,13 +119,13 @@ export async function syncLocalNotificationsForSession<TSub, TRem>(params: {
     params.fetchSubscriptions(),
     params.fetchReminders(),
   ]);
-  if (!params.isSessionCurrent(session)) {
+  if (!params.isSessionValid(session)) {
     return { status: 'cancelled' };
   }
   const result = await params.schedule(subscriptions, reminders, notifEpoch, () =>
-    params.isSessionCurrent(session)
+    params.isSessionValid(session)
   );
-  if (!params.isSessionCurrent(session) || result.cancelled) {
+  if (!params.isSessionValid(session) || result.cancelled) {
     return { status: 'cancelled' };
   }
   if (!result.permissionGranted) {

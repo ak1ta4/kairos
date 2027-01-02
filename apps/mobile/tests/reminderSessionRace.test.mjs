@@ -530,7 +530,7 @@ test('SettingsScreen captura sesión antes de los GET y no programa avisos de A 
     fetchSubscriptions: () => subsGate.promise,
     fetchReminders: () => remsGate.promise,
     captureSession: () => ({ ...current }),
-    isSessionCurrent: (guard) => isSameMobileSession(guard, current, true),
+    isSessionValid: (guard) => isSameMobileSession(guard, current, true),
     getNotificationEpoch: () => notifEpoch,
     schedule: async () => {
       scheduleCalls += 1;
@@ -548,4 +548,92 @@ test('SettingsScreen captura sesión antes de los GET y no programa avisos de A 
   const outcome = await syncPromise;
   assert.deepEqual(outcome, { status: 'cancelled' });
   assert.equal(scheduleCalls, 0);
+});
+
+test('desmontar SettingsScreen sin logout ni cambio de epoch completa la programación de la misma cuenta', async () => {
+  const scheduleGate = createDeferred();
+  let holdFirstSchedule = true;
+  let mounted = true;
+  const sessionState = { userId: 1, apiEpoch: 1, cacheEpoch: 1 };
+  let nextId = 1;
+  const active = new Map();
+  const cancelledIds = [];
+
+  const expoNotifications = {
+    SchedulableTriggerInputTypes: { DATE: 'date' },
+    setNotificationHandler: () => {},
+    getPermissionsAsync: async () => ({ granted: true }),
+    requestPermissionsAsync: async () => ({ granted: true }),
+    cancelAllScheduledNotificationsAsync: async () => {
+      active.clear();
+    },
+    cancelScheduledNotificationAsync: async (id) => {
+      cancelledIds.push(id);
+      active.delete(id);
+    },
+    scheduleNotificationAsync: async (req) => {
+      const id = `notif-${nextId++}`;
+      if (holdFirstSchedule) {
+        holdFirstSchedule = false;
+        await scheduleGate.promise;
+      }
+      active.set(id, req.content.body);
+      return id;
+    },
+  };
+
+  const notifMod = loadTranspiled('../src/lib/notifications.ts', {
+    'expo-notifications': expoNotifications,
+  });
+
+  const subs = [
+    {
+      id: 1,
+      name: 'Sub A',
+      amount_eur: 12.5,
+      status: 'active',
+      next_charge_date: '2030-01-15',
+      remind_days_before: 1,
+    },
+  ];
+  const rems = [
+    {
+      id: 10,
+      text: 'Aviso A',
+      done: false,
+      due_at: '2030-01-10T10:00:00.000Z',
+    },
+  ];
+
+  // Caller separates session validity (independent of mount) from UI updates.
+  const isSessionValid = (guard) => isSameMobileSession(guard, sessionState, true);
+  const isUiCurrent = (guard) => mounted && isSessionValid(guard);
+
+  const syncPromise = syncLocalNotificationsForSession({
+    fetchSubscriptions: async () => subs,
+    fetchReminders: async () => rems,
+    captureSession: () => ({ ...sessionState }),
+    isSessionValid,
+    getNotificationEpoch: () => notifMod.getNotificationEpoch(),
+    schedule: (s, r, expectedEpoch, checkValid) =>
+      notifMod.scheduleLocalNotifications(s, r, expectedEpoch, checkValid),
+  });
+
+  // Wait until scheduleNotificationAsync is suspended mid-run.
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+
+  // Navigate away from SettingsScreen (unmounts component), NO logout / NO epoch change.
+  mounted = false;
+  scheduleGate.resolve();
+
+  const outcome = await syncPromise;
+  assert.deepEqual(outcome, { status: 'scheduled', scheduledCount: 2 });
+  assert.equal(cancelledIds.length, 0);
+  assert.equal(active.size, 2);
+  // Caller suppresses setState/Alert/Haptics because UI is unmounted.
+  assert.equal(isUiCurrent(sessionState), false);
 });

@@ -385,10 +385,16 @@ export function RemindersScreen({
     []
   );
 
+  const isSessionValid = useCallback(
+    (guard: MobileSessionGuard): boolean =>
+      isSameMobileSession(guard, captureSessionGuard(), true),
+    [captureSessionGuard]
+  );
+
   const isSessionCurrent = useCallback(
     (guard: MobileSessionGuard): boolean =>
-      isSameMobileSession(guard, captureSessionGuard(), mountedRef.current),
-    [captureSessionGuard]
+      mountedRef.current && isSessionValid(guard),
+    [isSessionValid]
   );
 
   useEffect(() => {
@@ -822,12 +828,12 @@ export function RemindersScreen({
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     try {
       const subs = await api.getSubscriptions();
-      if (!isSessionCurrent(session)) return;
+      if (!isSessionValid(session)) return;
       const res = await scheduleLocalNotifications(
         subs,
         remindersRef.current,
         notifEpoch,
-        () => isSessionCurrent(session)
+        () => isSessionValid(session)
       );
       if (!isSessionCurrent(session) || res.cancelled) return;
       if (!res.permissionGranted) {
