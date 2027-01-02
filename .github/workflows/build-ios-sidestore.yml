@@ -80,10 +80,14 @@ jobs:
       - name: Build Release iOS Archive (Unsigned for SideStore)
         working-directory: apps/mobile/ios
         run: |
-          set -o pipefail
+          set -euo pipefail
+          workspace="$(find . -maxdepth 1 -name '*.xcworkspace' -print | sort | head -n 1)"
+          test -n "$workspace"
+          scheme="$(basename "$workspace" .xcworkspace)"
+          echo "Using workspace=$workspace scheme=$scheme"
           xcodebuild \
-            -workspace Kairos.xcworkspace \
-            -scheme Kairos \
+            -workspace "$workspace" \
+            -scheme "$scheme" \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -103,8 +107,13 @@ jobs:
       - name: Package Kairos-sidestore.ipa
         working-directory: apps/mobile/ios
         run: |
+          set -euo pipefail
+          rm -rf build/Payload
           mkdir -p build/Payload
-          cp -R build/Kairos.xcarchive/Products/Applications/Kairos.app build/Payload/
+          app_src="$(find build/Kairos.xcarchive/Products/Applications -maxdepth 1 -name '*.app' -print | sort | head -n 1)"
+          test -n "$app_src"
+          echo "Packaging $app_src"
+          cp -R "$app_src" build/Payload/
           cd build
           zip -qry Kairos-sidestore.ipa Payload
           ls -lh Kairos-sidestore.ipa
@@ -114,15 +123,17 @@ jobs:
         run: |
           set -euo pipefail
           ipa="build/Kairos-sidestore.ipa"
-          app="build/Payload/Kairos.app"
+          app="$(find build/Payload -maxdepth 1 -name '*.app' -print | sort | head -n 1)"
+          test -n "$app"
+          app_name="$(basename "$app")"
           appex="$app/PlugIns/KairosWidgets.appex"
           plistbuddy="/usr/libexec/PlistBuddy"
           test -f "$ipa"
           test -d "$appex"
           test -x "$appex/KairosWidgets"
           test -f "$appex/Info.plist"
-          unzip -Z1 "$ipa" | grep -x 'Payload/Kairos.app/PlugIns/KairosWidgets.appex/KairosWidgets'
-          unzip -Z1 "$ipa" | grep -x 'Payload/Kairos.app/PlugIns/KairosWidgets.appex/Info.plist'
+          unzip -Z1 "$ipa" | grep -x "Payload/${app_name}/PlugIns/KairosWidgets.appex/KairosWidgets"
+          unzip -Z1 "$ipa" | grep -x "Payload/${app_name}/PlugIns/KairosWidgets.appex/Info.plist"
           point="$("$plistbuddy" -c 'Print :NSExtension:NSExtensionPointIdentifier' "$appex/Info.plist")"
           test "$point" = 'com.apple.widgetkit-extension'
           pkg="$("$plistbuddy" -c 'Print :CFBundlePackageType' "$appex/Info.plist")"
