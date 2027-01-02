@@ -1,3 +1,4 @@
+import { AvalonMark } from '../components/AvalonMark';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -89,18 +90,8 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.brandBlock}>
-          <View
-            style={[
-              styles.brandBadge,
-              {
-                backgroundColor: theme.glassFillStrong,
-                borderColor: theme.glassBorder,
-              },
-            ]}
-          >
-            <Ionicons name="disc" size={28} color={theme.accent} />
-          </View>
-          <Text style={[styles.wordmark, { color: theme.text }]}>Kairos</Text>
+          <AvalonMark />
+          <Text style={[styles.wordmark, { color: theme.text }]}>Avalon</Text>
           <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
             Suscripciones, avisos y control del homelab
           </Text>
@@ -243,7 +234,7 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
                   { backgroundColor: theme.accent },
                 ]}
               >
-                <ActivityIndicator color="#FFFFFF" />
+                <ActivityIndicator color={theme.accentText} />
               </View>
             ) : (
               <GlassButton
@@ -274,19 +265,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  brandBadge: {
-    width: 60,
-    height: 60,
-    borderRadius: 20,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
-  },
   wordmark: {
     fontSize: 34,
     fontWeight: '700',
-    letterSpacing: -0.8,
+    letterSpacing: -1.1,
   },
   subtitle: {
     fontSize: 15,

@@ -183,7 +183,7 @@
     border: 1px solid var(--input-border);
     color: var(--text-primary);
     transition: border-color 180ms var(--ease-architectural), box-shadow 180ms var(--ease-architectural);
-    @apply w-full rounded-xl px-3.5 py-2.5 text-base sm:text-sm placeholder:text-[#787880] focus:border-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-soft)];
+    @apply w-full rounded-xl px-3.5 py-2.5 text-base sm:text-sm placeholder:text-[var(--text-secondary)] focus:border-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-soft)];
   }
 
   .btn-primary {
@@ -300,3 +300,24 @@
     --glass-border: rgba(255, 255, 255, 0.26);
   }
 }
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-optical-sizing: auto;
+  caret-color: var(--accent);
+}
+h1, h2 { letter-spacing: -0.028em; text-wrap: balance; }
+::selection { background: var(--accent); color: var(--accent-ink); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (pointer: coarse) {
+  input:not([type="checkbox"]), textarea, select { font-size: 16px; }
+}
+[data-reminder]:has([data-grip]) { user-select: none; }
+[data-drag="moving"] {
+  opacity: .68;
+  background: var(--accent-soft);
+  box-shadow: var(--glass-shadow);
+  cursor: grabbing;
+}
+[data-drag="above"] { box-shadow: inset 0 3px var(--accent); }
+[data-drag="below"] { box-shadow: inset 0 -3px var(--accent); }

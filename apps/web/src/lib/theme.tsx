@@ -30,9 +30,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
     const metas = document.querySelectorAll('meta[name="theme-color"]');
     metas.forEach((meta) => {
-      if (!meta.hasAttribute('media')) {
-        meta.setAttribute('content', theme === 'dark' ? '#26262B' : '#F5F5F7');
-      }
+      meta.setAttribute('content', theme === 'dark' ? '#26262B' : '#F5F5F7');
     });
   }, [theme]);
 

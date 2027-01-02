@@ -619,7 +619,6 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
         <SectionHeading
           index="00"
           title="Estado"
-          meta={snap?.generado_utc ? `Snapshot ${formatDateTime(snap.generado_utc)}` : undefined}
         />
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -638,12 +637,12 @@ export function ControlView({ refreshTick = 0 }: ControlViewProps) {
                 <div className="flex items-center gap-2">
                   <Server className="h-4 w-4 text-[var(--accent)]" />
                   <span className="text-sm font-semibold text-[var(--text-primary)]">
-                    homelab.akit4.com
+                    Contenedores
                   </span>
                 </div>
                 <span className="inline-flex items-center gap-1.5 font-mono text-xs text-[var(--text-secondary)]">
                   <span className="h-2 w-2 rounded-full bg-[var(--gruv-green)]" />
-                  {snap?.docker ? `${snap.docker.running ?? 0}/${snap.docker.total ?? 0} ctr` : '—'}
+                  {snap?.docker ? `${snap.docker.running ?? 0}/${snap.docker.total ?? 0}` : '—'}
                 </span>
               </div>
 

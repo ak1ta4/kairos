@@ -1272,7 +1272,7 @@ export function SettingsScreen({
       <GlassSheetModal
         visible={createUserModalOpen}
         onClose={() => setCreateUserModalOpen(false)}
-        title="Nuevo usuario de Kairos"
+        title="Nuevo usuario de Avalon"
         subtitle="Aislado por cuenta; usuarios normales quedan ligados a 1 dispositivo."
       >
         <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>
@@ -1434,7 +1434,7 @@ const styles = StyleSheet.create({
   largeTitle: {
     fontSize: 34,
     fontWeight: '700',
-    letterSpacing: -0.7,
+    letterSpacing: -0.9,
     marginBottom: 2,
   },
   sectionCard: {

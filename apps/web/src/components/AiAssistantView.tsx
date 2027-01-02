@@ -164,7 +164,7 @@ export function AiAssistantView() {
               Pregunta sobre tus gastos, renovaciones, recordatorios o el homelab
             </p>
             <p className="mt-1 max-w-md text-xs text-[var(--text-secondary)]">
-              Kairos inyecta únicamente tu resumen compacto (&lt;2.5 KB) usando tu IA configurada o Ollama local (<span className="font-mono">qwen3:4b</span>).
+              Avalon inyecta únicamente tu resumen compacto (&lt;2.5 KB) usando tu IA configurada o Ollama local (<span className="font-mono">qwen3:4b</span>).
             </p>
           </div>
         ) : (

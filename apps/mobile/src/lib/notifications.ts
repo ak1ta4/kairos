@@ -89,7 +89,7 @@ export async function scheduleLocalNotifications(
 
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: 'Recordatorio Kairos',
+        title: 'Recordatorio Avalon',
         body: rem.text,
         sound: true,
         data: { kind: 'reminder', id: rem.id },

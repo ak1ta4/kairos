@@ -1,5 +1,6 @@
+import { AvalonMark } from './AvalonMark';
 import { useState, type FormEvent } from 'react';
-import { Lock, Moon, Orbit, ShieldCheck, Sun, User } from 'lucide-react';
+import { Lock, Moon, ShieldCheck, Sun, User } from 'lucide-react';
 import type { UserPublic } from '@kairos/shared';
 import { api, ApiError } from '../lib/api';
 import { useTheme } from '../lib/theme';
@@ -38,7 +39,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
         }
         setError(err.message);
       } else {
-        setError('No se pudo conectar con el servidor de Kairos.');
+        setError('No se pudo conectar con el servidor de Avalon.');
       }
     } finally {
       setLoading(false);
@@ -61,11 +62,9 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
       <div className="w-full max-w-[400px]">
         <div className="mb-7 text-center">
-          <div className="glass-pill mx-auto mb-4 flex h-14 w-14 items-center justify-center border-[var(--accent-border)] text-[var(--accent)]">
-            <Orbit className="h-7 w-7" />
-          </div>
+          <div className="mb-4 flex justify-center"><AvalonMark /></div>
           <h1 className="text-3xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
-            Kairos
+            Avalon
           </h1>
           <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
             Suscripciones, recordatorios y homelab
@@ -154,7 +153,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
           )}
 
           <button type="submit" disabled={loading} className="btn-primary w-full py-3">
-            {loading ? 'Iniciando sesión…' : 'Entrar en Kairos'}
+            {loading ? 'Iniciando sesión…' : 'Entrar en Avalon'}
           </button>
 
           <p className="text-center text-xs text-[var(--text-tertiary)]">

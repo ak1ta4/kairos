@@ -755,48 +755,6 @@ export function ControlScreen({
               Homelab
             </Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              {aiStatus ? (
-                <Pressable
-                  onPress={() => {
-                    Haptics.selectionAsync().catch(() => {});
-                    setInspectSheet('ai');
-                  }}
-                  style={[
-                    styles.offlineBadge,
-                    {
-                      backgroundColor: aiStatus.available
-                        ? theme.successSoft
-                        : theme.dangerSoft,
-                      borderColor: aiStatus.available
-                        ? 'rgba(52,199,89,0.35)'
-                        : 'rgba(255,69,58,0.35)',
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.miniDot,
-                      {
-                        backgroundColor: aiStatus.available
-                          ? theme.gruvGreen
-                          : theme.gruvRed,
-                      },
-                    ]}
-                  />
-                  <Text
-                    style={[
-                      styles.offlineBadgeText,
-                      {
-                        color: aiStatus.available
-                          ? theme.gruvGreen
-                          : theme.gruvRed,
-                      },
-                    ]}
-                  >
-                    IA {aiStatus.available ? 'UP' : 'OFF'}
-                  </Text>
-                </Pressable>
-              ) : null}
               {offline && (
                 <View
                   style={[
@@ -824,11 +782,6 @@ export function ControlScreen({
               )}
             </View>
           </View>
-          <Text style={[styles.subMono, { color: theme.textTertiary }]}>
-            {snap?.generado_utc
-              ? `homelab.akit4.com · ${snap.generado_utc.slice(11, 16)} UTC`
-              : 'homelab.akit4.com'}
-          </Text>
         </View>
 
         {/* 1:1 Synchronized Sub-Tab Segmented Bar */}
@@ -2762,15 +2715,9 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   largeTitle: {
-    fontSize: 32,
+    fontSize: 34,
     fontWeight: '700',
-    letterSpacing: -0.8,
-  },
-  subMono: {
-    fontSize: 12,
-    fontWeight: '500',
-    marginTop: 2,
-    fontVariant: ['tabular-nums'],
+    letterSpacing: -1,
   },
   offlineBadge: {
     flexDirection: 'row',

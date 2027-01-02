@@ -477,7 +477,7 @@ export function DevicesScreen({
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
       Alert.alert(
         `Reiniciar ${device.name}`,
-        '¿Seguro que quieres reiniciar el servidor ahora? Kairos y los servicios tardarán unos 45 segundos en volver.',
+        '¿Seguro que quieres reiniciar el servidor ahora? Avalon y los servicios tardarán unos 45 segundos en volver.',
         [
           { text: 'Cancelar', style: 'cancel' },
           {

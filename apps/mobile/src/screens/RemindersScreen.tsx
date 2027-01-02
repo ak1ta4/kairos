@@ -1,3 +1,4 @@
+import { DraggableReminder, useReminderDrag } from '../components/DraggableReminder';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -8,21 +9,11 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import Animated, {
-  Easing,
-  FadeInDown,
-  LinearTransition,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
 import { Ionicons } from '@expo/vector-icons';
@@ -37,31 +28,19 @@ import {
   formatMonthTitle,
   formatShortLocalYMD,
   getCalendarMonthCells,
-  moveReminderInOrder,
+  moveVisibleReminder,
+  defaultReminderDate,
   orderReminders,
   parseLocalYMD,
-  shiftLocalYMD,
   shiftMonth,
   todayLocalYMD,
   type ReminderSortMode,
 } from '../lib/reminderOrder';
-import {
-  loadReminderSortMode,
-  saveReminderSortMode,
-} from '../lib/reminderSortMode';
+import { loadReminderSortMode, saveReminderSortMode } from '../lib/reminderSortMode';
 import { useTheme } from '../theme';
-import {
-  GlassButton,
-  GlassCard,
-  GlassSegmentedControl,
-} from '../components/Glass';
+import { GlassButton, GlassCard, GlassSegmentedControl } from '../components/Glass';
 import { BrandIcon } from '../components/BrandIcon';
-import type {
-  FeedResponse,
-  QuickNote,
-  Reminder,
-  Subscription,
-} from '../types';
+import type { Reminder, Subscription } from '../types';
 
 interface RemindersScreenProps {
   userId: number;
@@ -73,7 +52,6 @@ interface RemindersScreenProps {
 
 type ReminderFilter = 'pending' | 'all' | 'done';
 type PriorityChoice = 'high' | 'medium' | 'low';
-type QuickDateChoice = 'today' | 'tomorrow' | 'custom' | 'none';
 
 const WEEKDAY_LABELS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'] as const;
 
@@ -111,69 +89,73 @@ function priorityLabel(p: number): { label: string; level: PriorityChoice } {
   return { label: 'Media', level: 'medium' };
 }
 
-function DateChoiceChips({
-  active,
-  customLabel,
-  onSelect,
+function DateField({
+  value,
+  open,
+  onToggle,
+  onChange,
 }: {
-  active: QuickDateChoice;
-  customLabel: string;
-  onSelect: (choice: QuickDateChoice) => void;
+  value: string | null;
+  open: boolean;
+  onToggle: () => void;
+  onChange: (ymd: string | null) => void;
 }) {
   const { theme } = useTheme();
-  const options: Array<{ key: QuickDateChoice; label: string }> = [
-    { key: 'today', label: 'Hoy' },
-    { key: 'tomorrow', label: 'Mañana' },
-    { key: 'custom', label: customLabel },
-    { key: 'none', label: 'Sin fecha' },
-  ];
+  const label = value ? formatShortLocalYMD(value, todayLocalYMD()) : 'Fecha';
 
   return (
-    <View style={styles.chipGroup}>
-      {options.map((option) => {
-        const selected = active === option.key;
-        return (
+    <View style={styles.dateField}>
+      <View style={styles.dateRow}>
+        <View style={styles.dateTriggerWrap}>
           <Pressable
-            key={option.key}
             onPress={() => {
               Haptics.selectionAsync().catch(() => {});
-              onSelect(option.key);
+              onToggle();
             }}
             hitSlop={6}
             accessibilityRole="button"
-            accessibilityState={{ selected }}
-            accessibilityLabel={`Fecha ${option.label}`}
+            accessibilityState={{ expanded: open }}
+            accessibilityLabel={value ? `Cambiar fecha, ${label}` : 'Elegir fecha'}
             style={({ pressed }) => [
-              styles.metaChip,
+              styles.dateTrigger,
               {
-                backgroundColor: selected
-                  ? theme.accentSoft
-                  : theme.glassFillSubtle,
-                borderColor: selected
-                  ? theme.accentBorder
-                  : theme.glassBorderSubtle,
+                backgroundColor: value ? theme.accentSoft : theme.glassFillSubtle,
+                borderColor: value ? theme.accentBorder : theme.glassBorderSubtle,
                 opacity: pressed ? 0.72 : 1,
               },
             ]}
           >
-            {option.key === 'custom' && (
-              <Ionicons
-                name="calendar-outline"
-                size={12}
-                color={selected ? theme.accent : theme.textTertiary}
-              />
-            )}
+            <Ionicons
+              name="calendar-outline"
+              size={13}
+              color={value ? theme.accent : theme.textSecondary}
+            />
             <Text
               style={[
-                styles.metaChipText,
-                { color: selected ? theme.accent : theme.textSecondary },
+                styles.dateTriggerText,
+                { color: value ? theme.accent : theme.textSecondary },
               ]}
             >
-              {option.label}
+              {label}
             </Text>
           </Pressable>
-        );
-      })}
+        </View>
+        {value ? (
+          <Pressable
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              onChange(null);
+            }}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Quitar fecha"
+            style={({ pressed }) => [styles.dateClear, { opacity: pressed ? 0.55 : 1 }]}
+          >
+            <Ionicons name="close" size={14} color={theme.textTertiary} />
+          </Pressable>
+        ) : null}
+      </View>
+      {open ? <MiniCalendar value={value} onChange={onChange} /> : null}
     </View>
   );
 }
@@ -227,10 +209,7 @@ function MiniCalendar({
           hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Mes anterior"
-          style={({ pressed }) => [
-            styles.calendarNav,
-            { opacity: pressed ? 0.6 : 1 },
-          ]}
+          style={({ pressed }) => [styles.calendarNav, { opacity: pressed ? 0.6 : 1 }]}
         >
           <Ionicons name="chevron-back" size={16} color={theme.text} />
         </Pressable>
@@ -242,10 +221,7 @@ function MiniCalendar({
           hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Mes siguiente"
-          style={({ pressed }) => [
-            styles.calendarNav,
-            { opacity: pressed ? 0.6 : 1 },
-          ]}
+          style={({ pressed }) => [styles.calendarNav, { opacity: pressed ? 0.6 : 1 }]}
         >
           <Ionicons name="chevron-forward" size={16} color={theme.text} />
         </Pressable>
@@ -263,12 +239,7 @@ function MiniCalendar({
       <View style={styles.calendarGrid}>
         {cells.map((cell, index) => {
           if (!cell) {
-            return (
-              <View
-                key={`empty-${index}`}
-                style={styles.calendarCell}
-              />
-            );
+            return <View key={`empty-${index}`} style={styles.calendarCell} />;
           }
           const selected = value === cell.ymd;
           const isToday = today === cell.ymd;
@@ -316,38 +287,7 @@ function MiniCalendar({
           );
         })}
       </View>
-      {value ? (
-        <Text style={[styles.calendarSelected, { color: theme.textSecondary }]}>
-          Fecha local seleccionada: {formatShortLocalYMD(value, today)}
-        </Text>
-      ) : null}
     </View>
-  );
-}
-
-function PulsingSyncDot({ color }: { color: string }) {
-  const pulse = useSharedValue(1);
-
-  useEffect(() => {
-    pulse.value = withRepeat(
-      withSequence(
-        withTiming(0.35, { duration: 950, easing: Easing.inOut(Easing.ease) }),
-        withTiming(1, { duration: 950, easing: Easing.inOut(Easing.ease) })
-      ),
-      -1,
-      false
-    );
-  }, [pulse]);
-
-  const animStyle = useAnimatedStyle(() => ({
-    opacity: pulse.value,
-    transform: [{ scale: 0.85 + pulse.value * 0.25 }],
-  }));
-
-  return (
-    <Animated.View
-      style={[styles.liveDot, { backgroundColor: color }, animStyle]}
-    />
   );
 }
 
@@ -364,28 +304,19 @@ export function RemindersScreen({
 
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [upcomingSubs, setUpcomingSubs] = useState<Subscription[]>([]);
-  const [feed, setFeed] = useState<FeedResponse | null>(null);
   const [serverUrl, setServerUrl] = useState('');
 
-  // Section 1: Nota Fijada state
-  const [noteText, setNoteText] = useState('');
-  const [savedNoteText, setSavedNoteText] = useState('');
-  const [notePinned, setNotePinned] = useState(true);
-  const [savedNotePinned, setSavedNotePinned] = useState(true);
-  const [editingNote, setEditingNote] = useState(false);
-  const [noteSaving, setNoteSaving] = useState(false);
-  const [noteFeedback, setNoteFeedback] = useState<string | null>(null);
   const [copiedFeed, setCopiedFeed] = useState(false);
 
-  // Section 3: Filter, sorting & Composer state
+  // Filter, sorting & composer state
   const [filter, setFilter] = useState<ReminderFilter>('pending');
   const [sortMode, setSortMode] = useState<ReminderSortMode>('manual');
   const [reordering, setReordering] = useState(false);
   const [orderFeedback, setOrderFeedback] = useState<string | null>(null);
   const [newText, setNewText] = useState('');
   const [newPriority, setNewPriority] = useState<PriorityChoice>('medium');
-  const [newDateChoice, setNewDateChoice] = useState<QuickDateChoice>('today');
-  const [newCustomDate, setNewCustomDate] = useState<string | null>(null);
+  const [newDate, setNewDate] = useState(defaultReminderDate);
+  const [newDateOpen, setNewDateOpen] = useState(false);
   const [adding, setAdding] = useState(false);
 
   // Inline reminder editor state
@@ -427,14 +358,18 @@ export function RemindersScreen({
   useEffect(() => {
     if (!serverUrl) return;
     let active = true;
-    void loadReminderSortMode(serverUrl, userId).then(stored => {
+    void loadReminderSortMode(serverUrl, userId).then((stored) => {
       if (active && stored && !sortModeTouchedRef.current) setSortMode(stored);
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [serverUrl, userId]);
 
   useEffect(() => {
-    getStoredServerUrl().then(setServerUrl).catch(() => {});
+    getStoredServerUrl()
+      .then(setServerUrl)
+      .catch(() => {});
     Notifications.getAllScheduledNotificationsAsync()
       .then((list) => setScheduledCount(list.length))
       .catch(() => {});
@@ -463,25 +398,14 @@ export function RemindersScreen({
       else setLoading(true);
 
       if (!isRefresh) {
-        const [cachedRem, cachedFeed, cachedNote, cachedSummary, cachedSubs] =
-          await Promise.all([
-            cache.getReminders(),
-            cache.getFeed(),
-            cache.getNote(),
-            cache.getSummary(currentMonth),
-            cache.getSubscriptions(),
-          ]);
+        const [cachedRem, cachedSummary, cachedSubs] = await Promise.all([
+          cache.getReminders(),
+          cache.getSummary(currentMonth),
+          cache.getSubscriptions(),
+        ]);
         if (cachedRem) {
           setReminders(cachedRem);
           setLoading(false);
-        }
-        if (cachedFeed) setFeed(cachedFeed);
-        if (cachedNote) {
-          setNoteText(cachedNote.text ?? '');
-          setSavedNoteText(cachedNote.text ?? '');
-          const pin = cachedNote.pinned ?? true;
-          setNotePinned(pin);
-          setSavedNotePinned(pin);
         }
         if (cachedSummary?.upcoming_7d) {
           setUpcomingSubs(cachedSummary.upcoming_7d);
@@ -491,27 +415,12 @@ export function RemindersScreen({
       }
 
       try {
-        const [remList, feedData, noteData, summaryData, subsData] =
-          await Promise.all([
-            api.getReminders(),
-            api.getFeed().catch(() => null),
-            api.getNote().catch(() => null),
-            api.getSummary(currentMonth).catch(() => null),
-            api.getSubscriptions().catch(() => null),
-          ]);
+        const [remList, summaryData, subsData] = await Promise.all([
+          api.getReminders(),
+          api.getSummary(currentMonth).catch(() => null),
+          api.getSubscriptions().catch(() => null),
+        ]);
         setReminders(remList);
-        if (feedData) {
-          setFeed(feedData);
-          cache.setFeed(feedData).catch(() => {});
-        }
-        if (noteData) {
-          setNoteText(noteData.text ?? '');
-          setSavedNoteText(noteData.text ?? '');
-          const pin = noteData.pinned ?? true;
-          setNotePinned(pin);
-          setSavedNotePinned(pin);
-          cache.setNote(noteData).catch(() => {});
-        }
         if (summaryData) {
           setUpcomingSubs(summaryData.upcoming_7d ?? []);
           cache.setSummary(currentMonth, summaryData).catch(() => {});
@@ -548,76 +457,27 @@ export function RemindersScreen({
     }
   }
 
-  async function handleSaveNote() {
-    if (noteSaving) return;
-    setNoteSaving(true);
-    setNoteFeedback(null);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    try {
-      const saved: QuickNote = await api.saveNote(noteText, notePinned);
-      const next = saved.text ?? noteText;
-      const nextPin = saved.pinned ?? notePinned;
-      setNoteText(next);
-      setSavedNoteText(next);
-      setNotePinned(nextPin);
-      setSavedNotePinned(nextPin);
-      cache.setNote(saved).catch(() => {});
-      setNoteFeedback('Guardada');
-      setEditingNote(false);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-        () => {}
-      );
-      api
-        .getFeed()
-        .then((f) => {
-          setFeed(f);
-          cache.setFeed(f).catch(() => {});
-        })
-        .catch(() => {});
-    } catch {
-      setNoteFeedback('Sin conexión');
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
-        () => {}
-      );
-    } finally {
-      setNoteSaving(false);
-    }
-  }
-
   async function handleAdd() {
     if (!newText.trim() || adding) return;
     setAdding(true);
-    const baseToday = todayLocalYMD();
-    const dueAt =
-      newDateChoice === 'today'
-        ? baseToday
-        : newDateChoice === 'tomorrow'
-          ? shiftLocalYMD(baseToday, 1)
-          : newDateChoice === 'custom'
-            ? newCustomDate ?? baseToday
-            : null;
-
     try {
       const created = await api.createReminder({
         text: newText.trim(),
-        due_at: dueAt,
+        due_at: newDate ?? null,
         show_in_feed: true,
         priority: priorityChoiceToNum(newPriority),
       });
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-        () => {}
-      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       const next = [...remindersRef.current, created];
       remindersRef.current = next;
       setReminders(next);
       cache.setReminders(next).catch(() => {});
       setNewText('');
+      setNewDate(defaultReminderDate());
+      setNewDateOpen(false);
       onChanged();
-      api.getFeed().then(setFeed).catch(() => {});
     } catch {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
-        () => {}
-      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
     } finally {
       setAdding(false);
     }
@@ -625,9 +485,7 @@ export function RemindersScreen({
 
   async function toggleDone(item: Reminder) {
     const nextDone = !item.done;
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-      () => {}
-    );
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     const next = remindersRef.current.map((r) =>
       r.id === item.id ? { ...r, done: nextDone } : r
     );
@@ -637,7 +495,6 @@ export function RemindersScreen({
     try {
       await api.updateReminder(item.id, { done: nextDone });
       onChanged();
-      api.getFeed().then(setFeed).catch(() => {});
     } catch {
       const restored = remindersRef.current.map((r) =>
         r.id === item.id ? { ...r, done: item.done } : r
@@ -665,7 +522,6 @@ export function RemindersScreen({
     try {
       await api.deleteReminder(id);
       onChanged();
-      api.getFeed().then(setFeed).catch(() => {});
     } catch {
       remindersRef.current = backup;
       setReminders(backup);
@@ -713,16 +569,11 @@ export function RemindersScreen({
       setEditDate(null);
       setEditPickerOpen(false);
       setEditError(null);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-        () => {}
-      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       onChanged();
-      api.getFeed().then(setFeed).catch(() => {});
     } catch {
       setEditError('No se pudo guardar. Inténtalo de nuevo.');
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
-        () => {}
-      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
     } finally {
       setSavingEdit(false);
     }
@@ -733,8 +584,8 @@ export function RemindersScreen({
     setSortMode(next);
     setOrderFeedback(null);
     if (next !== 'manual') setReordering(false);
-    const url = serverUrl || await getStoredServerUrl().catch(() => '');
-    const saved = url && await saveReminderSortMode(url, userId, next);
+    const url = serverUrl || (await getStoredServerUrl().catch(() => ''));
+    const saved = url && (await saveReminderSortMode(url, userId, next));
     if (!saved && mountedRef.current) {
       setOrderFeedback('El modo no se pudo guardar en este dispositivo.');
     }
@@ -749,12 +600,17 @@ export function RemindersScreen({
     });
   }
 
-  function handleMove(id: number, direction: -1 | 1) {
+  function handleMove(id: number, destination: number) {
     if (sortMode !== 'manual' || editingId !== null) return;
     const current = remindersRef.current;
     const ordered = orderReminders(current, 'manual');
     const visible = filterReminders(ordered, filter);
-    const plan = moveReminderInOrder(current, visible, id, direction);
+    const plan = moveVisibleReminder(
+      current,
+      visible,
+      visible.findIndex((r) => r.id === id),
+      destination
+    );
     if (!plan) return;
     Haptics.selectionAsync().catch(() => {});
     setOrderFeedback(null);
@@ -768,7 +624,9 @@ export function RemindersScreen({
         if (requestId !== reorderRequestRef.current) return;
         try {
           await api.reorderReminders(plan.ids);
-          if (requestId === reorderRequestRef.current) {
+          if (requestId !== reorderRequestRef.current) {
+            reorderBackupRef.current = plan.reminders;
+          } else {
             onChanged();
             reorderBackupRef.current = null;
             if (mountedRef.current) setOrderFeedback(null);
@@ -780,12 +638,10 @@ export function RemindersScreen({
           remindersRef.current = restore;
           if (mountedRef.current) {
             setReminders(restore);
-            setOrderFeedback(
-              'No se pudo guardar el orden. Se restauró el anterior.'
+            setOrderFeedback('No se pudo guardar el orden. Se restauró el anterior.');
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
+              () => {}
             );
-            Haptics.notificationAsync(
-              Haptics.NotificationFeedbackType.Error
-            ).catch(() => {});
           }
           cache.setReminders(restore).catch(() => {});
         }
@@ -803,15 +659,15 @@ export function RemindersScreen({
       const res = await scheduleLocalNotifications(subs, reminders);
       if (!res.permissionGranted) {
         setSyncMessage('Permiso de notificaciones denegado en iOS.');
-        Haptics.notificationAsync(
-          Haptics.NotificationFeedbackType.Warning
-        ).catch(() => {});
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(
+          () => {}
+        );
       } else {
         setScheduledCount(res.scheduledCount);
         setSyncMessage(`${res.scheduledCount} avisos programados en iOS.`);
-        Haptics.notificationAsync(
-          Haptics.NotificationFeedbackType.Success
-        ).catch(() => {});
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+          () => {}
+        );
       }
     } catch {
       setSyncMessage('No se pudieron sincronizar los avisos.');
@@ -824,21 +680,13 @@ export function RemindersScreen({
     () => reminders.filter((r) => !r.done).length,
     [reminders]
   );
-  const doneCount = useMemo(
-    () => reminders.filter((r) => r.done).length,
-    [reminders]
-  );
+  const doneCount = useMemo(() => reminders.filter((r) => r.done).length, [reminders]);
 
   const filteredReminders = useMemo(() => {
-    return orderReminders(
-      filterReminders(reminders, filter),
-      sortMode
-    );
+    return filterReminders(orderReminders(reminders, sortMode), filter);
   }, [reminders, filter, sortMode]);
 
-  const noteDirty =
-    noteText !== savedNoteText || notePinned !== savedNotePinned;
-
+  const drag = useReminderDrag(filteredReminders);
   const priorityColorFor = (level: PriorityChoice) => {
     if (level === 'high') return theme.gruvRed;
     if (level === 'medium') return theme.accent;
@@ -851,6 +699,7 @@ export function RemindersScreen({
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
+        scrollEnabled={!drag.isDragging}
         contentContainerStyle={[
           styles.scrollContent,
           { paddingTop: topInset, paddingBottom: bottomInset + 24 },
@@ -868,811 +717,578 @@ export function RemindersScreen({
           />
         }
       >
-      {/* Clean Apple-Style Header */}
-      <View style={styles.titleRow}>
-        <Text style={[styles.largeTitle, { color: theme.text }]}>Avisos</Text>
-        <View style={styles.headerRightGroup}>
-          {offline && (
-            <View
-              style={[
-                styles.offlineBadge,
+        {/* Clean Apple-Style Header */}
+        <View style={styles.titleRow}>
+          <Text style={[styles.largeTitle, { color: theme.text }]}>Avisos</Text>
+          <View style={styles.headerRightGroup}>
+            {offline && (
+              <View
+                style={[
+                  styles.offlineBadge,
+                  {
+                    backgroundColor: theme.glassFillSubtle,
+                    borderColor: theme.glassBorder,
+                  },
+                ]}
+              >
+                <Ionicons name="cloud-offline-outline" size={12} color={theme.warning} />
+                <Text style={[styles.offlineBadgeText, { color: theme.textSecondary }]}>
+                  Offline
+                </Text>
+              </View>
+            )}
+            <Pressable
+              onPress={handleCopyFeedUrl}
+              accessibilityLabel="Copiar URL de feed"
+              style={({ pressed }) => [
+                styles.headerIconCircle,
                 {
                   backgroundColor: theme.glassFillSubtle,
                   borderColor: theme.glassBorder,
-                },
-              ]}
-            >
-              <Ionicons
-                name="cloud-offline-outline"
-                size={12}
-                color={theme.warning}
-              />
-              <Text
-                style={[styles.offlineBadgeText, { color: theme.textSecondary }]}
-              >
-                Offline
-              </Text>
-            </View>
-          )}
-          <Pressable
-            onPress={handleCopyFeedUrl}
-            accessibilityLabel="Copiar URL de feed"
-            style={({ pressed }) => [
-              styles.headerIconCircle,
-              {
-                backgroundColor: theme.glassFillSubtle,
-                borderColor: theme.glassBorder,
-                opacity: pressed ? 0.72 : 1,
-              },
-            ]}
-          >
-            <Ionicons
-              name={copiedFeed ? 'checkmark' : 'link-outline'}
-              size={16}
-              color={copiedFeed ? theme.gruvGreen : theme.textSecondary}
-            />
-          </Pressable>
-          <Pressable
-            onPress={handleSyncNotifications}
-            disabled={syncingNotifs}
-            accessibilityLabel="Sincronizar avisos iOS"
-            style={({ pressed }) => [
-              styles.headerIconCircle,
-              {
-                backgroundColor: theme.glassFillSubtle,
-                borderColor: theme.glassBorder,
-                opacity: syncingNotifs ? 0.5 : pressed ? 0.72 : 1,
-              },
-            ]}
-          >
-            <Ionicons
-              name="notifications-outline"
-              size={16}
-              color={theme.textSecondary}
-            />
-          </Pressable>
-        </View>
-      </View>
-
-      {syncMessage ? (
-        <Text style={[styles.syncMessage, { color: theme.textSecondary }]}>
-          {syncMessage}
-        </Text>
-      ) : null}
-
-      {/* ==================== SECTION 1: NOTA RÁPIDA (Tap to edit, zero noise) ==================== */}
-      <Animated.View
-        entering={FadeInDown.delay(0).springify().damping(18).stiffness(160)}
-        style={styles.sectionBlock}
-      >
-        <GlassCard radius={20} contentStyle={styles.feedCard}>
-          <Pressable
-            onPress={() => {
-              Haptics.selectionAsync().catch(() => {});
-              setEditingNote((v) => !v);
-              setNoteFeedback(null);
-            }}
-            style={styles.cleanNoteHeader}
-          >
-            <View style={{ flex: 1, gap: 4 }}>
-              <View style={styles.feedLiveLeft}>
-                <Ionicons name="document-text-outline" size={14} color={theme.accent} />
-                <Text style={[styles.cleanNoteTitle, { color: theme.textSecondary }]}>
-                  Nota rápida
-                </Text>
-                {noteFeedback ? (
-                  <Text style={[styles.noteFeedback, { color: theme.gruvGreen }]}>
-                    · {noteFeedback}
-                  </Text>
-                ) : null}
-              </View>
-              {!editingNote && (
-                <Text
-                  style={[
-                    styles.feedText,
-                    {
-                      color: savedNoteText.trim()
-                        ? theme.text
-                        : theme.textTertiary,
-                    },
-                  ]}
-                  numberOfLines={3}
-                >
-                  {savedNoteText.trim() || 'Toca para escribir una nota rápida...'}
-                </Text>
-              )}
-            </View>
-            <Ionicons
-              name={editingNote ? 'chevron-up' : 'create-outline'}
-              size={17}
-              color={theme.textTertiary}
-            />
-          </Pressable>
-
-          {editingNote && (
-            <View
-              style={[
-                styles.noteEditorBox,
-                { borderTopColor: theme.separator },
-              ]}
-            >
-              <TextInput
-                value={noteText}
-                onChangeText={(t) => {
-                  setNoteText(t);
-                  if (noteFeedback) setNoteFeedback(null);
-                }}
-                placeholder="Escribe tu nota rápida (sincronizada con Mado y Arch)..."
-                placeholderTextColor={theme.textTertiary}
-                multiline
-                autoFocus
-                textAlignVertical="top"
-                style={[
-                  styles.noteInput,
-                  {
-                    color: theme.text,
-                    backgroundColor: theme.inputFill,
-                    borderColor: theme.glassBorderSubtle,
-                  },
-                ]}
-              />
-              <View style={styles.noteControlsRow}>
-                <View style={styles.pinSwitchRow}>
-                  <Switch
-                    value={notePinned}
-                    onValueChange={(v) => {
-                      Haptics.selectionAsync().catch(() => {});
-                      setNotePinned(v);
-                    }}
-                    trackColor={{
-                      false: theme.glassFillSubtle,
-                      true: theme.accent,
-                    }}
-                    thumbColor="#FFFFFF"
-                  />
-                  <Text
-                    style={[styles.pinSwitchLabel, { color: theme.textSecondary }]}
-                  >
-                    Mostrar en escritorio
-                  </Text>
-                </View>
-                <GlassButton
-                  label={noteSaving ? 'Guardando...' : 'Guardar'}
-                  icon="checkmark"
-                  variant="primary"
-                  compact
-                  disabled={noteSaving || !noteDirty}
-                  onPress={handleSaveNote}
-                />
-              </View>
-            </View>
-          )}
-        </GlassCard>
-      </Animated.View>
-
-      {/* ==================== SECTION 2: PRÓXIMOS COBROS (7 DÍAS — only if present) ==================== */}
-      {upcomingSubs.length > 0 && (
-      <Animated.View
-        entering={FadeInDown.delay(45).springify().damping(18).stiffness(160)}
-        style={styles.sectionBlock}
-      >
-        <View style={styles.sectionHeaderRow}>
-          <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
-            PRÓXIMOS COBROS (7 DÍAS)
-          </Text>
-          <Text style={[styles.sectionCountMeta, { color: theme.textSecondary }]}>
-            {upcomingSubs.length}{' '}
-            {upcomingSubs.length === 1 ? 'cobro' : 'cobros'}
-          </Text>
-        </View>
-
-        <GlassCard radius={20} contentStyle={styles.groupedCard}>
-          {upcomingSubs.map((sub, idx) => {
-              const days = daysUntil(sub.next_charge_date);
-              const urgent = days <= 2;
-              return (
-                <View
-                  key={sub.id}
-                  style={[
-                    styles.upcomingSubRow,
-                    idx > 0 && {
-                      borderTopWidth: StyleSheet.hairlineWidth,
-                      borderTopColor: theme.separator,
-                    },
-                  ]}
-                >
-                  <BrandIcon
-                    name={sub.name}
-                    domain={sub.domain}
-                    color={sub.color}
-                    size={32}
-                    borderRadius={9}
-                  />
-                  <View style={styles.upcomingSubInfo}>
-                    <Text
-                      style={[styles.upcomingSubName, { color: theme.text }]}
-                      numberOfLines={1}
-                    >
-                      {sub.name}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.upcomingSubDate,
-                        { color: theme.textTertiary },
-                      ]}
-                    >
-                      {sub.next_charge_date}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.daysPill,
-                      {
-                        backgroundColor: urgent
-                          ? theme.accentSoft
-                          : theme.glassFillSubtle,
-                        borderColor: urgent
-                          ? theme.accentBorder
-                          : theme.glassBorder,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.daysPillText,
-                        { color: urgent ? theme.accent : theme.textSecondary },
-                      ]}
-                    >
-                      {daysBadgeText(days)}
-                    </Text>
-                  </View>
-                  <Text
-                    style={[styles.upcomingSubAmount, { color: theme.text }]}
-                  >
-                    {formatEurEs(sub.amount_eur)}
-                  </Text>
-                </View>
-              );
-          })}
-        </GlassCard>
-      </Animated.View>
-      )}
-
-      {/* ==================== SECTION 3: RECORDATORIOS ==================== */}
-      <Animated.View
-        entering={FadeInDown.delay(90).springify().damping(18).stiffness(160)}
-        style={styles.sectionBlock}
-      >
-        <View style={styles.sectionHeaderRow}>
-          <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
-            RECORDATORIOS
-          </Text>
-          {sortMode === 'manual' && (
-            <Pressable
-              onPress={toggleReordering}
-              hitSlop={6}
-              accessibilityRole="button"
-              accessibilityLabel={
-                reordering
-                  ? 'Terminar de reordenar recordatorios'
-                  : 'Reordenar recordatorios'
-              }
-              style={({ pressed }) => [
-                styles.miniActionPill,
-                {
-                  backgroundColor: reordering
-                    ? theme.accent
-                    : theme.glassFillSubtle,
-                  borderColor: reordering ? theme.accent : theme.glassBorder,
                   opacity: pressed ? 0.72 : 1,
                 },
               ]}
             >
               <Ionicons
-                name={reordering ? 'checkmark' : 'swap-vertical'}
-                size={12}
-                color={reordering ? theme.accentText : theme.textSecondary}
+                name={copiedFeed ? 'checkmark' : 'link-outline'}
+                size={16}
+                color={copiedFeed ? theme.gruvGreen : theme.textSecondary}
               />
-              <Text
-                style={[
-                  styles.miniActionText,
-                  { color: reordering ? theme.accentText : theme.textSecondary },
-                ]}
-              >
-                {reordering ? 'Listo' : 'Reordenar'}
-              </Text>
             </Pressable>
-          )}
-        </View>
-
-        {/* Segmented Filter Pills */}
-        <GlassSegmentedControl<ReminderFilter>
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { key: 'pending', label: `Activos (${pendingCount})` },
-            { key: 'all', label: `Todos (${reminders.length})` },
-            { key: 'done', label: `Hechos (${doneCount})` },
-          ]}
-        />
-
-        {/* Manual / automatic priority order */}
-        <View style={styles.orderBlock}>
-          <GlassSegmentedControl<ReminderSortMode>
-            value={sortMode}
-            onChange={handleSortModeChange}
-            options={[
-              { key: 'manual', label: 'Manual' },
-              { key: 'priority', label: 'Prioridad' },
-            ]}
-          />
-          {sortMode === 'priority' ? (
-            <Text style={[styles.orderHint, { color: theme.textTertiary }]}>
-              Orden automático por prioridad. Tu orden manual se conserva.
-            </Text>
-          ) : reordering ? (
-            <Text style={[styles.orderHint, { color: theme.textSecondary }]}>
-              Usa las flechas para mover recordatorios.
-            </Text>
-          ) : null}
-          {orderFeedback ? (
-            <Text style={[styles.orderHint, { color: theme.warning }]}>
-              {orderFeedback}
-            </Text>
-          ) : null}
-        </View>
-
-        {/* Upgraded Composer Card */}
-        <GlassCard radius={20} contentStyle={styles.composerCard}>
-          <View style={styles.addRow}>
-            <TextInput
-              ref={inputRef}
-              value={newText}
-              onChangeText={setNewText}
-              placeholder="Nuevo recordatorio..."
-              placeholderTextColor={theme.textTertiary}
-              onSubmitEditing={handleAdd}
-              returnKeyType="done"
-              style={[styles.addInput, { color: theme.text }]}
-            />
             <Pressable
-              onPress={handleAdd}
-              disabled={adding || !newText.trim()}
+              onPress={handleSyncNotifications}
+              disabled={syncingNotifs}
+              accessibilityLabel="Sincronizar avisos iOS"
               style={({ pressed }) => [
-                styles.addBtn,
+                styles.headerIconCircle,
                 {
-                  backgroundColor: theme.accent,
-                  opacity: !newText.trim() || adding ? 0.4 : pressed ? 0.85 : 1,
-                  transform: [{ scale: pressed ? 0.94 : 1 }],
+                  backgroundColor: theme.glassFillSubtle,
+                  borderColor: theme.glassBorder,
+                  opacity: syncingNotifs ? 0.5 : pressed ? 0.72 : 1,
                 },
               ]}
-              accessibilityLabel="Añadir recordatorio"
             >
-              <Ionicons name="add" size={22} color={theme.accentText} />
+              <Ionicons
+                name="notifications-outline"
+                size={16}
+                color={theme.textSecondary}
+              />
             </Pressable>
           </View>
+        </View>
 
-          {/* Priority + Quick Date Chips */}
-          <View
-            style={[
-              styles.composerMetaWrap,
-              { borderTopColor: theme.separator },
-            ]}
+        {syncMessage ? (
+          <Text style={[styles.syncMessage, { color: theme.textSecondary }]}>
+            {syncMessage}
+          </Text>
+        ) : null}
+
+        {/* ==================== SECTION 1: PRÓXIMOS COBROS (7 DÍAS — only if present) ==================== */}
+        {upcomingSubs.length > 0 && (
+          <Animated.View
+            entering={FadeInDown.delay(45).springify().damping(18).stiffness(160)}
+            style={styles.sectionBlock}
           >
-            <View style={styles.chipGroup}>
-              {(
-                [
-                  { key: 'high', label: 'Alta', color: theme.gruvRed },
-                  { key: 'medium', label: 'Media', color: theme.accent },
-                  { key: 'low', label: 'Baja', color: theme.gruvAqua },
-                ] as const
-              ).map((p) => {
-                const active = newPriority === p.key;
-                return (
-                  <Pressable
-                    key={p.key}
-                    onPress={() => {
-                      Haptics.selectionAsync().catch(() => {});
-                      setNewPriority(p.key);
-                    }}
-                    style={[
-                      styles.metaChip,
-                      {
-                        backgroundColor: active
-                          ? `${p.color}26`
-                          : theme.glassFillSubtle,
-                        borderColor: active ? p.color : theme.glassBorderSubtle,
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[styles.priorityDot, { backgroundColor: p.color }]}
-                    />
-                    <Text
-                      style={[
-                        styles.metaChipText,
-                        { color: active ? p.color : theme.textSecondary },
-                      ]}
-                    >
-                      {p.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+            <View style={styles.sectionHeaderRow}>
+              <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
+                PRÓXIMOS COBROS (7 DÍAS)
+              </Text>
+              <Text style={[styles.sectionCountMeta, { color: theme.textSecondary }]}>
+                {upcomingSubs.length} {upcomingSubs.length === 1 ? 'cobro' : 'cobros'}
+              </Text>
             </View>
 
-            <DateChoiceChips
-              active={newDateChoice}
-              customLabel={
-                newCustomDate
-                  ? formatShortLocalYMD(newCustomDate, today)
-                  : 'Fecha'
-              }
-              onSelect={(choice) => {
-                if (choice === 'custom') {
-                  setNewDateChoice('custom');
-                  setNewCustomDate((prev) => prev ?? todayLocalYMD());
-                } else {
-                  setNewDateChoice(choice);
-                }
-              }}
-            />
-            {newDateChoice === 'custom' && (
-              <MiniCalendar
-                value={newCustomDate ?? today}
-                onChange={(ymd) => setNewCustomDate(ymd)}
-              />
-            )}
-          </View>
-        </GlassCard>
-
-        {/* Grouped Inset Reminders List */}
-        {loading ? (
-          <View style={styles.centerPad}>
-            <ActivityIndicator color={theme.accent} size="large" />
-          </View>
-        ) : (
-          <GlassCard radius={20} contentStyle={styles.listCard}>
-            {filteredReminders.length === 0 ? (
-              <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-                {filter === 'pending'
-                  ? 'Todo al día. No tienes recordatorios pendientes.'
-                  : filter === 'done'
-                    ? 'Todavía no has completado recordatorios.'
-                    : 'No tienes recordatorios creados.'}
-              </Text>
-            ) : (
-              filteredReminders.map((item, idx) => {
-                const pMeta = priorityLabel(item.priority);
-                const pColor = priorityColorFor(pMeta.level);
-                const isEditing = editingId === item.id;
-                const tomorrow = shiftLocalYMD(today, 1);
-                const editQuickActive: QuickDateChoice = editPickerOpen
-                  ? 'custom'
-                  : editDate === null
-                    ? 'none'
-                    : editDate === today
-                      ? 'today'
-                      : editDate === tomorrow
-                        ? 'tomorrow'
-                        : 'custom';
-                const canMoveUp =
-                  idx > 0 && filteredReminders[idx - 1]?.done === item.done;
-                const canMoveDown =
-                  idx < filteredReminders.length - 1 &&
-                  filteredReminders[idx + 1]?.done === item.done;
+            <GlassCard radius={20} contentStyle={styles.groupedCard}>
+              {upcomingSubs.map((sub, idx) => {
+                const days = daysUntil(sub.next_charge_date);
+                const urgent = days <= 2;
                 return (
-                  <Animated.View
-                    key={item.id}
-                    layout={LinearTransition.springify()
-                      .damping(18)
-                      .stiffness(180)}
+                  <View
+                    key={sub.id}
                     style={[
-                      styles.row,
-                      isEditing && styles.rowEditing,
-                      idx < filteredReminders.length - 1 && {
-                        borderBottomWidth: StyleSheet.hairlineWidth,
-                        borderBottomColor: theme.separator,
+                      styles.upcomingSubRow,
+                      idx > 0 && {
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: theme.separator,
                       },
                     ]}
                   >
-                    {isEditing ? (
-                      <View style={styles.editPanel}>
-                        <View style={styles.editHeader}>
-                          <Text
-                            style={[
-                              styles.editTitle,
-                              { color: theme.textSecondary },
-                            ]}
-                          >
-                            EDITAR RECORDATORIO
-                          </Text>
-                          {item.due_at ? (
-                            <Text
-                              style={[
-                                styles.rowMeta,
-                                { color: theme.textTertiary },
-                              ]}
-                            >
-                              {item.due_at.slice(0, 10)}
-                            </Text>
-                          ) : null}
-                        </View>
-                        <TextInput
-                          value={editText}
-                          onChangeText={(t) => {
-                            setEditText(t);
-                            if (editError) setEditError(null);
-                          }}
-                          placeholder="Texto del recordatorio"
-                          placeholderTextColor={theme.textTertiary}
-                          autoFocus
-                          returnKeyType="done"
-                          onSubmitEditing={() => handleSaveEdit(item)}
-                          style={[
-                            styles.editInput,
-                            {
-                              color: theme.text,
-                              backgroundColor: theme.inputFill,
-                              borderColor: theme.glassBorderSubtle,
-                            },
-                          ]}
-                        />
-                        <View style={styles.editDateSection}>
-                          <Text
-                            style={[
-                              styles.editSectionLabel,
-                              { color: theme.textTertiary },
-                            ]}
-                          >
-                            FECHA LOCAL
-                          </Text>
-                          <DateChoiceChips
-                            active={editQuickActive}
-                            customLabel={
-                              editDate
-                                ? formatShortLocalYMD(editDate, today)
-                                : 'Fecha'
-                            }
-                            onSelect={(choice) => {
-                              if (choice === 'today') {
-                                setEditDate(today);
-                                setEditPickerOpen(false);
-                              } else if (choice === 'tomorrow') {
-                                setEditDate(tomorrow);
-                                setEditPickerOpen(false);
-                              } else if (choice === 'none') {
-                                setEditDate(null);
-                                setEditPickerOpen(false);
-                              } else {
-                                setEditPickerOpen(true);
-                                if (!editDate) setEditDate(today);
-                              }
-                              if (editError) setEditError(null);
-                            }}
-                          />
-                          {editPickerOpen && (
-                            <MiniCalendar
-                              value={editDate ?? today}
-                              onChange={(ymd) => {
-                                setEditDate(ymd);
-                                if (editError) setEditError(null);
-                              }}
-                            />
-                          )}
-                        </View>
-                        {editError ? (
-                          <Text style={[styles.editError, { color: theme.danger }]}>
-                            {editError}
-                          </Text>
-                        ) : null}
-                        <View style={styles.editActions}>
-                          <GlassButton
-                            label="Cancelar"
-                            compact
-                            disabled={savingEdit}
-                            style={styles.editActionBtn}
-                            onPress={cancelEdit}
-                          />
-                          <GlassButton
-                            label={savingEdit ? 'Guardando...' : 'Guardar'}
-                            icon="checkmark"
-                            variant="primary"
-                            compact
-                            disabled={savingEdit || !editText.trim()}
-                            style={styles.editActionBtn}
-                            onPress={() => handleSaveEdit(item)}
-                          />
-                        </View>
-                      </View>
-                    ) : (
-                      <>
-                        {reordering ? (
-                          <View style={styles.reorderGrip}>
-                            <Ionicons
-                              name="reorder-three-outline"
-                              size={20}
-                              color={theme.textTertiary}
-                            />
-                          </View>
-                        ) : (
-                          <Pressable
-                            onPress={() => toggleDone(item)}
-                            hitSlop={8}
-                            style={styles.checkWrap}
-                            accessibilityLabel={
-                              item.done
-                                ? `Marcar "${item.text}" como pendiente`
-                                : `Completar "${item.text}"`
-                            }
-                          >
-                            <Ionicons
-                              name={
-                                item.done
-                                  ? 'checkmark-circle'
-                                  : 'ellipse-outline'
-                              }
-                              size={24}
-                              color={item.done ? theme.gruvGreen : pColor}
-                            />
-                          </Pressable>
-                        )}
-                        <View style={styles.rowBody}>
-                          <Text
-                            style={[
-                              styles.rowText,
-                              {
-                                color: item.done
-                                  ? theme.textTertiary
-                                  : theme.text,
-                                textDecorationLine: item.done
-                                  ? 'line-through'
-                                  : 'none',
-                              },
-                            ]}
-                          >
-                            {item.text}
-                          </Text>
-                          <View style={styles.rowMetaLine}>
-                            <View
-                              style={[
-                                styles.rowPriorityBadge,
-                                { backgroundColor: `${pColor}22` },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.rowPriorityText,
-                                  { color: pColor },
-                                ]}
-                              >
-                                {pMeta.label}
-                              </Text>
-                            </View>
-                            {item.due_at ? (
-                              <Text
-                                style={[
-                                  styles.rowMeta,
-                                  { color: theme.textSecondary },
-                                ]}
-                              >
-                                {item.due_at.slice(0, 10)}
-                              </Text>
-                            ) : null}
-                          </View>
-                        </View>
-                        {reordering ? (
-                          <View style={styles.moveControls}>
-                            <Pressable
-                              onPress={() => handleMove(item.id, -1)}
-                              disabled={!canMoveUp}
-                              hitSlop={6}
-                              accessibilityRole="button"
-                              accessibilityLabel={`Subir "${item.text}"`}
-                              accessibilityState={{ disabled: !canMoveUp }}
-                              style={({ pressed }) => [
-                                styles.moveBtn,
-                                {
-                                  backgroundColor: theme.glassFillSubtle,
-                                  borderColor: theme.glassBorder,
-                                  opacity: !canMoveUp
-                                    ? 0.3
-                                    : pressed
-                                      ? 0.7
-                                      : 1,
-                                },
-                              ]}
-                            >
-                              <Ionicons
-                                name="chevron-up"
-                                size={16}
-                                color={theme.text}
-                              />
-                            </Pressable>
-                            <Pressable
-                              onPress={() => handleMove(item.id, 1)}
-                              disabled={!canMoveDown}
-                              hitSlop={6}
-                              accessibilityRole="button"
-                              accessibilityLabel={`Bajar "${item.text}"`}
-                              accessibilityState={{ disabled: !canMoveDown }}
-                              style={({ pressed }) => [
-                                styles.moveBtn,
-                                {
-                                  backgroundColor: theme.glassFillSubtle,
-                                  borderColor: theme.glassBorder,
-                                  opacity: !canMoveDown
-                                    ? 0.3
-                                    : pressed
-                                      ? 0.7
-                                      : 1,
-                                },
-                              ]}
-                            >
-                              <Ionicons
-                                name="chevron-down"
-                                size={16}
-                                color={theme.text}
-                              />
-                            </Pressable>
-                          </View>
-                        ) : (
-                          <View style={styles.rowActions}>
-                            <Pressable
-                              onPress={() => startEdit(item)}
-                              hitSlop={8}
-                              style={({ pressed }) => [
-                                styles.iconAction,
-                                pressed && { opacity: 0.6 },
-                              ]}
-                              accessibilityLabel={`Editar "${item.text}"`}
-                            >
-                              <Ionicons
-                                name="create-outline"
-                                size={18}
-                                color={theme.textTertiary}
-                              />
-                            </Pressable>
-                            <Pressable
-                              onPress={() => handleDelete(item.id)}
-                              hitSlop={8}
-                              style={({ pressed }) => [
-                                styles.iconAction,
-                                pressed && { opacity: 0.6 },
-                              ]}
-                              accessibilityLabel={`Eliminar "${item.text}"`}
-                            >
-                              <Ionicons
-                                name="trash-outline"
-                                size={18}
-                                color={theme.textTertiary}
-                              />
-                            </Pressable>
-                          </View>
-                        )}
-                      </>
-                    )}
-                  </Animated.View>
+                    <BrandIcon
+                      name={sub.name}
+                      domain={sub.domain}
+                      color={sub.color}
+                      size={32}
+                      borderRadius={9}
+                    />
+                    <View style={styles.upcomingSubInfo}>
+                      <Text
+                        style={[styles.upcomingSubName, { color: theme.text }]}
+                        numberOfLines={1}
+                      >
+                        {sub.name}
+                      </Text>
+                      <Text
+                        style={[styles.upcomingSubDate, { color: theme.textTertiary }]}
+                      >
+                        {sub.next_charge_date}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.daysPill,
+                        {
+                          backgroundColor: urgent
+                            ? theme.accentSoft
+                            : theme.glassFillSubtle,
+                          borderColor: urgent ? theme.accentBorder : theme.glassBorder,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.daysPillText,
+                          { color: urgent ? theme.accent : theme.textSecondary },
+                        ]}
+                      >
+                        {daysBadgeText(days)}
+                      </Text>
+                    </View>
+                    <Text style={[styles.upcomingSubAmount, { color: theme.text }]}>
+                      {formatEurEs(sub.amount_eur)}
+                    </Text>
+                  </View>
                 );
-              })
-            )}
-          </GlassCard>
+              })}
+            </GlassCard>
+          </Animated.View>
         )}
 
-        {/* Sleek iOS Notifications Sync Pill */}
-        <GlassButton
-          label={
-            syncingNotifs
-              ? 'Programando avisos...'
-              : scheduledCount !== null
-                ? `Programar avisos iOS (${scheduledCount} activos)`
-                : 'Programar avisos iOS'
-          }
-          icon="notifications-outline"
-          onPress={handleSyncNotifications}
-          disabled={syncingNotifs}
-        />
-      </Animated.View>
+        {/* ==================== SECTION 3: RECORDATORIOS ==================== */}
+        <Animated.View
+          entering={FadeInDown.delay(90).springify().damping(18).stiffness(160)}
+          style={styles.sectionBlock}
+        >
+          <View style={styles.sectionHeaderRow}>
+            <Text style={[styles.groupTitle, { color: theme.textTertiary }]}>
+              RECORDATORIOS
+            </Text>
+            {sortMode === 'manual' && (
+              <Pressable
+                onPress={toggleReordering}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  reordering
+                    ? 'Terminar de reordenar recordatorios'
+                    : 'Reordenar recordatorios'
+                }
+                style={({ pressed }) => [
+                  styles.miniActionPill,
+                  {
+                    backgroundColor: reordering ? theme.accent : theme.glassFillSubtle,
+                    borderColor: reordering ? theme.accent : theme.glassBorder,
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={reordering ? 'checkmark' : 'swap-vertical'}
+                  size={12}
+                  color={reordering ? theme.accentText : theme.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.miniActionText,
+                    { color: reordering ? theme.accentText : theme.textSecondary },
+                  ]}
+                >
+                  {reordering ? 'Listo' : 'Reordenar'}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+
+          {/* Segmented Filter Pills */}
+          <GlassSegmentedControl<ReminderFilter>
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { key: 'pending', label: `Activos (${pendingCount})` },
+              { key: 'all', label: `Todos (${reminders.length})` },
+              { key: 'done', label: `Hechos (${doneCount})` },
+            ]}
+          />
+
+          {/* Manual / automatic priority order */}
+          <View style={styles.orderBlock}>
+            <GlassSegmentedControl<ReminderSortMode>
+              value={sortMode}
+              onChange={handleSortModeChange}
+              options={[
+                { key: 'manual', label: 'Manual' },
+                { key: 'priority', label: 'Prioridad' },
+              ]}
+            />
+            {sortMode === 'priority' ? (
+              <Text style={[styles.orderHint, { color: theme.textTertiary }]}>
+                Orden automático por prioridad. Tu orden manual se conserva.
+              </Text>
+            ) : reordering ? (
+              <Text style={[styles.orderHint, { color: theme.textSecondary }]}>
+                Arrastra un aviso hasta su nueva posición.
+              </Text>
+            ) : null}
+            {orderFeedback ? (
+              <Text style={[styles.orderHint, { color: theme.warning }]}>
+                {orderFeedback}
+              </Text>
+            ) : null}
+          </View>
+
+          {/* Upgraded Composer Card */}
+          <GlassCard radius={20} contentStyle={styles.composerCard}>
+            <View style={styles.addRow}>
+              <TextInput
+                ref={inputRef}
+                value={newText}
+                onChangeText={setNewText}
+                placeholder="Nuevo recordatorio..."
+                placeholderTextColor={theme.textTertiary}
+                onSubmitEditing={handleAdd}
+                returnKeyType="done"
+                style={[styles.addInput, { color: theme.text }]}
+              />
+              <Pressable
+                onPress={handleAdd}
+                disabled={adding || !newText.trim()}
+                style={({ pressed }) => [
+                  styles.addBtn,
+                  {
+                    backgroundColor: theme.accent,
+                    opacity: !newText.trim() || adding ? 0.4 : pressed ? 0.85 : 1,
+                    transform: [{ scale: pressed ? 0.94 : 1 }],
+                  },
+                ]}
+                accessibilityLabel="Añadir recordatorio"
+              >
+                <Ionicons name="add" size={22} color={theme.accentText} />
+              </Pressable>
+            </View>
+
+            {/* Prioridad y fecha */}
+            <View style={[styles.composerMetaWrap, { borderTopColor: theme.separator }]}>
+              <View style={styles.chipGroup}>
+                {(
+                  [
+                    { key: 'high', label: 'Alta', color: theme.gruvRed },
+                    { key: 'medium', label: 'Media', color: theme.accent },
+                    { key: 'low', label: 'Baja', color: theme.gruvAqua },
+                  ] as const
+                ).map((p) => {
+                  const active = newPriority === p.key;
+                  return (
+                    <Pressable
+                      key={p.key}
+                      onPress={() => {
+                        Haptics.selectionAsync().catch(() => {});
+                        setNewPriority(p.key);
+                      }}
+                      style={[
+                        styles.metaChip,
+                        {
+                          backgroundColor: active
+                            ? `${p.color}26`
+                            : theme.glassFillSubtle,
+                          borderColor: active ? p.color : theme.glassBorderSubtle,
+                        },
+                      ]}
+                    >
+                      <View style={[styles.priorityDot, { backgroundColor: p.color }]} />
+                      <Text
+                        style={[
+                          styles.metaChipText,
+                          { color: active ? p.color : theme.textSecondary },
+                        ]}
+                      >
+                        {p.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <DateField
+                value={newDate}
+                open={newDateOpen}
+                onToggle={() => setNewDateOpen((v) => !v)}
+                onChange={(ymd) => {
+                  setNewDate(ymd);
+                  setNewDateOpen(false);
+                }}
+              />
+            </View>
+          </GlassCard>
+
+          {/* Grouped Inset Reminders List */}
+          {loading ? (
+            <View style={styles.centerPad}>
+              <ActivityIndicator color={theme.accent} size="large" />
+            </View>
+          ) : (
+            <GlassCard radius={20} contentStyle={styles.listCard}>
+              {filteredReminders.length === 0 ? (
+                <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+                  {filter === 'pending'
+                    ? 'Todo al día. No tienes recordatorios pendientes.'
+                    : filter === 'done'
+                      ? 'Todavía no has completado recordatorios.'
+                      : 'No tienes recordatorios creados.'}
+                </Text>
+              ) : (
+                filteredReminders.map((item, idx) => {
+                  const pMeta = priorityLabel(item.priority);
+                  const pColor = priorityColorFor(pMeta.level);
+                  const isEditing = editingId === item.id;
+                  const dueYMD = dueDateToLocalYMD(item.due_at);
+                  const canMoveUp =
+                    idx > 0 && filteredReminders[idx - 1]?.done === item.done;
+                  const canMoveDown =
+                    idx < filteredReminders.length - 1 &&
+                    filteredReminders[idx + 1]?.done === item.done;
+                  return (
+                    <DraggableReminder
+                      key={item.id}
+                      drag={drag}
+                      index={idx}
+                      enabled={sortMode === 'manual' && editingId === null}
+                      immediate={reordering}
+                      onDrop={handleMove}
+                    >
+                      <View
+                        style={[
+                          styles.row,
+                          isEditing && styles.rowEditing,
+                          idx < filteredReminders.length - 1 && {
+                            borderBottomWidth: StyleSheet.hairlineWidth,
+                            borderBottomColor: theme.separator,
+                          },
+                        ]}
+                      >
+                        {isEditing ? (
+                          <View style={styles.editPanel}>
+                            <View style={styles.editHeader}>
+                              <Text
+                                style={[styles.editTitle, { color: theme.textSecondary }]}
+                              >
+                                EDITAR RECORDATORIO
+                              </Text>
+                            </View>
+                            <TextInput
+                              value={editText}
+                              onChangeText={(t) => {
+                                setEditText(t);
+                                if (editError) setEditError(null);
+                              }}
+                              placeholder="Texto del recordatorio"
+                              placeholderTextColor={theme.textTertiary}
+                              autoFocus
+                              returnKeyType="done"
+                              onSubmitEditing={() => handleSaveEdit(item)}
+                              style={[
+                                styles.editInput,
+                                {
+                                  color: theme.text,
+                                  backgroundColor: theme.inputFill,
+                                  borderColor: theme.glassBorderSubtle,
+                                },
+                              ]}
+                            />
+                            <View style={styles.editDateSection}>
+                              <DateField
+                                value={editDate}
+                                open={editPickerOpen}
+                                onToggle={() => setEditPickerOpen((v) => !v)}
+                                onChange={(ymd) => {
+                                  setEditDate(ymd);
+                                  setEditPickerOpen(false);
+                                  if (editError) setEditError(null);
+                                }}
+                              />
+                            </View>
+                            {editError ? (
+                              <Text style={[styles.editError, { color: theme.danger }]}>
+                                {editError}
+                              </Text>
+                            ) : null}
+                            <View style={styles.editActions}>
+                              <GlassButton
+                                label="Cancelar"
+                                compact
+                                disabled={savingEdit}
+                                style={styles.editActionBtn}
+                                onPress={cancelEdit}
+                              />
+                              <GlassButton
+                                label={savingEdit ? 'Guardando...' : 'Guardar'}
+                                icon="checkmark"
+                                variant="primary"
+                                compact
+                                disabled={savingEdit || !editText.trim()}
+                                style={styles.editActionBtn}
+                                onPress={() => handleSaveEdit(item)}
+                              />
+                            </View>
+                          </View>
+                        ) : (
+                          <>
+                            {reordering ? (
+                              <View
+                                style={styles.reorderGrip}
+                                accessible
+                                accessibilityRole="adjustable"
+                                accessibilityLabel={item.text}
+                                accessibilityHint="Desliza hacia arriba o abajo para cambiar la posición"
+                                accessibilityActions={[
+                                  ...(canMoveUp
+                                    ? [{ name: 'increment', label: 'Subir' }]
+                                    : []),
+                                  ...(canMoveDown
+                                    ? [{ name: 'decrement', label: 'Bajar' }]
+                                    : []),
+                                ]}
+                                onAccessibilityAction={({ nativeEvent }) => {
+                                  if (nativeEvent.actionName === 'increment' && canMoveUp)
+                                    handleMove(item.id, idx - 1);
+                                  if (
+                                    nativeEvent.actionName === 'decrement' &&
+                                    canMoveDown
+                                  )
+                                    handleMove(item.id, idx + 1);
+                                }}
+                              >
+                                <Ionicons
+                                  name="reorder-three-outline"
+                                  size={20}
+                                  color={theme.textTertiary}
+                                />
+                              </View>
+                            ) : (
+                              <Pressable
+                                onPress={() => toggleDone(item)}
+                                hitSlop={8}
+                                style={styles.checkWrap}
+                                accessibilityLabel={
+                                  item.done
+                                    ? `Marcar "${item.text}" como pendiente`
+                                    : `Completar "${item.text}"`
+                                }
+                              >
+                                <Ionicons
+                                  name={
+                                    item.done ? 'checkmark-circle' : 'ellipse-outline'
+                                  }
+                                  size={24}
+                                  color={item.done ? theme.gruvGreen : pColor}
+                                />
+                              </Pressable>
+                            )}
+                            <View style={styles.rowBody}>
+                              <Text
+                                style={[
+                                  styles.rowText,
+                                  {
+                                    color: item.done ? theme.textTertiary : theme.text,
+                                    textDecorationLine: item.done
+                                      ? 'line-through'
+                                      : 'none',
+                                  },
+                                ]}
+                              >
+                                {item.text}
+                              </Text>
+                              <View style={styles.rowMetaLine}>
+                                <View
+                                  style={[
+                                    styles.rowPriorityBadge,
+                                    { backgroundColor: `${pColor}22` },
+                                  ]}
+                                >
+                                  <Text
+                                    style={[styles.rowPriorityText, { color: pColor }]}
+                                  >
+                                    {pMeta.label}
+                                  </Text>
+                                </View>
+                                {dueYMD ? (
+                                  <Text
+                                    style={[
+                                      styles.rowMeta,
+                                      { color: theme.textSecondary },
+                                    ]}
+                                  >
+                                    {formatShortLocalYMD(dueYMD, today)}
+                                  </Text>
+                                ) : null}
+                              </View>
+                            </View>
+                            {!reordering && (
+                              <View style={styles.rowActions}>
+                                <Pressable
+                                  onPress={() => startEdit(item)}
+                                  hitSlop={8}
+                                  style={({ pressed }) => [
+                                    styles.iconAction,
+                                    pressed && { opacity: 0.6 },
+                                  ]}
+                                  accessibilityLabel={`Editar "${item.text}"`}
+                                >
+                                  <Ionicons
+                                    name="create-outline"
+                                    size={18}
+                                    color={theme.textTertiary}
+                                  />
+                                </Pressable>
+                                <Pressable
+                                  onPress={() => handleDelete(item.id)}
+                                  hitSlop={8}
+                                  style={({ pressed }) => [
+                                    styles.iconAction,
+                                    pressed && { opacity: 0.6 },
+                                  ]}
+                                  accessibilityLabel={`Eliminar "${item.text}"`}
+                                >
+                                  <Ionicons
+                                    name="trash-outline"
+                                    size={18}
+                                    color={theme.textTertiary}
+                                  />
+                                </Pressable>
+                              </View>
+                            )}
+                          </>
+                        )}
+                      </View>
+                    </DraggableReminder>
+                  );
+                })
+              )}
+            </GlassCard>
+          )}
+
+          {/* Sleek iOS Notifications Sync Pill */}
+          <GlassButton
+            label={
+              syncingNotifs
+                ? 'Programando avisos...'
+                : scheduledCount !== null
+                  ? `Programar avisos iOS (${scheduledCount} activos)`
+                  : 'Programar avisos iOS'
+            }
+            icon="notifications-outline"
+            onPress={handleSyncNotifications}
+            disabled={syncingNotifs}
+          />
+        </Animated.View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -1698,7 +1314,7 @@ const styles = StyleSheet.create({
   largeTitle: {
     fontSize: 34,
     fontWeight: '700',
-    letterSpacing: -0.7,
+    letterSpacing: -1,
   },
   offlineBadge: {
     flexDirection: 'row',
@@ -1777,82 +1393,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 15,
     paddingHorizontal: 4,
-  },
-  // Section 1: Nota Fijada
-  feedCard: {
-    padding: 14,
-    gap: 8,
-  },
-  feedHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  feedLiveLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  liveDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  feedStatusLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.2,
-  },
-  pinTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
-  pinTagText: {
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  noteFeedback: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  feedText: {
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  noteEditorBox: {
-    marginTop: 4,
-    paddingTop: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    gap: 10,
-  },
-  noteInput: {
-    minHeight: 72,
-    borderRadius: 14,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  noteControlsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  pinSwitchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  pinSwitchLabel: {
-    fontSize: 13,
-    fontWeight: '600',
   },
   // Section 2: Próximos cobros (7 días)
   groupedCard: {
@@ -1956,6 +1496,38 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
+  dateField: {
+    gap: 8,
+  },
+  dateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  dateTriggerWrap: {
+    position: 'relative',
+    alignSelf: 'flex-start',
+  },
+  dateTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  dateTriggerText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  dateClear: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   calendarBox: {
     borderRadius: 14,
     borderWidth: 1,
@@ -2009,11 +1581,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
-  calendarSelected: {
-    fontSize: 11,
-    textAlign: 'center',
-    fontVariant: ['tabular-nums'],
-  },
   listCard: {
     paddingVertical: 4,
     paddingHorizontal: 14,
@@ -2061,11 +1628,6 @@ const styles = StyleSheet.create({
   editDateSection: {
     gap: 8,
   },
-  editSectionLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.8,
-  },
   editError: {
     fontSize: 12,
     fontWeight: '600',
@@ -2080,19 +1642,6 @@ const styles = StyleSheet.create({
   reorderGrip: {
     width: 28,
     height: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  moveControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  moveBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2149,15 +1698,5 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  cleanNoteHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  cleanNoteTitle: {
-    fontSize: 12,
-    fontWeight: '600',
   },
 });

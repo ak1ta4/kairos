@@ -6,7 +6,6 @@ import type {
   DeviceSummary,
   ExpenseListResponse,
   FeedResponse,
-  QuickNote,
   Reminder,
   Subscription,
   SubscriptionCalendarResponse,
@@ -68,11 +67,6 @@ export const cache = {
   getFeed: async () => readMemory<FeedResponse>('feed'),
   setFeed: async (data: FeedResponse) => {
     writeMemory('feed', data);
-  },
-
-  getNote: async () => readMemory<QuickNote>('quick_note'),
-  setNote: async (data: QuickNote) => {
-    writeMemory('quick_note', data);
   },
 
   getControlStatus: async () =>

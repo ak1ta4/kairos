@@ -153,11 +153,11 @@ private struct KairosWidgetView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 5) {
-                Label("Kairos", systemImage: "arrow.triangle.2.circlepath")
+                Label("Avalon", systemImage: "arrow.triangle.2.circlepath")
                     .font(.subheadline.bold()).foregroundStyle(Color.kairosOrange)
                 Spacer(minLength: 4)
                 Text("Sin datos").font(.headline)
-                Text("Desbloquea el iPhone y abre Kairos para actualizar.")
+                Text("Desbloquea el iPhone y abre Avalon para actualizar.")
                     .font(.caption).foregroundStyle(.secondary).minimumScaleFactor(0.85)
             }
         }
@@ -177,21 +177,21 @@ private func configuration(kind: String, topic: KairosTopic, title: String, deta
 
 struct KairosHomelabWidget: Widget {
     var body: some WidgetConfiguration {
-        configuration(kind: "KairosHomelabWidget", topic: .homelab, title: "Kairos · Homelab",
+        configuration(kind: "KairosHomelabWidget", topic: .homelab, title: "Avalon · Homelab",
                      detail: "Estado del servidor y uso de memoria.")
     }
 }
 
 struct KairosSpendingWidget: Widget {
     var body: some WidgetConfiguration {
-        configuration(kind: "KairosSpendingWidget", topic: .spending, title: "Kairos · Consumos",
+        configuration(kind: "KairosSpendingWidget", topic: .spending, title: "Avalon · Consumos",
                      detail: "Gasto y próximos cobros. En bloqueo solo se muestra el número de suscripciones.")
     }
 }
 
 struct KairosRemindersWidget: Widget {
     var body: some WidgetConfiguration {
-        configuration(kind: "KairosRemindersWidget", topic: .reminders, title: "Kairos · Recordatorios",
+        configuration(kind: "KairosRemindersWidget", topic: .reminders, title: "Avalon · Recordatorios",
                      detail: "Avisos pendientes. El formato rectangular muestra dos títulos en bloqueo.")
     }
 }

@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 import WidgetKit
 
-// Accesorios de pantalla de bloqueo para Kairos (iOS 16).
+// Accesorios de pantalla de bloqueo para Avalon (iOS 16).
 // Solo leen el resumen y hasta dos avisos (título, fecha compacta y acción
 // opcional). No usan importes, tokens ni URLs. La acción solo se entrega al
 // intent de completar; nunca se muestra. El fondo y la configuración del
@@ -56,7 +56,7 @@ struct KairosAccessory: View {
             if let summary {
                 Label(primaryText(summary), systemImage: symbolName(summary))
             } else {
-                Label("Abre Kairos", systemImage: "iphone")
+                Label("Abre Avalon", systemImage: "iphone")
             }
         case .accessoryCircular:
             circularView
@@ -75,7 +75,7 @@ struct KairosAccessory: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(titleText).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    Text(summary.map(rectangularText) ?? "Abre Kairos")
+                    Text(summary.map(rectangularText) ?? "Abre Avalon")
                         .font(.subheadline.bold()).monospacedDigit()
                         .minimumScaleFactor(0.75)
                 }
@@ -126,7 +126,7 @@ struct KairosAccessory: View {
 
     private var remindersRectangularView: some View {
         let singleRow = reminderRows.count == 1
-        return VStack(alignment: .leading, spacing: 1) {
+        return VStack(alignment: .leading, spacing: 4) {
             ForEach(reminderRows) { item in
                 reminderRow(item, allowsTwoLines: singleRow)
             }
@@ -136,14 +136,14 @@ struct KairosAccessory: View {
 
     private var completionCircle: some View {
         Image(systemName: "circle")
-            .font(.system(size: 19, weight: .medium))
+            .font(.system(size: 14, weight: .regular))
             .widgetAccentable()
-            .frame(width: 27, height: 27)
+            .frame(width: 22, height: 22)
             .contentShape(Rectangle())
     }
 
     private func reminderRow(_ item: KairosReminderRowItem, allowsTwoLines: Bool) -> some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 4) {
             if #available(iOSApplicationExtension 17.0, *), let action = item.action {
                 Button(intent: CompleteReminderIntent(action: action)) {
                     completionCircle
@@ -154,14 +154,14 @@ struct KairosAccessory: View {
                 Image(systemName: "bell").accessibilityHidden(true)
             }
             Text(item.title)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .lineLimit(allowsTwoLines ? 2 : 1)
                 .minimumScaleFactor(0.9)
                 .privacySensitive()
             Spacer(minLength: 4)
             if let date = item.date {
                 Text(date)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -245,7 +245,7 @@ struct KairosAccessory: View {
 
     private var accessibilityText: String {
         guard let summary = summary else {
-            return "Abre Kairos"
+            return "Abre Avalon"
         }
         switch topic {
         case .homelab:

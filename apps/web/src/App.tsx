@@ -87,7 +87,7 @@ function AppShell() {
     return (
       <div className="flex min-h-[100dvh] items-center justify-center">
         <div className="glass-pill px-5 py-2.5 text-sm font-medium text-[var(--text-secondary)]">
-          Cargando Kairos…
+          Cargando Avalon…
         </div>
       </div>
     );
@@ -160,12 +160,6 @@ function AppShell() {
               <h1 className="truncate text-2xl font-semibold tracking-[-0.03em] text-[var(--text-primary)] sm:text-3xl">
                 {activeMeta.title}
               </h1>
-              {user.role === 'admin' && (
-                <span className="glass-pill hidden items-center gap-1.5 px-3 py-1 font-mono text-[11px] font-medium text-[var(--text-secondary)] sm:inline-flex">
-                  <span className="h-2 w-2 rounded-full bg-[var(--gruv-green)] shadow-[0_0_8px_rgba(184,187,38,0.55)]" />
-                  LIVE · HOMELAB
-                </span>
-              )}
             </div>
 
             <div className="flex shrink-0 items-center gap-2">

@@ -29,7 +29,7 @@ export function GlassCard({
   children,
   style,
   contentStyle,
-  radius = 20,
+  radius = 18,
   strong = false,
 }: GlassCardProps) {
   const { theme } = useTheme();
@@ -41,7 +41,7 @@ export function GlassCard({
         {
           borderRadius: radius,
           shadowColor: theme.shadowColor,
-          shadowOpacity: theme.isDark ? 0.32 : 0.06,
+          shadowOpacity: theme.isDark ? 0.22 : 0.055,
         },
         style,
       ]}
@@ -402,7 +402,7 @@ export function GlassSheetModal({
 const styles = StyleSheet.create({
   cardShadow: {
     shadowOffset: { width: 0, height: 8 },
-    shadowRadius: 20,
+    shadowRadius: 14,
     elevation: 4,
   },
   cardClip: {

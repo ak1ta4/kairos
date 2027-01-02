@@ -537,7 +537,7 @@ struct KairosRemindersHome: View {
     }
 
     private var emptyDetail: String {
-        stats.pending_count == 0 ? "Sin avisos pendientes." : "Abre Kairos para revisar."
+        stats.pending_count == 0 ? "Sin avisos pendientes." : "Abre Avalon para revisar."
     }
 
     private var emptyIcon: String {

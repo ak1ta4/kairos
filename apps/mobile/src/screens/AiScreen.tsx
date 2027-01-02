@@ -357,7 +357,7 @@ export function AiScreen({ user, topInset = 0 }: AiScreenProps) {
           <TextInput
             value={input}
             onChangeText={setInput}
-            placeholder="Pregunta a Kairos..."
+            placeholder="Pregunta a Avalon..."
             placeholderTextColor={theme.textTertiary}
             onSubmitEditing={() => sendQuestion(input)}
             returnKeyType="send"
@@ -401,7 +401,7 @@ const styles = StyleSheet.create({
   largeTitle: {
     fontSize: 34,
     fontWeight: '700',
-    letterSpacing: -0.7,
+    letterSpacing: -0.9,
   },
   quotaPill: {
     flexDirection: 'row',

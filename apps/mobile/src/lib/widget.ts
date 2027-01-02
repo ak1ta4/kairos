@@ -243,7 +243,7 @@ export async function saveWidgetSnapshot(raw: unknown): Promise<string> {
       return 'Sesión caducada.';
     }
     if (!(await bridge.writeSnapshot(JSON.stringify(snapshot), binding.session, binding.origin))) {
-      return 'iOS no ha dado acceso al grupo compartido de Kairos. Hay que revisar la firma de la app y de la extensión.';
+      return 'iOS no ha dado acceso al grupo compartido de Avalon. Hay que revisar la firma de la app y de la extensión.';
     }
     if (!(await bridge.hasSnapshot())) {
       return 'La app no encuentra el archivo compartido después de guardarlo.';

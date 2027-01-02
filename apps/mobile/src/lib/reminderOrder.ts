@@ -221,19 +221,26 @@ export function moveReminderInOrder<T extends Reminder>(
 ): ReorderPlan<T> | null {
   const visibleIndex = visibleReminders.findIndex((r) => r.id === id);
   if (visibleIndex < 0) return null;
-  const moving = visibleReminders[visibleIndex];
-  const neighbor = visibleReminders[visibleIndex + direction];
-  if (!neighbor || neighbor.done !== moving.done) return null;
+  return moveVisibleReminder(reminders, visibleReminders, visibleIndex, visibleIndex + direction);
+}
 
+export const defaultReminderDate = (): string | null => null;
+
+// Refill only visible slots, so even a filter hiding intermediate rows is safe.
+export function moveVisibleReminder<T extends Reminder>(
+  reminders: T[], visible: T[], from: number, to: number
+): ReorderPlan<T> | null {
+  if (from === to || !visible[from] || !visible[to]) return null;
+  const group = visible[from].done;
+  if (visible.slice(Math.min(from, to), Math.max(from, to) + 1).some(r => r.done !== group)) return null;
   const full = orderReminders(reminders, 'manual');
-  const fromIndex = full.findIndex((r) => r.id === id);
-  const toIndex = full.findIndex((r) => r.id === neighbor.id);
-  if (fromIndex < 0 || toIndex < 0) return null;
-
-  const next = full.slice();
-  const moved = next[fromIndex];
-  next[fromIndex] = next[toIndex];
-  next[toIndex] = moved;
+  const ids = new Set(visible.map(r => r.id));
+  const slots = full.filter(r => ids.has(r.id));
+  if (slots.length !== visible.length || slots.some((r, i) => r.id !== visible[i].id)) return null;
+  const [moved] = slots.splice(from, 1);
+  slots.splice(to, 0, moved);
+  let index = 0;
+  const next = full.map(r => ids.has(r.id) ? slots[index++] : r);
   const positioned = next.map(
     (item, index) => ({ ...item, position: index } as T)
   );

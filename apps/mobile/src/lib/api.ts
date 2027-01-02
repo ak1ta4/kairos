@@ -121,7 +121,7 @@ function parseServerUrl(raw: string): ParsedServerUrl | null {
 function assertHttpsInProduction(parsed: ParsedServerUrl): void {
   if (!IS_DEV && parsed.protocol !== 'https:') {
     throw new ApiError(
-      'Kairos exige HTTPS en producción para el tráfico autenticado.',
+      'Avalon exige HTTPS en producción para el tráfico autenticado.',
       400
     );
   }
@@ -483,7 +483,7 @@ export const api = {
       username,
       password,
       device_id: deviceId,
-      device_label: 'iPhone · Kairos',
+      device_label: 'iPhone · Avalon',
     };
     if (totpCode && totpCode.trim()) {
       body.totp_code = totpCode.trim();

@@ -1,9 +1,9 @@
 {
   "expo": {
-    "name": "Kairos",
+    "name": "Avalon",
     "slug": "kairos",
     "scheme": "kairos",
-    "version": "1.0.7",
+    "version": "1.0.8",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
@@ -35,7 +35,7 @@
       },
       "infoPlist": {
         "CADisableMinimumFrameDurationOnPhone": true,
-        "NSLocalNetworkUsageDescription": "Kairos se conecta a tu homelab en la red local o Tailscale.",
+        "NSLocalNetworkUsageDescription": "Avalon se conecta a tu homelab en la red local o Tailscale.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": false,
           "NSAllowsArbitraryLoads": false

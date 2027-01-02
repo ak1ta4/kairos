@@ -7,6 +7,8 @@ import {
   getCalendarMonthCells,
   isReminderSortMode,
   moveReminderInOrder,
+  moveVisibleReminder,
+  defaultReminderDate,
   orderReminders,
   reminderSortModeStorageKey,
   shiftLocalYMD,
@@ -98,4 +100,19 @@ test('modo por usuario y servidor normalizado', () => {
   assert.equal(a, b);
   assert.notEqual(a, otherUser);
   assert.notEqual(a, otherServer);
+});
+
+test('un aviso nuevo empieza sin vencimiento', () => {
+  assert.equal(defaultReminderDate(), null);
+});
+
+test('arrastre entre posiciones visibles conserva huecos y grupos', () => {
+  const rows = [1, 2, 3, 4, 5, 6].map(id => reminder(id, { position: id - 1, done: id >= 5 }));
+  const visible = rows.filter(r => r.id !== 2 && !r.done);
+  assert.deepEqual(moveVisibleReminder(rows, visible, 0, 2)?.ids, [3, 2, 4, 1, 5, 6]);
+  assert.deepEqual(moveVisibleReminder(rows, visible, 2, 0)?.ids, [4, 2, 1, 3, 5, 6]);
+  assert.deepEqual(moveVisibleReminder(rows, rows.slice(4), 1, 0)?.ids, [1, 2, 3, 4, 6, 5]);
+  assert.equal(moveVisibleReminder(rows, rows, 0, 5), null);
+  assert.equal(moveVisibleReminder(rows, rows, 0, 0), null);
+  assert.equal(moveVisibleReminder(rows, rows, -1, 0), null);
 });

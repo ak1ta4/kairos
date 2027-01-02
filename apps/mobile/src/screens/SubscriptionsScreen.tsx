@@ -1866,7 +1866,7 @@ export function SubscriptionsScreen({
               ]}
             >
               <BrandIcon
-                name={name || 'Kairos'}
+                name={name || 'Avalon'}
                 domain={domain || null}
                 color={brandColor || null}
                 size={40}
