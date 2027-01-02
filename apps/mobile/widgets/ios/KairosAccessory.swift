@@ -92,7 +92,8 @@ struct KairosAccessory: View {
         let title: String
         let date: String?
         let action: String?
-        var id: Int { index }
+        let isCompleted: Bool
+        var id: String { "\(index)-\(title)-\(isCompleted ? "done" : "open")" }
     }
 
     private var reminderRows: [KairosReminderRowItem] {
@@ -101,11 +102,18 @@ struct KairosAccessory: View {
         for (index, title) in titles.prefix(2).enumerated() {
             let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !clean.isEmpty else { continue }
+            let completed: Bool
+            if let completedUntil = summary.completedUntil, completedUntil.indices.contains(index) {
+                completed = completedUntil[index] != nil
+            } else {
+                completed = false
+            }
             rows.append(KairosReminderRowItem(
                 index: index,
                 title: String(clean.prefix(60)),
                 date: reminderDate(summary, at: index),
-                action: reminderAction(summary, at: index)
+                action: completed ? nil : reminderAction(summary, at: index),
+                isCompleted: completed
             ))
         }
         return rows
@@ -134,19 +142,23 @@ struct KairosAccessory: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var completionCircle: some View {
-        Image(systemName: "circle")
-            .font(.system(size: 14, weight: .regular))
+    private func completionCircle(completed: Bool) -> some View {
+        Image(systemName: completed ? "checkmark.circle.fill" : "circle")
+            .font(.system(size: completed ? 15 : 14, weight: completed ? .semibold : .regular))
             .widgetAccentable()
-            .frame(width: 22, height: 22)
+            .frame(width: 24, height: 24)
             .contentShape(Rectangle())
     }
 
+    @ViewBuilder
     private func reminderRow(_ item: KairosReminderRowItem, allowsTwoLines: Bool) -> some View {
-        HStack(spacing: 4) {
-            if #available(iOSApplicationExtension 17.0, *), let action = item.action {
+        let rowContent = HStack(spacing: 4) {
+            if item.isCompleted {
+                completionCircle(completed: true)
+                    .accessibilityLabel(Text("Completado"))
+            } else if #available(iOSApplicationExtension 17.0, *), let action = item.action {
                 Button(intent: CompleteReminderIntent(action: action)) {
-                    completionCircle
+                    completionCircle(completed: false)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("Completar aviso \(item.index + 1)"))
@@ -154,12 +166,21 @@ struct KairosAccessory: View {
                 Image(systemName: "bell").accessibilityHidden(true)
             }
             Text(item.title)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 15, weight: item.isCompleted ? .medium : .semibold))
+                .strikethrough(item.isCompleted)
+                .foregroundStyle(item.isCompleted ? .secondary : .primary)
                 .lineLimit(allowsTwoLines ? 2 : 1)
                 .minimumScaleFactor(0.9)
                 .privacySensitive()
             Spacer(minLength: 4)
-            if let date = item.date {
+            if item.isCompleted {
+                Text("Hecho")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .widgetAccentable()
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            } else if let date = item.date {
                 Text(date)
                     .font(.system(size: 11, weight: .semibold))
                     .monospacedDigit()
@@ -172,6 +193,11 @@ struct KairosAccessory: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
 
+        if #available(iOSApplicationExtension 17.0, *) {
+            rowContent.invalidatableContent()
+        } else {
+            rowContent
+        }
     }
 
     @ViewBuilder private var circularView: some View {

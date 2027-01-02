@@ -23,13 +23,24 @@ export function useReminderDrag(rows: Reminder[]) {
   const offset = useSharedValue(0);
   const activeIdRef = useRef<number | null>(null);
   const heightsRef = useRef<Record<number, number>>({});
+  const ysRef = useRef<Record<number, number>>({});
   const rowsRef = useRef<Reminder[]>(rows);
 
   useEffect(() => {
     rowsRef.current = rows;
     ids.value = rows.map((r) => r.id);
     groups.value = rows.map((r) => r.done);
-  }, [rows, ids, groups]);
+    const valid = new Set(rows.map((r) => r.id));
+    for (const k of Object.keys(heightsRef.current)) {
+      const id = Number(k);
+      if (!valid.has(id)) {
+        delete heightsRef.current[id];
+        delete ysRef.current[id];
+      }
+    }
+    heights.value = { ...heightsRef.current };
+    ys.value = { ...ysRef.current };
+  }, [rows, ids, groups, heights, ys]);
 
   return {
     isDragging: draggingId !== null,
@@ -39,6 +50,7 @@ export function useReminderDrag(rows: Reminder[]) {
     heights,
     ys,
     heightsRef,
+    ysRef,
     rowsRef,
     ids,
     groups,
@@ -77,6 +89,7 @@ export function DraggableReminder({
     heights,
     ys,
     heightsRef,
+    ysRef,
     rowsRef,
     source,
     target,
@@ -257,8 +270,9 @@ export function DraggableReminder({
     <Animated.View
       onLayout={({ nativeEvent: { layout } }) => {
         heightsRef.current[id] = layout.height;
-        heights.value = { ...heights.value, [id]: layout.height };
-        ys.value = { ...ys.value, [id]: layout.y };
+        ysRef.current[id] = layout.y;
+        heights.value = { ...heightsRef.current };
+        ys.value = { ...ysRef.current };
         onRowLayout?.({ y: layout.y, height: layout.height });
       }}
       style={[
@@ -291,23 +305,30 @@ export function ReminderDropIndicator({
 }) {
   const { theme } = useTheme();
   const { source, target, ids, ys, heights } = drag;
+  const wasVisible = useSharedValue(false);
 
   const indicatorStyle = useAnimatedStyle(() => {
     const from = source.value;
     const to = target.value;
-    const visible = from >= 0 && to >= 0 && to !== from;
-    const targetId = visible ? ids.value[to] : undefined;
-    const targetY = targetId !== undefined ? (ys.value[targetId] ?? 0) : 0;
-    const targetH = targetId !== undefined ? (heights.value[targetId] ?? 0) : 0;
-    // Exact boundary of the empty drop slot (works even with variable row heights).
-    const seamY = to < from ? targetY : targetY + targetH;
+    const active = from >= 0 && to >= 0 && to !== from;
+    const targetId = active ? ids.value[to] : undefined;
+    const targetY = targetId !== undefined ? ys.value[targetId] : undefined;
+    const targetH = targetId !== undefined ? heights.value[targetId] : undefined;
+    const hasCoords = targetY !== undefined && targetH !== undefined;
+    const visible = active && hasCoords;
+    // Exact boundary of the empty drop slot (works with variable row heights).
+    const seamY = hasCoords ? (to < from ? targetY : targetY + targetH) : 0;
+    const shouldSnap = visible && !wasVisible.value;
+    wasVisible.value = visible;
     return {
       opacity: visible ? 1 : 0,
       transform: [
         {
-          translateY: visible
-            ? withSpring(seamY - 5, { damping: 28, stiffness: 420 })
-            : seamY - 5,
+          translateY: !visible
+            ? seamY - 5
+            : shouldSnap
+              ? seamY - 5
+              : withSpring(seamY - 5, { damping: 28, stiffness: 440 }),
         },
         { scaleX: withSpring(visible ? 1 : 0.88, { damping: 24, stiffness: 360 }) },
       ],

@@ -552,32 +552,74 @@ describe('File manager video streaming and HEAD support', () => {
       const bogus = await fixture.app.request('/api/files/stream/no-existe.mp4');
       assert.equal(bogus.status, 404);
 
-      // MKV (mpeg4) and odd-width WebM transcode to fragmented MP4
-      for (const relPath of ['docs/clip.mkv', 'docs/odd.webm']) {
+      // MKV (mpeg4), MKV (h264+ac3), and odd-width WebM transcode/remux to Apple-native fMP4 HLS
+      const mkvH264Path = path.join(fixture.rootDir, 'docs', 'clip-h264-ac3.mkv');
+      execFileSync('ffmpeg', [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=red:s=160x120:d=0.6',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=440:duration=0.6',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'ac3',
+        '-shortest',
+        mkvH264Path,
+      ], { stdio: 'ignore' });
+
+      for (const relPath of ['docs/clip.mkv', 'docs/clip-h264-ac3.mkv', 'docs/odd.webm']) {
         const ticketRes = await jsonRequest(fixture.app, '/api/files/stream-ticket', {
           method: 'POST',
           token,
           body: { root: 'datos', path: relPath },
         });
         assert.equal(ticketRes.res.status, 200, relPath);
-        const ticketData = ticketRes.data as { stream_path: string; mode: string };
+        const ticketData = ticketRes.data as { ticket: string; stream_path: string; mode: string };
         assert.equal(ticketData.mode, 'transcode', relPath);
-        assert.ok(ticketData.stream_path.endsWith('.mp4'), relPath);
+        assert.ok(ticketData.stream_path.endsWith('/index.m3u8'), relPath);
 
         const headRes = await fixture.app.request(ticketData.stream_path, { method: 'HEAD' });
         assert.equal(headRes.status, 200, `HEAD ${relPath}`);
-        assert.equal(headRes.headers.get('content-type'), 'video/mp4');
+        assert.equal(headRes.headers.get('content-type'), 'application/vnd.apple.mpegurl');
 
-        const streamRes = await fixture.app.request(ticketData.stream_path);
-        assert.equal(streamRes.status, 200, `GET ${relPath}`);
-        assert.equal(streamRes.headers.get('content-type'), 'video/mp4');
-        const buf = Buffer.from(await streamRes.arrayBuffer());
-        assert.ok(buf.length > 256, `${relPath} output should be non-empty (${buf.length})`);
-        assert.ok(buf.includes(Buffer.from('ftyp')), `${relPath} missing ftyp box`);
-        assert.ok(buf.includes(Buffer.from('moof')), `${relPath} missing moof box`);
+        const playlistRes = await fixture.app.request(ticketData.stream_path);
+        assert.equal(playlistRes.status, 200, `GET ${relPath}`);
+        assert.equal(playlistRes.headers.get('content-type'), 'application/vnd.apple.mpegurl');
+        const playlist = await playlistRes.text();
+        assert.ok(playlist.includes('#EXTM3U'), `${relPath} missing #EXTM3U`);
+        assert.ok(playlist.includes('init.mp4'), `${relPath} missing init.mp4`);
+        const segMatch = /seg_\d{5}\.m4s/.exec(playlist);
+        assert.ok(segMatch, `${relPath} missing .m4s segment`);
+
+        const baseDir = ticketData.stream_path.replace(/\/index\.m3u8$/, '');
+        const initRes = await fixture.app.request(`${baseDir}/init.mp4`);
+        assert.equal(initRes.status, 200, `init.mp4 ${relPath}`);
+        const initBuf = Buffer.from(await initRes.arrayBuffer());
+        assert.ok(initBuf.includes(Buffer.from('ftyp')), `${relPath} init missing ftyp`);
+
+        const segRangeRes = await fixture.app.request(`${baseDir}/${segMatch[0]}`, {
+          headers: { Range: 'bytes=0-31' },
+        });
+        assert.equal(segRangeRes.status, 206, `Range seg ${relPath}`);
+        assert.equal((await segRangeRes.arrayBuffer()).byteLength, 32);
+
+        const blockedHls = await fixture.app.request(ticketData.stream_path, {
+          headers: { [PUBLIC_ENTRY_HEADER]: PUBLIC_ENTRY_MARKER },
+        });
+        assert.equal(blockedHls.status, 403, `public blocked ${relPath}`);
+
+        const badSeg = await fixture.app.request(`${baseDir}/evil.txt`);
+        assert.equal(badSeg.status, 400, `bad segment ${relPath}`);
       }
 
-      // force_transcode switches direct MP4 to transcode mode
+      // force_transcode switches direct MP4 to HLS transcode mode
       const forced = await jsonRequest(fixture.app, '/api/files/stream-ticket', {
         method: 'POST',
         token,
@@ -585,6 +627,7 @@ describe('File manager video streaming and HEAD support', () => {
       });
       assert.equal(forced.res.status, 200);
       assert.equal((forced.data as { mode: string }).mode, 'transcode');
+      assert.ok((forced.data as { stream_path: string }).stream_path.endsWith('/index.m3u8'));
     } finally {
       fixture.cleanup();
     }

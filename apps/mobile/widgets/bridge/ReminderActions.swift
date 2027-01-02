@@ -133,6 +133,7 @@ private final class BackgroundGuard: @unchecked Sendable {
 
 enum ReminderActions {
     static let lock = NSLock()
+    private static let confirmationDuration: TimeInterval = 2.2
 
     // Reuse one hardened ephemeral session so repeated lock-screen taps skip
     // cold TLS setup while still blocking redirects, cookies, and disk cache.
@@ -163,28 +164,186 @@ enum ReminderActions {
                 latest.removeCompleted(row.id)
             }
         }
-        try write(latest, at: url, session: matched ? stored : nil)
+
+        let summaryURL = url.deletingLastPathComponent().appendingPathComponent(KairosSummary.filename)
+        let now = Date()
+        var preservedSummary: KairosSummary?
+        if matched,
+           let current = try? JSONDecoder().decode(KairosSummary.self, from: Data(contentsOf: summaryURL)) {
+            let resolved = current.resolved(at: now)
+            if resolved.nextTransitionDate(after: now) != nil {
+                // Keep brief "Hecho" checkmark feedback visible until its timer expires.
+                preservedSummary = mergeFreshRows(into: resolved, from: latest, session: stored)
+            }
+        }
+
+        try write(latest, at: url, session: matched ? stored : nil, summaryOverride: preservedSummary)
     }
 
-    private static func write(_ payload: WidgetPayload, at url: URL, session: WidgetSession?) throws {
-        let rows = (payload.reminders.lock_rows ?? []).prefix(2)
-        let summary = KairosSummary(payload, references: rows.map { session?.reference($0) })
+    private static func mergeFreshRows(
+        into summary: KairosSummary,
+        from payload: WidgetPayload,
+        session: WidgetSession?
+    ) -> KairosSummary {
+        let allRows = Array((payload.reminders.lock_rows ?? []).prefix(4))
+        let allRefs = allRows.map { session?.reference($0) }
+        let freshTitles = allRows.map { String($0.title.prefix(60)) }
+        let freshDates = allRows.map { $0.due_at }
+        let titles = summary.titles ?? []
+        let dates = summary.dates ?? []
+        let actions = summary.actions ?? []
+        let completedUntil = summary.completedUntil ?? []
+
+        // Keep completed rows in place with their expiration timestamp; fill remaining
+        // slots and backup slots from the freshly refreshed payload.
+        var outTitles: [String] = []
+        var outDates: [String?] = []
+        var outActions: [String?] = []
+        var outCompleted: [Double?] = []
+        var usedRefs = Set<String>()
+
+        for i in titles.indices {
+            let until = completedUntil.indices.contains(i) ? completedUntil[i] : nil
+            if let until {
+                outTitles.append(titles[i])
+                outDates.append(dates.indices.contains(i) ? dates[i] : nil)
+                outActions.append(nil)
+                outCompleted.append(until)
+            }
+        }
+
+        var backups: [(String, String?, String?)] = []
+        for idx in allRows.indices {
+            let ref = allRefs[idx]
+            if let ref, usedRefs.contains(ref) { continue }
+            if let ref { usedRefs.insert(ref) }
+            if outTitles.count < 2 {
+                outTitles.append(freshTitles[idx])
+                outDates.append(freshDates[idx])
+                outActions.append(ref)
+                outCompleted.append(nil)
+            } else if backups.count < 2 {
+                backups.append((freshTitles[idx], freshDates[idx], ref))
+            }
+        }
+
+        return KairosSummary(
+            online: payload.homelab.online,
+            ramPercent: min(100, max(0, payload.homelab.ram_pct)),
+            subscriptions: max(0, payload.spending.subs_count),
+            pending: max(0, payload.reminders.pending_count),
+            titles: outTitles,
+            dates: outDates,
+            actions: outActions,
+            completedUntil: outCompleted.contains { $0 != nil } ? outCompleted : nil,
+            backupTitles: backups.isEmpty ? nil : backups.map { $0.0 },
+            backupDates: backups.isEmpty ? nil : backups.map { $0.1 },
+            backupActions: backups.isEmpty ? nil : backups.map { $0.2 }
+        )
+    }
+
+    private static func write(
+        _ payload: WidgetPayload,
+        at url: URL,
+        session: WidgetSession?,
+        summaryOverride: KairosSummary? = nil
+    ) throws {
+        let rows = Array((payload.reminders.lock_rows ?? []).prefix(4))
+        let summary = summaryOverride ?? KairosSummary(payload, references: rows.map { session?.reference($0) })
         let summaryURL = url.deletingLastPathComponent().appendingPathComponent(KairosSummary.filename)
         let encoder = JSONEncoder()
-        try encoder.encode(payload).write(to: url, options: [.atomic, .completeFileProtection])
         try encoder.encode(summary).write(to: summaryURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try encoder.encode(payload).write(to: url, options: [.atomic, .completeFileProtection])
     }
 
-    private static func resolve(_ action: String, at url: URL) throws -> (WidgetSession, WidgetPayload, WidgetPayload.LockRow, Int) {
+    private static func resolve(_ action: String, at url: URL) throws -> (WidgetSession, WidgetPayload, KairosSummary, WidgetPayload.LockRow, Int) {
         guard let session = WidgetSession.current() else { throw URLError(.userAuthenticationRequired) }
         let snapshot = try JSONDecoder().decode(WidgetPayload.self, from: Data(contentsOf: url))
         let summaryURL = url.deletingLastPathComponent().appendingPathComponent(KairosSummary.filename)
-        let summary = try JSONDecoder().decode(KairosSummary.self, from: Data(contentsOf: summaryURL))
-        guard summary.actions?.contains(action) == true,
+        let summary = try JSONDecoder().decode(KairosSummary.self, from: Data(contentsOf: summaryURL)).resolved(at: Date())
+        let knownActions = (summary.actions ?? []) + (summary.backupActions ?? [])
+        guard knownActions.contains(action),
               let rows = snapshot.reminders.lock_rows,
-              let rowIndex = rows.prefix(2).firstIndex(where: { session.reference($0) == action }),
+              let rowIndex = rows.prefix(4).firstIndex(where: { session.reference($0) == action }),
               rows[rowIndex].id > 0 else { throw URLError(.resourceUnavailable) }
-        return (session, snapshot, rows[rowIndex], rowIndex)
+        return (session, snapshot, summary, rows[rowIndex], rowIndex)
+    }
+
+    private static func buildCompletedSummary(
+        from currentSummary: KairosSummary,
+        tappedAction: String,
+        tappedRow: WidgetPayload.LockRow,
+        optimisticPayload: WidgetPayload,
+        session: WidgetSession,
+        now: Date
+    ) -> KairosSummary {
+        let hideAt = now.timeIntervalSince1970 + confirmationDuration
+        let titles = currentSummary.titles ?? []
+        let dates = currentSummary.dates ?? []
+        let actions = currentSummary.actions ?? []
+        let completedUntil = currentSummary.completedUntil ?? []
+
+        var outTitles: [String] = []
+        var outDates: [String?] = []
+        var outActions: [String?] = []
+        var outCompleted: [Double?] = []
+        var marked = false
+        var seenRefs = Set<String>()
+
+        for i in titles.indices {
+            let rowAction = actions.indices.contains(i) ? actions[i] : nil
+            let existingUntil = completedUntil.indices.contains(i) ? completedUntil[i] : nil
+            if rowAction == tappedAction {
+                outTitles.append(titles[i])
+                outDates.append(dates.indices.contains(i) ? dates[i] : nil)
+                outActions.append(nil)
+                outCompleted.append(hideAt)
+                marked = true
+            } else {
+                if let rowAction { seenRefs.insert(rowAction) }
+                outTitles.append(titles[i])
+                outDates.append(dates.indices.contains(i) ? dates[i] : nil)
+                outActions.append(rowAction)
+                outCompleted.append(existingUntil)
+            }
+        }
+
+        if !marked {
+            outTitles.insert(String(tappedRow.title.prefix(60)), at: 0)
+            outDates.insert(tappedRow.due_at, at: 0)
+            outActions.insert(nil, at: 0)
+            outCompleted.insert(hideAt, at: 0)
+            outTitles = Array(outTitles.prefix(2))
+            outDates = Array(outDates.prefix(2))
+            outActions = Array(outActions.prefix(2))
+            outCompleted = Array(outCompleted.prefix(2))
+        }
+
+        // Fill backups from the remaining pending rows so the next reminder
+        // slides in seamlessly once the 2.2s confirmation entry expires.
+        let remainingRows = Array((optimisticPayload.reminders.lock_rows ?? []).prefix(4))
+        var backups: [(String, String?, String?)] = []
+        for row in remainingRows {
+            let ref = session.reference(row)
+            if ref == tappedAction || seenRefs.contains(ref) { continue }
+            seenRefs.insert(ref)
+            backups.append((String(row.title.prefix(60)), row.due_at, ref))
+            if backups.count >= 2 { break }
+        }
+
+        return KairosSummary(
+            online: optimisticPayload.homelab.online,
+            ramPercent: min(100, max(0, optimisticPayload.homelab.ram_pct)),
+            subscriptions: max(0, optimisticPayload.spending.subs_count),
+            pending: max(0, optimisticPayload.reminders.pending_count),
+            titles: outTitles,
+            dates: outDates,
+            actions: outActions,
+            completedUntil: outCompleted,
+            backupTitles: backups.isEmpty ? nil : backups.map { $0.0 },
+            backupDates: backups.isEmpty ? nil : backups.map { $0.1 },
+            backupActions: backups.isEmpty ? nil : backups.map { $0.2 }
+        )
     }
 
     private struct Reply: Decodable {
@@ -212,22 +371,27 @@ enum ReminderActions {
             }
             // If the device re-locked, restore the lock-screen summary only.
             if let summary = try? JSONDecoder().decode(KairosSummary.self, from: Data(contentsOf: summaryURL)) {
-                var titles = summary.titles ?? []
-                var dates = summary.dates ?? []
-                var actions = summary.actions ?? []
+                let resolved = summary.resolved(at: Date())
+                var titles = resolved.titles ?? []
+                var dates = resolved.dates ?? []
+                var actions = resolved.actions ?? []
                 if !actions.contains(action) {
                     let insertAt = min(rowIndex, titles.count)
                     titles.insert(String(row.title.prefix(60)), at: insertAt)
                     dates.insert(row.due_at, at: min(insertAt, dates.count))
                     actions.insert(action, at: min(insertAt, actions.count))
                     let restored = KairosSummary(
-                        online: summary.online,
-                        ramPercent: summary.ramPercent,
-                        subscriptions: summary.subscriptions,
-                        pending: summary.pending + 1,
+                        online: resolved.online,
+                        ramPercent: resolved.ramPercent,
+                        subscriptions: resolved.subscriptions,
+                        pending: resolved.pending + 1,
                         titles: Array(titles.prefix(2)),
                         dates: Array(dates.prefix(2)),
-                        actions: Array(actions.prefix(2))
+                        actions: Array(actions.prefix(2)),
+                        completedUntil: nil,
+                        backupTitles: resolved.backupTitles,
+                        backupDates: resolved.backupDates,
+                        backupActions: resolved.backupActions
                     )
                     try? JSONEncoder().encode(restored).write(
                         to: summaryURL,
@@ -246,17 +410,25 @@ enum ReminderActions {
         let file = root.appendingPathComponent("kairos_widget_snapshot.json")
 
         let (session, row, removedItem, rowIndex) = try lock.withLock { () -> (WidgetSession, WidgetPayload.LockRow, WidgetPayload.ReminderItem?, Int) in
-            let (session, snapshot, row, rowIndex) = try resolve(action, at: file)
+            let (session, snapshot, currentSummary, row, rowIndex) = try resolve(action, at: file)
             let removedItem = snapshot.reminders.items.first { $0.id == row.id }
             var optimistic = snapshot
             optimistic.removeCompleted(row.id)
             completed = Array((completed + [action]).suffix(16))
-            try write(optimistic, at: file, session: session)
+            let confirmedSummary = buildCompletedSummary(
+                from: currentSummary,
+                tappedAction: action,
+                tappedRow: row,
+                optimisticPayload: optimistic,
+                session: session,
+                now: Date()
+            )
+            try write(optimistic, at: file, session: session, summaryOverride: confirmedSummary)
             return (session, row, removedItem, rowIndex)
         }
 
-        // Push the optimistic update immediately so WidgetKit reflects the tap
-        // without blocking on the HTTPS round trip.
+        // Immediately request a timeline refresh so the checked circle + strikethrough
+        // + "Hecho" renders right away and automatically removes itself after 2.2s.
         WidgetCenter.shared.reloadTimelines(ofKind: "KairosRemindersWidget")
 
         guard let url = URL(string: "\(session.serverUrl)/api/reminders/\(row.id)") else {

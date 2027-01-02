@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
   accessSync,
@@ -8,8 +8,10 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
+  readFileSync,
   readSync,
   realpathSync,
   renameSync,
@@ -18,6 +20,7 @@ import {
   writeFileSync,
   type Stats,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from '../sqlite.js';
 import { Readable } from 'node:stream';
@@ -492,9 +495,21 @@ interface VideoProbeInfo {
   format: string;
   videoCodec: string;
   videoTag: string;
+  pixFmt: string;
   audioCodec: string;
   hasAudio: boolean;
   duration: number | null;
+}
+
+interface HlsSession {
+  ticketId: string;
+  dir: string;
+  proc: ChildProcess;
+  startedAt: number;
+  lastAccessAt: number;
+  exited: boolean;
+  exitCode: number | null;
+  stderr: string;
 }
 
 interface StreamTicket {
@@ -509,10 +524,14 @@ interface StreamTicket {
 
 const STREAM_TICKET_TTL_MS = 30 * 60 * 1000;
 const STREAM_TICKET_MAX = 256;
+const HLS_MAX_SESSIONS = 4;
+const HLS_READY_TIMEOUT_MS = 8000;
+const HLS_SEGMENT_RE = /^(index\.m3u8|init\.mp4|seg_\d{5}\.m4s)$/;
 const PROBE_CACHE_TTL_MS = 60 * 1000;
 const DIRECT_VIDEO_EXTS = new Set(['.mp4', '.m4v', '.mov']);
 const DIRECT_VIDEO_CODECS = new Set(['h264', 'hevc']);
 const DIRECT_AUDIO_CODECS = new Set(['aac', 'mp3', 'alac']);
+const H264_DIRECT_PIX_FMTS = new Set(['yuv420p', 'nv12', 'yuvj420p']);
 
 function probeVideoFile(absPath: string, st: Stats): Promise<VideoProbeInfo | null> {
   return new Promise((resolve) => {
@@ -554,6 +573,7 @@ function probeVideoFile(absPath: string, st: Stats): Promise<VideoProbeInfo | nu
             codec_type?: string;
             codec_name?: string;
             codec_tag_string?: string;
+            pix_fmt?: string;
           }>;
         };
         const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
@@ -564,6 +584,7 @@ function probeVideoFile(absPath: string, st: Stats): Promise<VideoProbeInfo | nu
           format: String(parsed.format?.format_name ?? '').toLowerCase(),
           videoCodec: String(vStream?.codec_name ?? '').toLowerCase(),
           videoTag: String(vStream?.codec_tag_string ?? '').toLowerCase(),
+          pixFmt: String(vStream?.pix_fmt ?? '').toLowerCase(),
           audioCodec: String(aStream?.codec_name ?? '').toLowerCase(),
           hasAudio: Boolean(aStream),
           duration: Number.isFinite(durRaw) && durRaw > 0 ? durRaw : null,
@@ -579,9 +600,23 @@ function probeVideoFile(absPath: string, st: Stats): Promise<VideoProbeInfo | nu
 function isDirectPlayable(ext: string, probe: VideoProbeInfo | null): boolean {
   if (!DIRECT_VIDEO_EXTS.has(ext) || !probe) return false;
   if (!DIRECT_VIDEO_CODECS.has(probe.videoCodec)) return false;
+  if (probe.videoCodec === 'h264' && probe.pixFmt && !H264_DIRECT_PIX_FMTS.has(probe.pixFmt)) {
+    return false;
+  }
   if (probe.videoCodec === 'hevc' && probe.videoTag !== 'hvc1') return false;
   if (probe.hasAudio && !DIRECT_AUDIO_CODECS.has(probe.audioCodec)) return false;
   return true;
+}
+
+function canCopyVideoForHls(probe: VideoProbeInfo | null): boolean {
+  if (!probe) return false;
+  if (probe.videoCodec === 'h264') {
+    return !probe.pixFmt || H264_DIRECT_PIX_FMTS.has(probe.pixFmt);
+  }
+  if (probe.videoCodec === 'hevc') {
+    return probe.pixFmt === 'yuv420p' || probe.pixFmt === 'yuv420p10le' || !probe.pixFmt;
+  }
+  return false;
 }
 
 function serveFileWithRanges(
@@ -695,33 +730,33 @@ function serveFileWithRanges(
   });
 }
 
-function streamTranscodedMp4(
-  c: Context<AppEnv>,
+function destroyHlsSession(session: HlsSession) {
+  if (!session.exited && !session.proc.killed) {
+    try {
+      session.proc.kill('SIGKILL');
+    } catch {
+      // process already stopped
+    }
+  }
+  try {
+    rmSync(session.dir, { recursive: true, force: true });
+  } catch {
+    // ignore cleanup error
+  }
+}
+
+function startHlsSession(
+  ticketId: string,
   absPath: string,
   probe: VideoProbeInfo | null,
-  headOnly: boolean
-): Response {
-  const filename = `${path.basename(absPath, path.extname(absPath))}.mp4`;
-  const headers: Record<string, string> = {
-    'Content-Type': 'video/mp4',
-    'Accept-Ranges': 'none',
-    'Cache-Control': 'no-store',
-    'Content-Disposition': contentDisposition(filename, false),
-  };
+  forceTranscode: boolean
+): HlsSession {
+  const dir = mkdtempSync(path.join(tmpdir(), 'avalon-hls-'));
+  const canCopyVideo = !forceTranscode && canCopyVideoForHls(probe);
+  const playlistPath = path.join(dir, 'index.m3u8');
+  const segmentPattern = path.join(dir, 'seg_%05d.m4s');
 
-  if (headOnly) {
-    return new Response(null, { status: 200, headers });
-  }
-
-  const startRaw = Number.parseFloat(c.req.query('start') ?? '');
-  const startSec = Number.isFinite(startRaw) && startRaw > 0 ? startRaw : 0;
-  const canCopyVideo = probe !== null && DIRECT_VIDEO_CODECS.has(probe.videoCodec);
-
-  const args: string[] = ['-nostdin', '-hide_banner', '-loglevel', 'error'];
-  if (startSec > 0) {
-    args.push('-ss', startSec.toFixed(2));
-  }
-  args.push('-i', absPath, '-map', '0:v:0');
+  const args: string[] = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', absPath, '-map', '0:v:0'];
   if (probe?.hasAudio ?? true) {
     args.push('-map', '0:a:0?');
   }
@@ -740,71 +775,118 @@ function streamTranscodedMp4(
       '23',
       '-pix_fmt',
       'yuv420p',
+      '-profile:v',
+      'high',
+      '-level',
+      '4.1',
       '-vf',
-      "scale='trunc(min(1920,iw)/2)*2':-2"
+      "scale='trunc(min(1920,iw)/2)*2':-2",
+      '-g',
+      '96',
+      '-keyint_min',
+      '96',
+      '-sc_threshold',
+      '0'
     );
   }
   if (probe?.hasAudio ?? true) {
-    args.push('-c:a', 'aac', '-b:a', '160k', '-ac', '2');
+    args.push('-c:a', 'aac', '-b:a', '160k', '-ac', '2', '-ar', '48000');
   } else {
     args.push('-an');
   }
   args.push(
-    '-movflags',
-    'frag_keyframe+empty_moov+default_base_moof',
+    '-sn',
+    '-dn',
     '-f',
-    'mp4',
-    'pipe:1'
+    'hls',
+    '-hls_time',
+    '4',
+    '-hls_list_size',
+    '0',
+    '-hls_playlist_type',
+    'event',
+    '-hls_segment_type',
+    'fmp4',
+    '-hls_fmp4_init_filename',
+    'init.mp4',
+    '-hls_flags',
+    'independent_segments',
+    '-hls_segment_filename',
+    segmentPattern,
+    playlistPath
   );
 
-  const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'ignore'] });
-  const killProc = () => {
-    if (!proc.killed) {
+  const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  const now = Date.now();
+  const session: HlsSession = {
+    ticketId,
+    dir,
+    proc,
+    startedAt: now,
+    lastAccessAt: now,
+    exited: false,
+    exitCode: null,
+    stderr: '',
+  };
+  proc.stderr.on('data', (chunk: Buffer) => {
+    if (session.stderr.length < 4096) {
+      session.stderr += chunk.toString('utf8');
+    }
+  });
+  proc.on('error', (err) => {
+    session.exited = true;
+    session.exitCode = -1;
+    if (!session.stderr) session.stderr = err.message;
+  });
+  proc.on('close', (code) => {
+    session.exited = true;
+    session.exitCode = code;
+  });
+  return session;
+}
+
+async function waitForHlsReady(
+  session: HlsSession,
+  timeoutMs = HLS_READY_TIMEOUT_MS
+): Promise<boolean> {
+  const playlistPath = path.join(session.dir, 'index.m3u8');
+  const initPath = path.join(session.dir, 'init.mp4');
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (existsSync(playlistPath) && existsSync(initPath)) {
       try {
-        proc.kill('SIGKILL');
+        const text = readFileSync(playlistPath, 'utf8');
+        const segMatch = /seg_\d{5}\.m4s/.exec(text);
+        if (segMatch) {
+          const segStat = statSync(path.join(session.dir, segMatch[0]));
+          if (segStat.size > 0) return true;
+        }
       } catch {
-        // already exited
+        // retry shortly
       }
     }
-  };
+    if (session.exited) {
+      return existsSync(playlistPath);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return existsSync(playlistPath);
+}
 
-  const onAbort = () => killProc();
-  c.req.raw.signal.addEventListener('abort', onAbort, { once: true });
+const activeHlsCleanups = new Set<() => void>();
+let hlsExitRegistered = false;
 
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      let closed = false;
-      const finish = () => {
-        c.req.raw.signal.removeEventListener('abort', onAbort);
-        if (!closed) {
-          closed = true;
-          try {
-            controller.close();
-          } catch {
-            // stream already closed/cancelled
-          }
-        }
-      };
-      proc.stdout.on('data', (chunk: Buffer) => {
-        if (closed) return;
-        try {
-          controller.enqueue(new Uint8Array(chunk));
-        } catch {
-          closed = true;
-          killProc();
-        }
-      });
-      proc.stdout.on('end', finish);
-      proc.stdout.on('error', finish);
-      proc.on('error', finish);
-      proc.on('close', finish);
-    },
-    cancel() {
-      killProc();
-    },
-  });
-
-  return new Response(body, { status: 200, headers });
+function registerHlsCleanup(fn: () => void) {
+  activeHlsCleanups.add(fn);
+  if (!hlsExitRegistered) {
+    hlsExitRegistered = true;
+    process.once('exit', () => {
+      for (const cleanup of activeHlsCleanups) {
+        cleanup();
+      }
+      activeHlsCleanups.clear();
+    });
+  }
 }
 
 export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<AppEnv> {
@@ -812,16 +894,58 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
   const roots = loadConfiguredRoots(config);
   const rootMap = new Map<string, FileRootConfig>(roots.map((r) => [r.id, r]));
   const streamTickets = new Map<string, StreamTicket>();
+  const hlsSessions = new Map<string, HlsSession>();
   const probeCache = new Map<string, { info: VideoProbeInfo | null; expiresAt: number }>();
+
+  const cleanupAllHls = () => {
+    for (const session of hlsSessions.values()) {
+      destroyHlsSession(session);
+    }
+    hlsSessions.clear();
+  };
+  registerHlsCleanup(cleanupAllHls);
 
   const pruneTickets = (now: number) => {
     for (const [key, ticket] of streamTickets) {
-      if (ticket.expiresAt <= now) streamTickets.delete(key);
+      if (ticket.expiresAt <= now) {
+        streamTickets.delete(key);
+        const hls = hlsSessions.get(key);
+        if (hls) {
+          hlsSessions.delete(key);
+          destroyHlsSession(hls);
+        }
+      }
+    }
+    for (const [key, hls] of hlsSessions) {
+      if (!streamTickets.has(key)) {
+        hlsSessions.delete(key);
+        destroyHlsSession(hls);
+      }
     }
     while (streamTickets.size >= STREAM_TICKET_MAX) {
       const oldest = streamTickets.keys().next().value;
       if (!oldest) break;
       streamTickets.delete(oldest);
+      const hls = hlsSessions.get(oldest);
+      if (hls) {
+        hlsSessions.delete(oldest);
+        destroyHlsSession(hls);
+      }
+    }
+    while (hlsSessions.size >= HLS_MAX_SESSIONS) {
+      let oldestKey: string | null = null;
+      let oldestAccess = Infinity;
+      for (const [key, hls] of hlsSessions) {
+        if (hls.lastAccessAt < oldestAccess) {
+          oldestAccess = hls.lastAccessAt;
+          oldestKey = key;
+        }
+      }
+      if (!oldestKey) break;
+      const hls = hlsSessions.get(oldestKey);
+      hlsSessions.delete(oldestKey);
+      streamTickets.delete(oldestKey);
+      if (hls) destroyHlsSession(hls);
     }
   };
 
@@ -830,9 +954,7 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
     return rootMap.get(id) ?? null;
   };
 
-  // GET / HEAD /api/files/stream/:ticketFile
-  // Scoped opaque ticket issued only by authenticated admin POST /stream-ticket.
-  // Avoids placing long-lived Bearer tokens in URLs while keeping iOS AVPlayer happy.
+  // GET / HEAD /api/files/stream/:ticketFile (direct MP4/MOV/M4V playback)
   const handleTicketStream = (c: Context<AppEnv>, headOnly: boolean) => {
     if (isPublicEntry(c)) {
       return c.json({ error: 'Forbidden' }, 403);
@@ -845,6 +967,9 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
     if (!ticket || ticket.expiresAt <= now) {
       if (ticket) streamTickets.delete(ticketId);
       return c.json({ error: 'Stream ticket expired or not found' }, 404);
+    }
+    if (ticket.mode !== 'direct') {
+      return c.json({ error: 'Use HLS playlist URL for this ticket' }, 404);
     }
     const root = getRoot(ticket.rootId);
     if (!root) {
@@ -862,12 +987,55 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
     if (classifyFile(path.basename(resolved.absPath), false).kind !== 'video') {
       return c.json({ error: 'File is not a video' }, 400);
     }
-    if (ticket.mode === 'direct') {
-      return serveFileWithRanges(c, resolved.absPath, false, headOnly);
-    }
-    return streamTranscodedMp4(c, resolved.absPath, ticket.probe, headOnly);
+    return serveFileWithRanges(c, resolved.absPath, false, headOnly);
   };
 
+  // GET / HEAD /api/files/stream/:ticketId/:segment (Apple-native fMP4 HLS)
+  const handleHlsSegment = (c: Context<AppEnv>, headOnly: boolean) => {
+    if (isPublicEntry(c)) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+    const ticketId = c.req.param('ticketId') ?? '';
+    const segment = c.req.param('segment') ?? '';
+    if (!HLS_SEGMENT_RE.test(segment)) {
+      return c.json({ error: 'Invalid segment' }, 400);
+    }
+    const now = Date.now();
+    const ticket = streamTickets.get(ticketId);
+    if (!ticket || ticket.expiresAt <= now || ticket.mode !== 'transcode') {
+      if (ticket && ticket.expiresAt <= now) {
+        streamTickets.delete(ticketId);
+        const expired = hlsSessions.get(ticketId);
+        if (expired) {
+          hlsSessions.delete(ticketId);
+          destroyHlsSession(expired);
+        }
+      }
+      return c.json({ error: 'Stream ticket expired or not found' }, 404);
+    }
+    const session = hlsSessions.get(ticketId);
+    if (!session) {
+      return c.json({ error: 'HLS session not available' }, 404);
+    }
+    session.lastAccessAt = now;
+    const targetPath = path.join(session.dir, segment);
+    if (!existsSync(targetPath)) {
+      return c.json({ error: 'Segment not found' }, 404);
+    }
+    if (segment === 'index.m3u8') {
+      const playlist = readFileSync(targetPath);
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/vnd.apple.mpegurl',
+        'Cache-Control': 'no-store',
+        'Content-Length': String(playlist.byteLength),
+      };
+      return new Response(headOnly ? null : playlist, { status: 200, headers });
+    }
+    return serveFileWithRanges(c, targetPath, false, headOnly);
+  };
+
+  router.get('/stream/:ticketId/:segment', (c) => handleHlsSegment(c, false));
+  router.on('HEAD', '/stream/:ticketId/:segment', (c) => handleHlsSegment(c, true));
   router.get('/stream/:ticketFile', (c) => handleTicketStream(c, false));
   router.on('HEAD', '/stream/:ticketFile', (c) => handleTicketStream(c, true));
 
@@ -923,11 +1091,33 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
 
     const direct = !body?.force_transcode && isDirectPlayable(ext, probe);
     const mode: 'direct' | 'transcode' = direct ? 'direct' : 'transcode';
-    const urlExt = direct ? ext : '.mp4';
+    const urlExt = direct ? ext : '.m3u8';
 
     pruneTickets(now);
     const ticketId = randomBytes(24).toString('base64url');
     const expiresAt = now + STREAM_TICKET_TTL_MS;
+
+    if (mode === 'transcode') {
+      const hls = startHlsSession(
+        ticketId,
+        resolved.absPath,
+        probe,
+        Boolean(body?.force_transcode)
+      );
+      hlsSessions.set(ticketId, hls);
+      const ready = await waitForHlsReady(hls);
+      if (!ready) {
+        hlsSessions.delete(ticketId);
+        destroyHlsSession(hls);
+        return c.json(
+          {
+            error: 'No se pudo preparar la conversión compatible (HLS) de este vídeo.',
+          },
+          500
+        );
+      }
+    }
+
     streamTickets.set(ticketId, {
       userId: auth.user.id,
       rootId: root.id,
@@ -938,9 +1128,14 @@ export function createFilesRoutes(db: DatabaseSync, config?: FilesConfig): Hono<
       expiresAt,
     });
 
+    const streamPath =
+      mode === 'direct'
+        ? `/api/files/stream/${ticketId}${urlExt}`
+        : `/api/files/stream/${ticketId}/index.m3u8`;
+
     return c.json({
       ticket: ticketId,
-      stream_path: `/api/files/stream/${ticketId}${urlExt}`,
+      stream_path: streamPath,
       mode,
       duration: probe?.duration ?? null,
       video_codec: probe?.videoCodec || null,

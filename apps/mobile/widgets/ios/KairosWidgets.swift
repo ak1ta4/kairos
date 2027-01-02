@@ -45,9 +45,15 @@ private extension WidgetFamily {
 }
 
 struct KairosEntry: TimelineEntry {
-    let date = Date()
+    let date: Date
     let payload: WidgetPayload?
     let summary: KairosSummary?
+
+    init(date: Date = Date(), payload: WidgetPayload?, summary: KairosSummary?) {
+        self.date = date
+        self.payload = payload
+        self.summary = summary
+    }
 }
 
 struct KairosTimelineProvider: TimelineProvider {
@@ -55,7 +61,7 @@ struct KairosTimelineProvider: TimelineProvider {
         KairosEntry(payload: nil, summary: nil)
     }
 
-    private func entry(in context: Context) -> KairosEntry {
+    private func entry(in context: Context, at now: Date = Date()) -> KairosEntry {
         purgeLegacyWidgetDefaults()
         guard let url = widgetSnapshotURL() else { return placeholder(in: context) }
         let decoder = JSONDecoder()
@@ -63,11 +69,12 @@ struct KairosTimelineProvider: TimelineProvider {
         // Keep private data under complete protection and use only counters then.
         if !context.family.isAccessory,
            let payload = try? decoder.decode(WidgetPayload.self, from: Data(contentsOf: url)) {
-            return KairosEntry(payload: payload, summary: nil)
+            return KairosEntry(date: now, payload: payload, summary: nil)
         }
         let file = url.deletingLastPathComponent().appendingPathComponent(KairosSummary.filename)
-        let summary = try? decoder.decode(KairosSummary.self, from: Data(contentsOf: file))
-        return KairosEntry(payload: nil, summary: summary)
+        let rawSummary = try? decoder.decode(KairosSummary.self, from: Data(contentsOf: file))
+        let summary = rawSummary?.resolved(at: now)
+        return KairosEntry(date: now, payload: nil, summary: summary)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (KairosEntry) -> Void) {
@@ -75,9 +82,16 @@ struct KairosTimelineProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<KairosEntry>) -> Void) {
-        let current = entry(in: context)
+        let now = Date()
+        let current = entry(in: context, at: now)
+        var entries: [KairosEntry] = [current]
+        if context.family.isAccessory,
+           let summary = current.summary,
+           let hideAt = summary.nextTransitionDate(after: now) {
+            entries.append(KairosEntry(date: hideAt, payload: nil, summary: summary.resolved(at: hideAt)))
+        }
         let retry = !context.family.isAccessory && current.payload == nil
-        completion(Timeline(entries: [current], policy: .after(current.date.addingTimeInterval(retry ? 300 : 900))))
+        completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(retry ? 300 : 900))))
     }
 }
 

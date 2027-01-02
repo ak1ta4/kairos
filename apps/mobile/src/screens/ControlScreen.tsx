@@ -2537,48 +2537,282 @@ export function ControlScreen({
       >
         {inspectSheet === 'perf' ? (
           <View style={styles.inspectBody}>
-            {snap?.host?.load_avg && snap.host.load_avg.length > 0 && (
-              <View style={styles.chartBlock}>
-                <View style={styles.metricRowHeader}>
-                  <Text style={[styles.metricLabel, { color: theme.text }]}>
-                    Carga CPU (1m · 5m · 15m)
+            {/* Hero KPI Summary Strip */}
+            <View style={styles.perfKpiRow}>
+              {(
+                [
+                  {
+                    key: 'ram',
+                    label: 'RAM',
+                    value: ramTotal ? `${Math.round(ramPct)}%` : '—',
+                    status: !ramTotal
+                      ? 'Sin datos'
+                      : ramPct >= 90
+                        ? 'Crítico'
+                        : ramPct >= 75
+                          ? 'Elevado'
+                          : 'Normal',
+                    color:
+                      ramPct >= 90
+                        ? theme.danger
+                        : ramPct >= 75
+                          ? theme.warning
+                          : theme.accent,
+                    icon: 'hardware-chip-outline' as const,
+                  },
+                  {
+                    key: 'cpu',
+                    label: 'CPU',
+                    value:
+                      cpuTemp != null && Number.isFinite(cpuTemp) && cpuTemp > 0
+                        ? `${Math.round(cpuTemp)}°`
+                        : '—',
+                    status:
+                      cpuTemp == null || !Number.isFinite(cpuTemp) || cpuTemp <= 0
+                        ? 'Sin sensor'
+                        : cpuTemp >= 80
+                          ? 'Alto'
+                          : cpuTemp >= 65
+                            ? 'Templado'
+                            : 'Óptimo',
+                    color:
+                      cpuTemp == null || !Number.isFinite(cpuTemp) || cpuTemp <= 0
+                        ? theme.textTertiary
+                        : cpuTemp >= 80
+                          ? theme.danger
+                          : cpuTemp >= 65
+                            ? theme.warning
+                            : theme.success,
+                    icon: 'thermometer-outline' as const,
+                  },
+                  {
+                    key: 'gpu',
+                    label: 'GPU',
+                    value:
+                      gpu?.temp_c != null && Number.isFinite(gpu.temp_c) && gpu.temp_c > 0
+                        ? `${Math.round(gpu.temp_c)}°`
+                        : '—',
+                    status:
+                      gpu?.temp_c == null || gpu.temp_c <= 0
+                        ? 'Sin sensor'
+                        : gpu.temp_c >= 80
+                          ? 'Alto'
+                          : gpu.temp_c >= 65
+                            ? 'Templado'
+                            : 'Óptimo',
+                    color:
+                      gpu?.temp_c == null || gpu.temp_c <= 0
+                        ? theme.textTertiary
+                        : gpu.temp_c >= 80
+                          ? theme.danger
+                          : gpu.temp_c >= 65
+                            ? theme.warning
+                            : theme.success,
+                    icon: 'desktop-outline' as const,
+                  },
+                ] as const
+              ).map((kpi) => (
+                <View
+                  key={kpi.key}
+                  style={[
+                    styles.perfKpiCard,
+                    {
+                      backgroundColor: theme.glassFillSubtle,
+                      borderColor: theme.glassBorderSubtle,
+                    },
+                  ]}
+                >
+                  <View style={styles.perfKpiHead}>
+                    <Ionicons name={kpi.icon} size={13} color={kpi.color} />
+                    <Text style={[styles.perfKpiLabel, { color: theme.textTertiary }]}>
+                      {kpi.label}
+                    </Text>
+                  </View>
+                  <Text style={[styles.perfKpiValue, { color: theme.text }]}>
+                    {kpi.value}
                   </Text>
-                  <Text style={[styles.metricValue, { color: theme.textSecondary }]}>
-                    {snap.host.load_avg.slice(0, 3).map((n) => n.toFixed(2)).join(' · ')}
+                  <View style={styles.perfKpiStatusRow}>
+                    <View
+                      style={[styles.perfStatusDot, { backgroundColor: kpi.color }]}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.perfKpiStatus, { color: theme.textSecondary }]}
+                    >
+                      {kpi.status}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+
+            {/* Memoria & Swap */}
+            <View
+              style={[
+                styles.perfSectionCard,
+                {
+                  backgroundColor: theme.glassFillSubtle,
+                  borderColor: theme.glassBorderSubtle,
+                },
+              ]}
+            >
+              <View style={styles.perfSectionHead}>
+                <Text style={[styles.perfSectionTitle, { color: theme.textTertiary }]}>
+                  MEMORIA
+                </Text>
+                {ramTotal > 0 ? (
+                  <Text style={[styles.perfSectionMeta, { color: theme.textSecondary }]}>
+                    {mibToGb(Math.max(0, ramTotal - ramUsed))} libres
+                  </Text>
+                ) : null}
+              </View>
+
+              <View style={styles.perfMetricBlock}>
+                <View style={styles.metricRowHeader}>
+                  <Text style={[styles.perfRowLabel, { color: theme.text }]}>
+                    RAM principal
+                  </Text>
+                  <View style={styles.perfValueBadgeRow}>
+                    <Text style={[styles.metricValue, { color: theme.textSecondary }]}>
+                      {ramTotal ? `${mibToGb(ramUsed)} / ${mibToGb(ramTotal)}` : '—'}
+                    </Text>
+                    <View
+                      style={[
+                        styles.perfPctPill,
+                        {
+                          backgroundColor:
+                            ramPct >= 90
+                              ? theme.dangerSoft
+                              : ramPct >= 75
+                                ? theme.warningSoft
+                                : theme.accentSoft,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.perfPctPillText,
+                          {
+                            color:
+                              ramPct >= 90
+                                ? theme.danger
+                                : ramPct >= 75
+                                  ? theme.warning
+                                  : theme.accent,
+                          },
+                        ]}
+                      >
+                        {Math.round(ramPct)}%
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+                <View style={[styles.perfBarTrack, { backgroundColor: theme.separator }]}>
+                  <View
+                    style={[
+                      styles.perfBarFill,
+                      {
+                        width: `${Math.max(3, Math.round(ramPct))}%`,
+                        backgroundColor:
+                          ramPct >= 90
+                            ? theme.danger
+                            : ramPct >= 75
+                              ? theme.warning
+                              : theme.accent,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+
+              {swapTotal > 0 && (
+                <>
+                  <View style={[styles.rowDivider, { backgroundColor: theme.separator }]} />
+                  <View style={styles.perfMetricBlock}>
+                    <View style={styles.metricRowHeader}>
+                      <Text style={[styles.perfRowLabel, { color: theme.text }]}>Swap</Text>
+                      <View style={styles.perfValueBadgeRow}>
+                        <Text style={[styles.metricValue, { color: theme.textSecondary }]}>
+                          {`${mibToGb(swapUsed)} / ${mibToGb(swapTotal)}`}
+                        </Text>
+                        <Text style={[styles.perfMutedPct, { color: theme.textTertiary }]}>
+                          {Math.round(swapPct)}%
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={[styles.perfBarTrack, { backgroundColor: theme.separator }]}>
+                      <View
+                        style={[
+                          styles.perfBarFill,
+                          {
+                            width: `${swapPct > 0 ? Math.max(2, Math.round(swapPct)) : 0}%`,
+                            backgroundColor:
+                              swapPct >= 80 ? theme.danger : theme.gruvYellow,
+                          },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                </>
+              )}
+            </View>
+
+            {/* Carga CPU */}
+            {snap?.host?.load_avg && snap.host.load_avg.length > 0 && (
+              <View
+                style={[
+                  styles.perfSectionCard,
+                  {
+                    backgroundColor: theme.glassFillSubtle,
+                    borderColor: theme.glassBorderSubtle,
+                  },
+                ]}
+              >
+                <View style={styles.perfSectionHead}>
+                  <Text style={[styles.perfSectionTitle, { color: theme.textTertiary }]}>
+                    CARGA CPU
+                  </Text>
+                  <Text style={[styles.perfSectionMeta, { color: theme.textSecondary }]}>
+                    {(snap.host.load_avg[0] ?? 0) >= 3.4
+                      ? 'Exigente'
+                      : (snap.host.load_avg[0] ?? 0) >= 2.0
+                        ? 'Moderada'
+                        : 'Holgada'}
                   </Text>
                 </View>
-                <View style={styles.loadBarsRow}>
+
+                <View style={styles.perfLoadCols}>
                   {(['1 min', '5 min', '15 min'] as const).map((lbl, i) => {
                     const val = snap.host?.load_avg?.[i] ?? 0;
                     const pct = clampPct((val / 4) * 100);
                     const barColor =
                       pct >= 85
-                        ? theme.gruvRed
-                        : pct >= 65
-                          ? theme.gruvYellow
-                          : theme.gruvGreen;
+                        ? theme.danger
+                        : pct >= 60
+                          ? theme.warning
+                          : theme.success;
                     return (
-                      <View key={lbl} style={styles.loadBarCol}>
+                      <View key={lbl} style={styles.perfLoadCol}>
+                        <Text style={[styles.perfLoadVal, { color: theme.text }]}>
+                          {val.toFixed(2)}
+                        </Text>
                         <View
                           style={[
-                            styles.loadBarTrack,
-                            { backgroundColor: theme.glassFillSubtle },
+                            styles.perfLoadTrack,
+                            { backgroundColor: theme.separator },
                           ]}
                         >
                           <View
                             style={[
-                              styles.loadBarFill,
+                              styles.perfLoadFill,
                               {
-                                height: `${Math.max(12, Math.round(pct))}%`,
+                                height: `${Math.max(10, Math.round(pct))}%`,
                                 backgroundColor: barColor,
                               },
                             ]}
                           />
                         </View>
-                        <Text style={[styles.loadBarVal, { color: theme.text }]}>
-                          {val.toFixed(2)}
-                        </Text>
-                        <Text style={[styles.loadBarLbl, { color: theme.textTertiary }]}>
+                        <Text style={[styles.perfLoadLbl, { color: theme.textTertiary }]}>
                           {lbl}
                         </Text>
                       </View>
@@ -2587,49 +2821,191 @@ export function ControlScreen({
                 </View>
               </View>
             )}
-            <FlatMetricRow
-              isFirst
-              label="RAM"
-              valueText={`${mibToGb(ramUsed)} / ${mibToGb(ramTotal)} (${Math.round(ramPct)}%)`}
-              pct={ramPct}
-              color={ramPct > 85 ? theme.gruvRed : theme.gruvYellow}
-            />
-            {swapTotal > 0 && (
-              <FlatMetricRow
-                label="Swap"
-                valueText={`${mibToGb(swapUsed)} / ${mibToGb(swapTotal)} (${Math.round(swapPct)}%)`}
-                pct={swapPct}
-                color={swapPct > 85 ? theme.gruvRed : theme.gruvYellow}
-              />
+
+            {/* Sensores térmicos */}
+            {(snap?.temperaturas ?? []).length > 0 && (
+              <View
+                style={[
+                  styles.perfSectionCard,
+                  {
+                    backgroundColor: theme.glassFillSubtle,
+                    borderColor: theme.glassBorderSubtle,
+                  },
+                ]}
+              >
+                <View style={styles.perfSectionHead}>
+                  <Text style={[styles.perfSectionTitle, { color: theme.textTertiary }]}>
+                    SENSORES TÉRMICOS
+                  </Text>
+                  <Text style={[styles.perfSectionMeta, { color: theme.textTertiary }]}>
+                    Umbral 80 °C
+                  </Text>
+                </View>
+
+                {(snap?.temperaturas ?? []).map((t, idx) => {
+                  const pct = clampPct((t.celsius / 95) * 100);
+                  const tempColor =
+                    t.celsius >= 80
+                      ? theme.danger
+                      : t.celsius >= 65
+                        ? theme.warning
+                        : theme.success;
+                  const low = t.sensor.toLowerCase();
+                  const friendly = low.includes('nvme') || low.includes('ssd')
+                    ? 'Almacenamiento NVMe'
+                    : low.includes('tctl') || low.includes('tdie') || low.includes('core') || low.includes('package') || low.includes('cpu') || low.includes('k10')
+                      ? 'Procesador'
+                      : low.includes('gpu') || low.includes('edge') || low.includes('junction')
+                        ? 'Gráfica'
+                        : low.includes('acpi') || low.includes('board') || low.includes('pch')
+                          ? 'Placa base'
+                          : t.sensor;
+                  return (
+                    <React.Fragment key={t.sensor}>
+                      {idx > 0 ? (
+                        <View
+                          style={[styles.rowDivider, { backgroundColor: theme.separator }]}
+                        />
+                      ) : null}
+                      <View style={styles.perfSensorRow}>
+                        <View style={styles.perfSensorInfo}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.perfRowLabel, { color: theme.text }]}
+                          >
+                            {friendly}
+                          </Text>
+                          {friendly !== t.sensor ? (
+                            <Text
+                              numberOfLines={1}
+                              style={[styles.perfSensorKey, { color: theme.textTertiary }]}
+                            >
+                              {t.sensor}
+                            </Text>
+                          ) : null}
+                          <View style={styles.perfSegmentRow}>
+                            {Array.from({ length: 14 }, (_, segIdx) => (
+                              <View
+                                key={segIdx}
+                                style={[
+                                  styles.perfSegmentCell,
+                                  {
+                                    backgroundColor:
+                                      segIdx < Math.round((pct / 100) * 14)
+                                        ? tempColor
+                                        : theme.separator,
+                                  },
+                                ]}
+                              />
+                            ))}
+                          </View>
+                        </View>
+                        <View
+                          style={[
+                            styles.perfTempPill,
+                            {
+                              backgroundColor: `${tempColor}1F`,
+                              borderColor: `${tempColor}45`,
+                            },
+                          ]}
+                        >
+                          <Text style={[styles.perfTempPillText, { color: tempColor }]}>
+                            {Math.round(t.celsius)}°C
+                          </Text>
+                        </View>
+                      </View>
+                    </React.Fragment>
+                  );
+                })}
+              </View>
             )}
-            {(snap?.temperaturas ?? []).map((t) => (
-              <FlatMetricRow
-                key={t.sensor}
-                label={`Sensor · ${t.sensor}`}
-                valueText={`${Math.round(t.celsius)} °C`}
-                pct={clampPct((t.celsius / 95) * 100)}
-                color={
-                  t.celsius >= 80
-                    ? theme.gruvRed
-                    : t.celsius >= 65
-                      ? theme.accent
-                      : theme.gruvGreen
-                }
-              />
-            ))}
+
+            {/* GPU dedicada */}
             {gpu && (
-              <FlatMetricRow
-                label={`GPU · ${formatGpuShortName(gpu.modelo)}`}
-                valueText={`${gpu.temp_c ?? '—'} °C · VRAM ${gpu.vram_usada_mib ?? 0}/${gpu.vram_total_mib ?? 0} MiB`}
-                pct={gpu.temp_c != null ? clampPct((gpu.temp_c / 95) * 100) : gpuVramPct}
-                color={
-                  (gpu.temp_c ?? 0) >= 80
-                    ? theme.gruvRed
-                    : (gpu.temp_c ?? 0) >= 65
-                      ? theme.accent
-                      : theme.gruvGreen
-                }
-              />
+              <View
+                style={[
+                  styles.perfSectionCard,
+                  {
+                    backgroundColor: theme.glassFillSubtle,
+                    borderColor: theme.glassBorderSubtle,
+                  },
+                ]}
+              >
+                <View style={styles.perfSectionHead}>
+                  <Text style={[styles.perfSectionTitle, { color: theme.textTertiary }]}>
+                    TARJETA GRÁFICA
+                  </Text>
+                  <View
+                    style={[
+                      styles.perfTempPill,
+                      {
+                        backgroundColor: `${
+                          (gpu.temp_c ?? 0) >= 80
+                            ? theme.danger
+                            : (gpu.temp_c ?? 0) >= 65
+                              ? theme.warning
+                              : theme.success
+                        }1F`,
+                        borderColor: `${
+                          (gpu.temp_c ?? 0) >= 80
+                            ? theme.danger
+                            : (gpu.temp_c ?? 0) >= 65
+                              ? theme.warning
+                              : theme.success
+                        }45`,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.perfTempPillText,
+                        {
+                          color:
+                            (gpu.temp_c ?? 0) >= 80
+                              ? theme.danger
+                              : (gpu.temp_c ?? 0) >= 65
+                                ? theme.warning
+                                : theme.success,
+                        },
+                      ]}
+                    >
+                      {gpu.temp_c != null ? `${Math.round(gpu.temp_c)}°C` : '—'}
+                    </Text>
+                  </View>
+                </View>
+
+                <Text
+                  numberOfLines={1}
+                  style={[styles.perfGpuModel, { color: theme.text }]}
+                >
+                  {formatGpuShortName(gpu.modelo)}
+                </Text>
+
+                {(gpu.vram_total_mib ?? 0) > 0 && (
+                  <View style={styles.perfMetricBlock}>
+                    <View style={styles.metricRowHeader}>
+                      <Text style={[styles.perfRowLabel, { color: theme.textSecondary }]}>
+                        Memoria VRAM
+                      </Text>
+                      <Text style={[styles.metricValue, { color: theme.text }]}>
+                        {`${mibToGb(gpu.vram_usada_mib ?? 0)} / ${mibToGb(gpu.vram_total_mib ?? 0)} (${Math.round(gpuVramPct)}%)`}
+                      </Text>
+                    </View>
+                    <View style={[styles.perfBarTrack, { backgroundColor: theme.separator }]}>
+                      <View
+                        style={[
+                          styles.perfBarFill,
+                          {
+                            width: `${gpuVramPct > 0 ? Math.max(3, Math.round(gpuVramPct)) : 0}%`,
+                            backgroundColor:
+                              gpuVramPct >= 90 ? theme.danger : theme.accent,
+                          },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                )}
+              </View>
             )}
           </View>
         ) : inspectSheet === 'wazuh' ? (
@@ -3469,8 +3845,182 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   inspectBody: {
+    gap: 12,
+    paddingBottom: 12,
+  },
+  perfKpiRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  perfKpiCard: {
+    flex: 1,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    gap: 4,
+  },
+  perfKpiHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  perfKpiLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.7,
+  },
+  perfKpiValue: {
+    fontSize: 22,
+    fontWeight: '700',
+    letterSpacing: -0.6,
+    fontVariant: ['tabular-nums'],
+  },
+  perfKpiStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  perfStatusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  perfKpiStatus: {
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  perfSectionCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     gap: 10,
-    paddingBottom: 8,
+  },
+  perfSectionHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  perfSectionTitle: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.9,
+  },
+  perfSectionMeta: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  perfMetricBlock: {
+    gap: 7,
+  },
+  perfRowLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  perfValueBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  perfPctPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  perfPctPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  perfMutedPct: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  perfBarTrack: {
+    height: 7,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  perfBarFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
+  perfLoadCols: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 12,
+    paddingTop: 2,
+  },
+  perfLoadCol: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 6,
+  },
+  perfLoadVal: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  perfLoadTrack: {
+    width: '100%',
+    height: 54,
+    borderRadius: 12,
+    overflow: 'hidden',
+    justifyContent: 'flex-end',
+  },
+  perfLoadFill: {
+    width: '100%',
+    borderRadius: 12,
+  },
+  perfLoadLbl: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  perfSensorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 2,
+  },
+  perfSensorInfo: {
+    flex: 1,
+    gap: 4,
+  },
+  perfSensorKey: {
+    fontSize: 10,
+    fontWeight: '500',
+  },
+  perfSegmentRow: {
+    flexDirection: 'row',
+    gap: 2.5,
+    marginTop: 2,
+  },
+  perfSegmentCell: {
+    flex: 1,
+    height: 5,
+    borderRadius: 2,
+  },
+  perfTempPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    minWidth: 52,
+    alignItems: 'center',
+  },
+  perfTempPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  perfGpuModel: {
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: -0.2,
   },
   loadBarsRow: {
     flexDirection: 'row',

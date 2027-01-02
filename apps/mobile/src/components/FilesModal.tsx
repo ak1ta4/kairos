@@ -37,6 +37,7 @@ export interface FilesModalProps {
 
 type ViewMode = 'grid' | 'list';
 type SortMode = 'name' | 'date' | 'size';
+type MediaFilter = 'all' | 'image' | 'video';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const GRID_HORIZONTAL_PADDING = 16;
@@ -156,8 +157,11 @@ function VideoStreamPlayer({
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const source = useMemo(
-    () => ({ uri, contentType: 'auto' as const }),
-    [uri]
+    () => ({
+      uri,
+      contentType: mode === 'transcode' ? ('hls' as const) : ('auto' as const),
+    }),
+    [uri, mode]
   );
 
   const player = useVideoPlayer(source, (p) => {
@@ -208,7 +212,7 @@ function VideoStreamPlayer({
         ]}
       >
         <Text style={styles.videoModeText}>
-          {mode === 'transcode' ? 'Compatible (MP4)' : 'Directo'}
+          {mode === 'transcode' ? 'Compatible (HLS)' : 'Directo'}
         </Text>
       </View>
       {status === 'loading' ? (
@@ -411,6 +415,7 @@ export function FilesModal({
 
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [sortMode, setSortMode] = useState<SortMode>('date');
+  const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [savingLocal, setSavingLocal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<FileEntry[] | null>(null);
@@ -489,6 +494,7 @@ export function FilesModal({
       setError(null);
       setSearchQuery('');
       setSearchResults(null);
+      setMediaFilter('all');
       setPreviewEntry(null);
       try {
         const [url, headers, loadedRoots] = await Promise.all([
@@ -791,7 +797,22 @@ export function FilesModal({
     }));
   }, [currentPath]);
 
-  const displayedEntries = searchResults !== null ? searchResults : entries;
+  const baseEntries = searchResults !== null ? searchResults : entries;
+  const photoCount = useMemo(
+    () => baseEntries.filter((e) => e.kind === 'image').length,
+    [baseEntries]
+  );
+  const videoCount = useMemo(
+    () => baseEntries.filter((e) => e.kind === 'video').length,
+    [baseEntries]
+  );
+  const displayedEntries = useMemo(
+    () =>
+      mediaFilter === 'all'
+        ? baseEntries
+        : baseEntries.filter((e) => e.kind === mediaFilter),
+    [baseEntries, mediaFilter]
+  );
   const isReadonly = activeRoot?.readonly ?? true;
 
   const renderGridItem = useCallback(
@@ -1161,6 +1182,63 @@ export function FilesModal({
             </View>
           </View>
 
+          {/* Media Filter Pills */}
+          <View style={styles.mediaFilterRow}>
+            {(
+              [
+                { key: 'all', label: 'Todo', icon: 'apps-outline' as const, count: baseEntries.length },
+                { key: 'image', label: 'Fotos', icon: 'image-outline' as const, count: photoCount },
+                { key: 'video', label: 'Vídeos', icon: 'videocam-outline' as const, count: videoCount },
+              ] as const
+            ).map((opt) => {
+              const active = mediaFilter === opt.key;
+              return (
+                <Pressable
+                  key={opt.key}
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setMediaFilter(opt.key);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  style={[
+                    styles.mediaFilterPill,
+                    {
+                      backgroundColor: active
+                        ? theme.accentSoft
+                        : theme.glassFillSubtle,
+                      borderColor: active
+                        ? theme.accentBorder
+                        : theme.glassBorder,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={opt.icon}
+                    size={13}
+                    color={active ? theme.accent : theme.textSecondary}
+                  />
+                  <Text
+                    style={[
+                      styles.mediaFilterText,
+                      { color: active ? theme.accent : theme.textSecondary },
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.mediaFilterCount,
+                      { color: active ? theme.accent : theme.textTertiary },
+                    ]}
+                  >
+                    {opt.count}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
           {/* Breadcrumb + Sort Bar */}
           {searchResults === null ? (
             <View style={styles.breadcrumbBar}>
@@ -1293,9 +1371,13 @@ export function FilesModal({
                 color={theme.textTertiary}
               />
               <Text style={[styles.emptyTitle, { color: theme.textSecondary }]}>
-                {searchResults !== null
-                  ? 'Sin resultados'
-                  : 'Carpeta vacía'}
+                {mediaFilter === 'image'
+                  ? 'No hay fotos aquí'
+                  : mediaFilter === 'video'
+                    ? 'No hay vídeos aquí'
+                    : searchResults !== null
+                      ? 'Sin resultados'
+                      : 'Carpeta vacía'}
               </Text>
             </View>
           ) : viewMode === 'grid' ? (
@@ -1751,6 +1833,31 @@ const styles = StyleSheet.create({
   searchWrap: {
     paddingHorizontal: 16,
     paddingVertical: 8,
+  },
+  mediaFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 6,
+  },
+  mediaFilterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  mediaFilterText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  mediaFilterCount: {
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   searchBox: {
     flexDirection: 'row',

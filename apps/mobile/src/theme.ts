@@ -142,22 +142,33 @@ export const palettes = [
   {
     id: 'avalon',
     name: 'Avalon',
-    dark: tint(
-      darkTheme,
-      ['#172236', '#111A2B', '#0E1522'],
-      '#E5BD72',
-      '#5486CC',
-      '#182438',
-      '#EEF1F7'
-    ),
+    dark: {
+      ...tint(
+        darkTheme,
+        ['#0D1320', '#090D17', '#05080F'],
+        '#D9B266',
+        '#3A5E96',
+        '#111827',
+        '#F2F0EA',
+        '#0E1014'
+      ),
+      glassBorder: 'rgba(217, 178, 102, 0.14)',
+      glassBorderStrong: 'rgba(217, 178, 102, 0.28)',
+      glassBorderSubtle: 'rgba(255, 255, 255, 0.06)',
+      glassHighlight: 'rgba(242, 224, 180, 0.08)',
+      separator: 'rgba(255, 255, 255, 0.08)',
+      textSecondary: '#9EA8BA',
+      textTertiary: '#6A758A',
+      sheetBackdrop: 'rgba(2, 4, 10, 0.76)',
+    },
     light: tint(
       lightTheme,
-      ['#F6F4EE', '#F3F0E7', '#ECE8DC'],
-      '#9A7228',
-      '#4C76A8',
+      ['#F5F2EB', '#EFECE3', '#E7E2D6'],
+      '#8B6520',
+      '#466D9E',
       '#FFFEFA',
       '#171511',
-      '#050505'
+      '#FFFFFF'
     ),
   },
   {

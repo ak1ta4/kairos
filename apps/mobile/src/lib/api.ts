@@ -302,7 +302,9 @@ export async function setStoredToken(token: string | null): Promise<void> {
     }
     try {
       const session: StoredSession = { serverUrl: parsedServer.url, token };
-      await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(session));
+      await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(session), {
+        keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+      });
     } catch {
       // Keychain unavailable: keep the token in memory for this session.
     }

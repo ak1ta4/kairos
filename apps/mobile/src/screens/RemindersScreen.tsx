@@ -98,11 +98,13 @@ function DateField({
   open,
   onToggle,
   onChange,
+  hideCalendar = false,
 }: {
   value: string | null;
   open: boolean;
   onToggle: () => void;
   onChange: (ymd: string | null) => void;
+  hideCalendar?: boolean;
 }) {
   const { theme } = useTheme();
   const label = value ? formatShortLocalYMD(value, todayLocalYMD()) : 'Fecha';
@@ -159,7 +161,7 @@ function DateField({
           </Pressable>
         ) : null}
       </View>
-      {open ? <MiniCalendar value={value} onChange={onChange} /> : null}
+      {open && !hideCalendar ? <MiniCalendar value={value} onChange={onChange} /> : null}
     </View>
   );
 }
@@ -985,55 +987,68 @@ export function RemindersScreen({
 
             {/* Prioridad y fecha */}
             <View style={[styles.composerMetaWrap, { borderTopColor: theme.separator }]}>
-              <View style={styles.chipGroup}>
-                {(
-                  [
-                    { key: 'high', label: 'Alta', color: theme.gruvRed },
-                    { key: 'medium', label: 'Media', color: theme.accent },
-                    { key: 'low', label: 'Baja', color: theme.gruvAqua },
-                  ] as const
-                ).map((p) => {
-                  const active = newPriority === p.key;
-                  return (
-                    <Pressable
-                      key={p.key}
-                      onPress={() => {
-                        Haptics.selectionAsync().catch(() => {});
-                        setNewPriority(p.key);
-                      }}
-                      style={[
-                        styles.metaChip,
-                        {
-                          backgroundColor: active
-                            ? `${p.color}26`
-                            : theme.glassFillSubtle,
-                          borderColor: active ? p.color : theme.glassBorderSubtle,
-                        },
-                      ]}
-                    >
-                      <View style={[styles.priorityDot, { backgroundColor: p.color }]} />
-                      <Text
+              <View style={styles.composerMetaRow}>
+                <View style={styles.chipGroup}>
+                  {(
+                    [
+                      { key: 'high', label: 'Alta', color: theme.gruvRed },
+                      { key: 'medium', label: 'Media', color: theme.accent },
+                      { key: 'low', label: 'Baja', color: theme.gruvAqua },
+                    ] as const
+                  ).map((p) => {
+                    const active = newPriority === p.key;
+                    return (
+                      <Pressable
+                        key={p.key}
+                        onPress={() => {
+                          Haptics.selectionAsync().catch(() => {});
+                          setNewPriority(p.key);
+                        }}
                         style={[
-                          styles.metaChipText,
-                          { color: active ? p.color : theme.textSecondary },
+                          styles.metaChip,
+                          {
+                            backgroundColor: active
+                              ? `${p.color}26`
+                              : theme.glassFillSubtle,
+                            borderColor: active ? p.color : theme.glassBorderSubtle,
+                          },
                         ]}
                       >
-                        {p.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+                        <View style={[styles.priorityDot, { backgroundColor: p.color }]} />
+                        <Text
+                          style={[
+                            styles.metaChipText,
+                            { color: active ? p.color : theme.textSecondary },
+                          ]}
+                        >
+                          {p.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <DateField
+                  value={newDate}
+                  open={newDateOpen}
+                  hideCalendar
+                  onToggle={() => setNewDateOpen((v) => !v)}
+                  onChange={(ymd) => {
+                    setNewDate(ymd);
+                    setNewDateOpen(false);
+                  }}
+                />
               </View>
 
-              <DateField
-                value={newDate}
-                open={newDateOpen}
-                onToggle={() => setNewDateOpen((v) => !v)}
-                onChange={(ymd) => {
-                  setNewDate(ymd);
-                  setNewDateOpen(false);
-                }}
-              />
+              {newDateOpen ? (
+                <MiniCalendar
+                  value={newDate}
+                  onChange={(ymd) => {
+                    setNewDate(ymd);
+                    setNewDateOpen(false);
+                  }}
+                />
+              ) : null}
             </View>
           </GlassCard>
 
@@ -1488,12 +1503,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+  },
+  composerMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
   },
   chipGroup: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
+    alignItems: 'center',
     gap: 6,
+    flexShrink: 1,
   },
   metaChip: {
     flexDirection: 'row',
