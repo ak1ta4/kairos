@@ -1,6 +1,6 @@
 # Avalon · Cifrado y recuperación
 
-Revisión del 31 de diciembre de 2026. El despliegue principal usa systemd y Node 24 en Linux. El tag `pre-cifrado-2026-12-31` apunta a `82b18e3`. La rama de trabajo es `feat/cifrado-db-sqlcipher`. El estado de producción y las referencias concretas de recuperación se guardan en la ficha privada del proyecto en Cerebro.
+Revisión del 31 de diciembre de 2026. El despliegue principal usa systemd y Node 24 en Linux. El tag `pre-cifrado-2026-12-31` apunta a `82b18e3`. Todo el desarrollo activo y producción viven ahora en `main` (la antigua rama `feat/cifrado-db-sqlcipher` se integró y eliminó). El estado de producción y las referencias concretas de recuperación se guardan en la ficha privada del proyecto en Cerebro.
 
 ## Alcance
 

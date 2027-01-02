@@ -19,7 +19,7 @@ La sesión exige HTTPS en producción y se guarda en SecureStore ligada al servi
 
 ## Compilar el `.ipa` sin Mac
 
-1. En GitHub ([`ak1ta4/Avalon`](https://github.com/ak1ta4/Avalon)), abre **Actions → Build Avalon iOS IPA (SideStore)** y pulsa **Run workflow** sobre `feat/cifrado-db-sqlcipher` (o crea un tag `v*`).
+1. En GitHub ([`ak1ta4/Avalon`](https://github.com/ak1ta4/Avalon)), abre **Actions → Build Avalon iOS IPA (SideStore)** y pulsa **Run workflow** sobre `main` (o crea un tag `v*`).
    - El workflow detecta dinámicamente el `.xcworkspace`, el scheme y el `.app` generados por Expo (`Avalon.xcworkspace` / `Avalon.app`).
 2. Cuando termine el job `build-ipa`, descarga el artifact **`Avalon-sidestore-ipa`** (contiene `Avalon-sidestore.ipa`).
 

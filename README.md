@@ -122,7 +122,7 @@ node --test apps/mobile/tests/*.test.mjs
 
 ## Building the iOS IPA (No Mac Required)
 
-1. Open **Actions → Build Avalon iOS IPA (SideStore)** in [`ak1ta4/Avalon`](https://github.com/ak1ta4/Avalon) and run it on `feat/cifrado-db-sqlcipher` (or push a `v*` tag).
+1. Open **Actions → Build Avalon iOS IPA (SideStore)** in [`ak1ta4/Avalon`](https://github.com/ak1ta4/Avalon) and run it on `main` (or push a `v*` tag).
 2. Download the **`Avalon-sidestore-ipa`** artifact.
 3. Install via **iLoader** or **SideStore**, open **Avalon**, and tap **Ajustes → Actualizar widgets**.
 
@@ -164,5 +164,3 @@ To avoid breaking active sessions, installed iOS widgets, `systemd`, **Mado** sy
 | Workspaces & env vars | `@kairos/*`, `KAIROS_DB_KEY_FILE`, `KAIROS_MCP_TOKEN`, `X-Kairos-Public` |
 | Host service & database path | `kairos.service`, `/srv/datos/kairos` |
 | Widget extension target | `KairosWidgets.appex` *(displayed to users as **Avalon Widgets**)* |
-
-*Note: Active development and `1.0.12` releases live on `feat/cifrado-db-sqlcipher`; merging into `main` is kept explicit.*
