@@ -193,7 +193,7 @@ export function AiScreen({ user, topInset = 0 }: AiScreenProps) {
     <KeyboardAvoidingView
       style={styles.flex}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 16 : 0}
+      keyboardVerticalOffset={0}
     >
       {/* Header + Live Status & Quota */}
       <View style={[styles.headerWrap, { paddingTop: topInset }]}>

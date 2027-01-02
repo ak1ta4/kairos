@@ -12,6 +12,24 @@ struct KairosSummary: Codable {
     let dates: [String?]?
     let actions: [String?]?
 
+    init(
+        online: Bool,
+        ramPercent: Int,
+        subscriptions: Int,
+        pending: Int,
+        titles: [String]?,
+        dates: [String?]?,
+        actions: [String?]?
+    ) {
+        self.online = online
+        self.ramPercent = ramPercent
+        self.subscriptions = subscriptions
+        self.pending = pending
+        self.titles = titles
+        self.dates = dates
+        self.actions = actions
+    }
+
     init(_ payload: WidgetPayload, references: [String?]) {
         online = payload.homelab.online
         ramPercent = min(100, max(0, payload.homelab.ram_pct))

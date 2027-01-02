@@ -35,7 +35,7 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'control', label: 'Homelab', shortLabel: 'Homelab', title: 'Homelab', icon: Power, adminOnly: true },
+  { id: 'control', label: 'Homelab', shortLabel: 'Homelab', title: 'Bienvenido a Avalon', icon: Power, adminOnly: true },
   { id: 'devices', label: 'Dispositivos', shortLabel: 'Equipos', title: 'Dispositivos', icon: Laptop, adminOnly: true },
   { id: 'dashboard', label: 'Suscripciones', shortLabel: 'Pagos', title: 'Suscripciones', icon: CalendarDays },
   { id: 'reminders', label: 'Recordatorios', shortLabel: 'Avisos', title: 'Recordatorios', icon: Bell, adminOnly: true },

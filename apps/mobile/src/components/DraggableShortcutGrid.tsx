@@ -7,7 +7,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   type SharedValue,
   useAnimatedStyle,
@@ -50,6 +50,8 @@ interface DraggableTileProps {
   showTop8Highlight: boolean;
   onCommitOrder: (nextPositions: Record<string, number>) => void;
   onPressItem: (item: HomelabServiceItem) => void;
+  onDragStateChange?: (dragging: boolean) => void;
+  index: number;
 }
 
 function DraggableTile({
@@ -62,6 +64,8 @@ function DraggableTile({
   showTop8Highlight,
   onCommitOrder,
   onPressItem,
+  onDragStateChange,
+  index,
 }: DraggableTileProps) {
   const { theme } = useTheme();
   const isDragging = useSharedValue(false);
@@ -90,6 +94,8 @@ function DraggableTile({
 
   const pan = Gesture.Pan()
     .enabled(reordering)
+    .maxPointers(1)
+    .shouldCancelWhenOutside(false)
     .minDistance(2)
     .onStart(() => {
       'worklet';
@@ -101,6 +107,7 @@ function DraggableTile({
       dragX.value = startX.value;
       dragY.value = startY.value;
       isDragging.value = true;
+      if (onDragStateChange) scheduleOnRN(onDragStateChange, true);
       scheduleOnRN(fireHapticMedium);
     })
     .onUpdate((e) => {
@@ -143,12 +150,16 @@ function DraggableTile({
     .onEnd(() => {
       'worklet';
       isDragging.value = false;
+      if (onDragStateChange) scheduleOnRN(onDragStateChange, false);
       scheduleOnRN(fireHapticLight);
       scheduleOnRN(onCommitOrder, { ...positions.value });
     })
     .onFinalize(() => {
       'worklet';
-      isDragging.value = false;
+      if (isDragging.value) {
+        isDragging.value = false;
+        if (onDragStateChange) scheduleOnRN(onDragStateChange, false);
+      }
     });
 
   const animatedStyle = useAnimatedStyle(() => {
@@ -171,8 +182,7 @@ function DraggableTile({
     };
   }, [cellWidth]);
 
-  const currentRank = positions.value[id] ?? 0;
-  const isTop8 = currentRank < 8;
+  const isTop8 = index < 8;
 
   return (
     <GestureDetector gesture={pan}>
@@ -230,6 +240,7 @@ export interface DraggableShortcutGridProps {
   showTop8Highlight?: boolean;
   onOrderChange: (orderedNames: string[]) => void;
   onPressService?: (item: HomelabServiceItem) => void;
+  onDragStateChange?: (dragging: boolean) => void;
 }
 
 export function DraggableShortcutGrid({
@@ -238,6 +249,7 @@ export function DraggableShortcutGrid({
   showTop8Highlight = false,
   onOrderChange,
   onPressService,
+  onDragStateChange,
 }: DraggableShortcutGridProps) {
   const [gridWidth, setGridWidth] = useState(0);
   const positions = useSharedValue<Record<string, number>>({});
@@ -281,16 +293,17 @@ export function DraggableShortcutGrid({
   const rows = Math.max(1, Math.ceil(items.length / COLS));
 
   return (
-    <GestureHandlerRootView style={{ width: '100%' }}>
+    <View style={{ width: '100%' }}>
       <View
         onLayout={handleLayout}
         style={[styles.gridContainer, { height: rows * ROW_HEIGHT }]}
       >
         {cellWidth > 0 &&
-          items.map((item) => (
+          items.map((item, idx) => (
             <DraggableTile
               key={item.nombre}
               id={item.nombre}
+              index={idx}
               item={item}
               totalCount={items.length}
               cellWidth={cellWidth}
@@ -299,10 +312,11 @@ export function DraggableShortcutGrid({
               showTop8Highlight={showTop8Highlight}
               onCommitOrder={handleCommit}
               onPressItem={handlePress}
+              onDragStateChange={onDragStateChange}
             />
           ))}
       </View>
-    </GestureHandlerRootView>
+    </View>
   );
 }
 

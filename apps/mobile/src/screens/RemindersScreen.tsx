@@ -336,6 +336,13 @@ export function RemindersScreen({
   const [refreshing, setRefreshing] = useState(false);
 
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const scrollHeightRef = useRef(0);
+  const remindersSectionYRef = useRef(0);
+  const listCardYRef = useRef(0);
+  const rowLayoutsRef = useRef<Record<number, { y: number; height: number }>>({});
+  const keyboardHeightRef = useRef(0);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const lastQuickAddRef = useRef(quickAddSignal);
   const remindersRef = useRef<Reminder[]>([]);
   const mountedRef = useRef(true);
@@ -350,7 +357,20 @@ export function RemindersScreen({
 
   useEffect(() => {
     mountedRef.current = true;
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      const h = e.endCoordinates?.height ?? 0;
+      keyboardHeightRef.current = h;
+      setKeyboardHeight(h);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      keyboardHeightRef.current = 0;
+      setKeyboardHeight(0);
+    });
     return () => {
+      showSub.remove();
+      hideSub.remove();
       mountedRef.current = false;
     };
   }, []);
@@ -693,16 +713,43 @@ export function RemindersScreen({
     return theme.gruvAqua;
   };
 
+  const scrollRowIntoView = useCallback((id: number) => {
+    const row = rowLayoutsRef.current[id];
+    if (!row) return;
+    const visible = scrollHeightRef.current;
+    const rowTop = remindersSectionYRef.current + listCardYRef.current + 4 + row.y;
+    const rowBottom = rowTop + Math.max(row.height, 190);
+    const targetY =
+      visible > 0
+        ? Math.max(0, rowBottom - visible + 28)
+        : Math.max(0, rowTop - 80);
+    scrollRef.current?.scrollTo({ y: targetY, animated: true });
+  }, []);
+
+  useEffect(() => {
+    if (editingId === null || keyboardHeight <= 0) return;
+    const timer = setTimeout(() => scrollRowIntoView(editingId), 120);
+    return () => clearTimeout(timer);
+  }, [editingId, keyboardHeight, scrollRowIntoView]);
+
   return (
     <KeyboardAvoidingView
       style={{ flex: 1 }}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={0}
     >
       <ScrollView
-        scrollEnabled={!drag.isDragging}
+        ref={scrollRef}
+        onLayout={(e) => {
+          scrollHeightRef.current = e.nativeEvent.layout.height;
+        }}
+        scrollEnabled={!reordering && !drag.isDragging}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingTop: topInset, paddingBottom: bottomInset + 24 },
+          {
+            paddingTop: topInset,
+            paddingBottom: keyboardHeight > 0 ? 32 : bottomInset + 24,
+          },
         ]}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
@@ -865,6 +912,9 @@ export function RemindersScreen({
 
         {/* ==================== SECTION 3: RECORDATORIOS ==================== */}
         <Animated.View
+          onLayout={(e) => {
+            remindersSectionYRef.current = e.nativeEvent.layout.y;
+          }}
           entering={FadeInDown.delay(90).springify().damping(18).stiffness(160)}
           style={styles.sectionBlock}
         >
@@ -1035,7 +1085,16 @@ export function RemindersScreen({
               <ActivityIndicator color={theme.accent} size="large" />
             </View>
           ) : (
-            <GlassCard radius={20} contentStyle={styles.listCard}>
+            <View
+              onLayout={(e) => {
+                listCardYRef.current = e.nativeEvent.layout.y;
+              }}
+            >
+            <GlassCard
+              radius={20}
+              contentStyle={styles.listCard}
+              allowOverflow={reordering || drag.isDragging}
+            >
               {filteredReminders.length === 0 ? (
                 <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
                   {filter === 'pending'
@@ -1059,10 +1118,14 @@ export function RemindersScreen({
                     <DraggableReminder
                       key={item.id}
                       drag={drag}
+                      id={item.id}
                       index={idx}
                       enabled={sortMode === 'manual' && editingId === null}
                       immediate={reordering}
                       onDrop={handleMove}
+                      onRowLayout={(layout) => {
+                        rowLayoutsRef.current[item.id] = layout;
+                      }}
                     >
                       <View
                         style={[
@@ -1091,6 +1154,9 @@ export function RemindersScreen({
                               }}
                               placeholder="Texto del recordatorio"
                               placeholderTextColor={theme.textTertiary}
+                              onFocus={() => {
+                                setTimeout(() => scrollRowIntoView(item.id), 160);
+                              }}
                               autoFocus
                               returnKeyType="done"
                               onSubmitEditing={() => handleSaveEdit(item)}
@@ -1273,6 +1339,7 @@ export function RemindersScreen({
                 })
               )}
             </GlassCard>
+            </View>
           )}
 
           {/* Sleek iOS Notifications Sync Pill */}

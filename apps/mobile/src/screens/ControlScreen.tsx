@@ -251,6 +251,7 @@ export function ControlScreen({
   >(null);
   const [shortcutOrder, setShortcutOrder] = useState<string[]>([]);
   const [reordering, setReordering] = useState(false);
+  const [shortcutDragging, setShortcutDragging] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
 
   // Container search & filter + action sheet
@@ -751,9 +752,14 @@ export function ControlScreen({
       <View style={[styles.fixedHeader, { paddingTop: topInset }]}>
         <View style={styles.headerBlock}>
           <View style={styles.headerTitleRow}>
-            <Text style={[styles.largeTitle, { color: theme.text }]}>
-              Homelab
-            </Text>
+            <View style={styles.greetingWrap}>
+              <Text style={[styles.greetingEyebrow, { color: theme.textTertiary }]}>
+                BIENVENIDO A
+              </Text>
+              <Text style={[styles.largeTitle, { color: theme.text }]}>
+                Avalon
+              </Text>
+            </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               {offline && (
                 <View
@@ -845,6 +851,7 @@ export function ControlScreen({
           ref={pagerRef}
           horizontal
           pagingEnabled
+          scrollEnabled={!reordering && !shortcutDragging}
           showsHorizontalScrollIndicator={false}
           scrollEventThrottle={16}
           decelerationRate="fast"
@@ -855,6 +862,7 @@ export function ControlScreen({
           {/* ==================== PAGE 1: RESUMEN ==================== */}
           <ScrollView
             style={{ width: pageWidth }}
+            scrollEnabled={!reordering && !shortcutDragging}
             contentContainerStyle={[
               styles.pageContent,
               { paddingBottom: bottomInset + 24 },
@@ -1082,12 +1090,17 @@ export function ControlScreen({
                   </View>
                 </View>
 
-                <GlassCard radius={20} contentStyle={styles.shortcutsCard}>
+                <GlassCard
+                  radius={20}
+                  contentStyle={styles.shortcutsCard}
+                  allowOverflow={reordering || shortcutDragging}
+                >
                   <DraggableShortcutGrid
                     items={visibleShortcuts}
                     reordering={reordering}
                     onOrderChange={(names) => handleDragOrderChange(names, true)}
                     onPressService={handleOpenService}
+                    onDragStateChange={setShortcutDragging}
                   />
                 </GlassCard>
               </Animated.View>
@@ -2100,7 +2113,9 @@ export function ControlScreen({
       {/* All Shortcuts Sheet Modal */}
       <GlassSheetModal
         visible={allShortcutsOpen}
+        scrollEnabled={!shortcutDragging}
         onClose={() => {
+          setShortcutDragging(false);
           if (reordering) {
             toggleReorderMode();
           }
@@ -2166,6 +2181,7 @@ export function ControlScreen({
               showTop8Highlight={true}
               onOrderChange={(names) => handleDragOrderChange(names, false)}
               onPressService={handleOpenService}
+              onDragStateChange={setShortcutDragging}
             />
           </View>
         ) : (
@@ -2714,10 +2730,19 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
+  greetingWrap: {
+    gap: 0,
+  },
+  greetingEyebrow: {
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 1.2,
+  },
   largeTitle: {
     fontSize: 34,
     fontWeight: '700',
     letterSpacing: -1,
+    lineHeight: 38,
   },
   offlineBadge: {
     flexDirection: 'row',

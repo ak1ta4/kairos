@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 
@@ -23,6 +24,7 @@ interface GlassCardProps {
   contentStyle?: StyleProp<ViewStyle>;
   radius?: number;
   strong?: boolean;
+  allowOverflow?: boolean;
 }
 
 export function GlassCard({
@@ -31,6 +33,7 @@ export function GlassCard({
   contentStyle,
   radius = 18,
   strong = false,
+  allowOverflow = false,
 }: GlassCardProps) {
   const { theme } = useTheme();
 
@@ -49,6 +52,7 @@ export function GlassCard({
       <View
         style={[
           styles.cardClip,
+          allowOverflow && styles.cardOverflowVisible,
           {
             borderRadius: radius,
             borderColor: strong ? theme.glassBorderStrong : theme.glassBorder,
@@ -321,6 +325,7 @@ interface GlassSheetModalProps {
   onClose: () => void;
   title: string;
   subtitle?: string;
+  scrollEnabled?: boolean;
   children: React.ReactNode;
 }
 
@@ -329,6 +334,7 @@ export function GlassSheetModal({
   onClose,
   title,
   subtitle,
+  scrollEnabled = true,
   children,
 }: GlassSheetModalProps) {
   const { theme } = useTheme();
@@ -342,6 +348,7 @@ export function GlassSheetModal({
       onRequestClose={onClose}
       statusBarTranslucent
     >
+      <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardAvoidingView
         style={styles.sheetRoot}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -386,6 +393,7 @@ export function GlassSheetModal({
             />
           </View>
           <ScrollView
+            scrollEnabled={scrollEnabled}
             showsVerticalScrollIndicator={false}
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
@@ -395,6 +403,7 @@ export function GlassSheetModal({
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -408,6 +417,9 @@ const styles = StyleSheet.create({
   cardClip: {
     overflow: 'hidden',
     borderWidth: 1,
+  },
+  cardOverflowVisible: {
+    overflow: 'visible',
   },
   topInnerHighlight: {
     position: 'absolute',

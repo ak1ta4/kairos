@@ -3,7 +3,9 @@ import {
   ActivityIndicator,
   Alert,
   AppState,
+  Keyboard,
   Linking,
+  Platform,
   Pressable,
   StyleSheet,
   View,
@@ -66,6 +68,7 @@ function KairosShell() {
   const [booting, setBooting] = useState(true);
   const [activeTab, setActiveTab] = useState<TabKey>('subscriptions');
   const [quickAddSignal, setQuickAddSignal] = useState(0);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [pendingDeepLinkTab, setPendingDeepLinkTab] = useState<TabKey | null>(null);
   const initialLinkCheckedRef = useRef(false);
   const offlineBootstrap = useRef(false);
@@ -76,6 +79,17 @@ function KairosShell() {
   const screenAnimStyle = useAnimatedStyle(() => ({
     opacity: screenOpacity.value,
   }));
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -308,7 +322,7 @@ function KairosShell() {
         style={[
           styles.screenContainer,
           {
-            paddingBottom: currentTab === 'ai' ? bottomChromeHeight : 0,
+            paddingBottom: currentTab === 'ai' && !keyboardVisible ? bottomChromeHeight : 0,
           },
           screenAnimStyle,
         ]}
@@ -432,14 +446,16 @@ function KairosShell() {
       </View>
 
       {/* Liquid Glass Sliding Droplet Bottom Tab Bar + Detached Circular IA Button */}
-      <LiquidTabBar
-        tabs={dockTabs}
-        activeTab={currentTab}
-        onSelectTab={(key) => selectTab(key)}
-        onSelectAi={() => selectTab('ai')}
-        aiActive={currentTab === 'ai'}
-        bottomOffset={Math.max(insets.bottom, 8) + 8}
-      />
+      {!keyboardVisible && (
+        <LiquidTabBar
+          tabs={dockTabs}
+          activeTab={currentTab}
+          onSelectTab={(key) => selectTab(key)}
+          onSelectAi={() => selectTab('ai')}
+          aiActive={currentTab === 'ai'}
+          bottomOffset={Math.max(insets.bottom, 8) + 8}
+        />
+      )}
     </View>
   );
 }
